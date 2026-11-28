@@ -435,20 +435,22 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                                             model.showTrash(!model.trash)
                                         }
                                     }
-                                    MemoMenuItem(
-                                        R.drawable.ic_ui_file_input,
-                                        stringResource(R.string.import_markdown),
-                                        !model.busy && profile?.optBoolean("read_only") != true
-                                    ) {
-                                        more = false
-                                        if (profile?.optString("kind") == "account") importConfirm = true else launchImport()
+                                    if (!model.editorOpen) {
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_file_input,
+                                            stringResource(R.string.import_note),
+                                            !model.busy && profile?.optBoolean("read_only") != true
+                                        ) {
+                                            more = false
+                                            if (profile?.optString("kind") == "account") importConfirm = true else launchImport()
+                                        }
                                     }
                                     MemoMenuItem(
                                         R.drawable.ic_ui_file_output,
                                         stringResource(
                                             if (model.editorOpen) {
                                                 R.string.export_current_note
-                                            } else if (model.trash) R.string.export_trash else R.string.export_space
+                                            } else if (model.trash) R.string.export_trash_zip else R.string.export_note_set_zip
                                         ),
                                         enabled = !model.busy && !model.noteExport.writing && noteExportId == null &&
                                             (!model.editorOpen || model.content.isNotBlank())
@@ -474,7 +476,7 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                                         val deleted = model.selected!!.optBoolean("deleted")
                                         val purgeState = model.selected!!.optString("purge_state")
                                         if (!deleted || purgeState != "purged") {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            Spacer(Modifier.height(8.dp))
                                             if (deleted) {
                                                 MemoMenuItem(
                                                     R.drawable.ic_ui_trash_2,
@@ -1101,15 +1103,13 @@ private fun AttentionBanner(model: MemoModel, onSettings: (String) -> Unit) {
 private fun compactSaveLabel(model: MemoModel): String = stringResource(
     when {
         model.saveFailed -> R.string.save_failed_short
-        model.pending -> R.string.save_pending
         model.selected == null -> R.string.draft_short
-        else -> R.string.saved_short
+        else -> R.string.local_status
     }
 )
 
 private fun cloudIcon(sync: JSONObject?): Int = when (sync?.optString("state")) {
     "local" -> R.drawable.ic_ui_file_text
-    "synced" -> R.drawable.ic_ui_cloud_check
     "offline" -> R.drawable.ic_ui_cloud_off
     "auth_required", "recovery_required", "error" -> R.drawable.ic_ui_circle_alert
     else -> R.drawable.ic_ui_cloud

@@ -153,6 +153,8 @@
     <string name="empty_notes_quiet">No notes yet</string>
     <string name="export_trash">Export trash</string>
     <string name="export_space">Export current space</string>
+    <string name="export_trash_zip">Export trash (ZIP)</string>
+    <string name="export_note_set_zip">Export note collection (ZIP)</string>
     <string name="export_current_note">Export current note</string>
     <string name="export_expired">The export request could not be restored. Open the note and export again; no current note was substituted.</string>
     <string name="export_short">Export</string>
@@ -214,6 +216,7 @@
     <string name="undo_trash">Undo deletion</string>
     <string name="trashed_count">%1$d moved to trash</string>
     <string name="import_markdown">Import Markdown</string>
+    <string name="import_note">Import note</string>
     <string name="import_cloud_help">Imported notes will sync to your other devices. Continue?</string>
     <string name="markdown_imported">Imported and saved in the current space.</string>
     <string name="import_invalid">Choose a valid UTF-8 Markdown file.</string>

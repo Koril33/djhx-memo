@@ -153,6 +153,8 @@
     <string name="empty_notes_quiet">还没有笔记</string>
     <string name="export_trash">导出回收站</string>
     <string name="export_space">导出当前空间</string>
+    <string name="export_trash_zip">导出回收站 ZIP</string>
+    <string name="export_note_set_zip">导出笔记集 ZIP</string>
     <string name="export_current_note">导出当前笔记</string>
     <string name="export_expired">导出请求无法恢复，请打开笔记重新导出。未改用当前笔记写入旧请求。</string>
     <string name="export_short">导出</string>
@@ -214,6 +216,7 @@
     <string name="undo_trash">撤销删除</string>
     <string name="trashed_count">已移入回收站 %1$d 条</string>
     <string name="import_markdown">导入 Markdown</string>
+    <string name="import_note">导入笔记</string>
     <string name="import_cloud_help">导入到当前账号后会同步到其他设备。是否继续？</string>
     <string name="markdown_imported">已导入到当前空间并保存。</string>
     <string name="import_invalid">请选择有效的 UTF-8 Markdown 文件。</string>

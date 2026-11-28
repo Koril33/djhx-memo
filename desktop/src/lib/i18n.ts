@@ -56,6 +56,7 @@ export const messages = {
     en: 'Permanently deleted {count} notes · {failed} failed',
   },
   importMarkdown: { 'zh-CN': '导入 Markdown', en: 'Import Markdown' },
+  importNote: { 'zh-CN': '导入笔记', en: 'Import note' },
   importedMarkdown: { 'zh-CN': '已导入到 {space}', en: 'Imported into {space}' },
   importCloud: {
     'zh-CN': '导入到当前账号后会同步到其他设备。继续？',
@@ -252,9 +253,17 @@ export const messages = {
     'zh-CN': '导出回收站',
     en: 'Export trash',
   },
+  exportTrashZip: {
+    'zh-CN': '导出回收站 ZIP',
+    en: 'Export trash (ZIP)',
+  },
   exportNotes: {
     'zh-CN': '导出笔记',
     en: 'Export notes',
+  },
+  exportNoteSetZip: {
+    'zh-CN': '导出笔记集 ZIP',
+    en: 'Export note collection (ZIP)',
   },
   settings: {
     'zh-CN': '账号与设置',
@@ -267,6 +276,14 @@ export const messages = {
   recoverySpace: {
     'zh-CN': '恢复保全空间',
     en: 'Recovery space',
+  },
+  recoveryShort: {
+    'zh-CN': '恢复空间',
+    en: 'Recovery',
+  },
+  localShort: {
+    'zh-CN': '本地',
+    en: 'Local',
   },
   accountSpace: {
     'zh-CN': '账号空间',

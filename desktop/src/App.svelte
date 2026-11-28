@@ -530,6 +530,13 @@
         error: t('syncFailed'),
       }[state.sync.state]
     : t('opening');
+  $: syncSummaryLabel = state
+    ? ['pending', 'syncing', 'synced'].includes(state.sync.state)
+      ? t('cloudStatus')
+      : state.sync.state === 'local'
+        ? t('localOnly')
+        : syncLabel
+    : t('opening');
   $: readOnly =
     (busy && !editor.composing) ||
     editor.inputLocked ||
@@ -595,11 +602,9 @@
       ? 'welcomeStatus'
       : editor.error
         ? 'saveFailed'
-        : editor.saving || editor.unsaved || editor.composing
-          ? 'saving'
-          : editor.note
-            ? 'savedShort'
-            : 'draftShort',
+        : editor.note
+          ? 'localStatus'
+          : 'draftShort',
   );
 
   function notify(key: MessageKey, args?: MessageArgs): void {
@@ -1548,58 +1553,68 @@
             >
           {/if}
         {:else}
-          <h1>{t(trash ? 'trash' : 'allNotes')}</h1>
-          <span>{t(query ? 'matches' : 'records', { count: notes.length })}</span>
-          <button
-            class="icon-button list-select-button"
-            title={t('selectNotes')}
-            disabled={busy || !state || state.profile.read_only}
-            aria-label={t('selectNotes')}
-            on:click={() => {
-              selecting = true;
-              selection = new Set();
-            }}
-          >
-            <Icon name="list-checks" size={18} />
-          </button>
-          <button
-            class="icon-button"
-            aria-label={t('refreshList')}
-            title={t('refresh')}
-            disabled={busy}
-            on:click={() => run(() => refreshState(true))}
-            ><Icon name="refresh-cw" size={16} /></button
-          >
-          <details class="action-menu" data-menu>
-            <!-- svelte-ignore a11y_no_redundant_roles (WebKitGTK exposes an unknown AT-SPI role without this explicit role.) -->
-            <summary
-              role="button"
-              class="icon-button"
-              aria-label={t('moreActions')}
-              title={t('moreActions')}><Icon name="ellipsis" /></summary
+          <div class="list-heading-main">
+            <h1>{t(trash ? 'trash' : 'allNotes')}</h1>
+            {#if state}<span
+                class="list-space-label"
+                title={profileLabel(state.profile, t, language, preferences.timeZone)}
+                >{state.profile.kind === 'account'
+                  ? state.profile.username || t('accountSpace')
+                  : t(state.profile.kind === 'recovery' ? 'recoveryShort' : 'localShort')}</span
+              >{/if}
+          </div>
+          <div class="list-heading-actions">
+            <span class="list-record-count"
+              >{t(query ? 'matches' : 'records', { count: notes.length })}</span
             >
-            <div class="menu-panel">
-              <button
-                disabled={!state || busy || state.profile.read_only}
-                on:click={(event) => menuAction(event, importMarkdown)}
-                ><Icon name="file-input" />{t('importMarkdown')}</button
+            <button
+              class="icon-button list-select-button"
+              title={t('selectNotes')}
+              disabled={busy || !state || state.profile.read_only}
+              aria-label={t('selectNotes')}
+              on:click={() => {
+                selecting = true;
+                selection = new Set();
+              }}
+            >
+              <Icon name="list-checks" size={18} />
+            </button>
+            <button
+              class="icon-button"
+              aria-label={t('refreshList')}
+              title={t('refresh')}
+              disabled={busy}
+              on:click={() => run(() => refreshState(true))}
+              ><Icon name="refresh-cw" size={16} /></button
+            >
+            <details class="action-menu" data-menu>
+              <!-- svelte-ignore a11y_no_redundant_roles (WebKitGTK exposes an unknown AT-SPI role without this explicit role.) -->
+              <summary
+                role="button"
+                class="icon-button"
+                aria-label={t('moreActions')}
+                title={t('moreActions')}><Icon name="ellipsis" /></summary
               >
-              {#if pendingMarkdown}<button
-                  on:click={() => {
-                    pendingMarkdown = null;
-                  }}><Icon name="x" />{t('cancel')} · {t('importMarkdown')}</button
-                >{/if}
-              <button disabled={!state || busy} on:click={(event) => menuAction(event, exportNotes)}
-                ><Icon name="file-output" />{t(trash ? 'exportTrash' : 'exportNotes')}</button
-              >
-              <button on:click={(event) => menuAction(event, () => openSettings('account'))}
-                ><Icon name="user" />{t('accountTab')}</button
-              >
-              <button on:click={(event) => menuAction(event, () => openSettings())}
-                ><Icon name="settings" />{t('settings')}</button
-              >
-            </div>
-          </details>
+              <div class="menu-panel">
+                <button
+                  disabled={!state || busy || state.profile.read_only}
+                  on:click={(event) => menuAction(event, importMarkdown)}
+                  ><Icon name="file-input" />{t('importNote')}</button
+                >
+                {#if pendingMarkdown}<button
+                    on:click={() => {
+                      pendingMarkdown = null;
+                    }}><Icon name="x" />{t('cancel')} · {t('importNote')}</button
+                  >{/if}
+                <button disabled={!state || busy} on:click={(event) => menuAction(event, exportNotes)}
+                  ><Icon name="file-output" />{t(trash ? 'exportTrashZip' : 'exportNoteSetZip')}</button
+                >
+                <button on:click={(event) => menuAction(event, () => openSettings())}
+                  ><Icon name="settings" />{t('settings')}</button
+                >
+              </div>
+            </details>
+          </div>
         {/if}
       </div>
       <label class="search"
@@ -1651,23 +1666,6 @@
         </div>
       {/each}
     </div>
-    <footer class="list-footer">
-      <button
-        class="profile-button"
-        aria-label={t('switchSpace')}
-        title={state
-          ? profileLabel(state.profile, t, language, preferences.timeZone)
-          : t('currentSpace')}
-        on:click={() => run(() => openSettings('account'))}
-      >
-        <Icon name={state?.profile.kind === 'account' ? 'cloud' : 'file-text'} size={18} />
-        <span
-          >{state?.profile.kind === 'account'
-            ? state.profile.username
-            : t(state?.profile.kind === 'recovery' ? 'recoverySpace' : 'localNotes')}</span
-        ><Icon name="chevron-down" size={16} />
-      </button>
-    </footer>
   </section>
   <section class="workspace" aria-label={t('noteEditor')}>
     <header class="workspace-header">
@@ -2020,39 +2018,29 @@
         <summary
           role="button"
           class="status-button"
-          class:error={!!editor.error}
+          class:error={!!editor.error ||
+            state?.sync.state === 'error' ||
+            state?.sync.state === 'auth_required' ||
+            state?.sync.state === 'recovery_required'}
           aria-label={t('statusDetails')}
           title={t('statusDetails')}
         >
-          <Icon
-            name={editorPage === 'welcome'
-              ? 'file-text'
-              : editor.error
-                ? 'circle-alert'
-                : editor.saving || editor.unsaved || editor.composing
-                  ? 'refresh-cw'
-                  : editor.note
-                    ? 'check'
-                    : 'file-text'}
-            size={16}
-          />
+          <Icon name={editor.error ? 'circle-alert' : 'file-text'} size={16} />
           <span>{saveShortLabel}</span><span class="status-divider"></span>
           <Icon
             name={state?.profile.kind !== 'account'
               ? 'file-text'
-              : state.sync.state === 'synced'
-                ? 'cloud-check'
-                : state.sync.state === 'offline' || state.sync.state === 'error'
+              : state.sync.state === 'offline'
                   ? 'cloud-off'
-                  : state.sync.state === 'syncing'
-                    ? 'refresh-cw'
+                  : ['error', 'auth_required', 'recovery_required'].includes(state.sync.state)
+                    ? 'circle-alert'
                     : 'cloud'}
             size={16}
           />
           <span
             class:cloud-warning={state?.sync.state === 'error' ||
               state?.sync.state === 'auth_required' ||
-              state?.sync.state === 'recovery_required'}>{syncLabel}</span
+              state?.sync.state === 'recovery_required'}>{syncSummaryLabel}</span
           ><Icon name="chevron-down" size={14} />
         </summary>
         <div class="status-panel">
