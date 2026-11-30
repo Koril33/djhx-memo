@@ -161,7 +161,7 @@ $avdManager = Join-Path $sdk 'cmdline-tools\latest\bin\avdmanager.bat'
 - Ubuntu 24.04.3 已在 4 GiB/2 vCPU 的专用 VM 上完成 Vagrant SSH、普通用户免密 SSH 和 GNOME Wayland 登录；AT-SPI 定位 Mousepad `text` 控件并写入、读回合成标记，可见 PNG 已核对。初次桌面安装切换到 NetworkManager，旧 networkd 等待单元使第一次启动多等约 120 秒，现已在配置中有条件停用。回环断网演练验证了来宾独立观测 `online → offline → online`，并保留关网时的截图。WebKitGTK 4.1 为 `2.52.6-0ubuntu0.24.04.2`，AppIndicator 为 `58-1ubuntu24.04.1`，中文输入法组件已装，实际组合输入及钥匙环解锁另验。实装旧正式 DEB 0.2.7、建立干净/旧版快照，并已从干净快照恢复后重跑 SSH 和 GUI 探针。
 - Android 已冷启动，`adb` 从 `emulator-5554` 重新绑定至 `emulator-5556`。在 Settings 以 UI Automator 定位搜索入口、点击并确认进入聚焦搜索框，目视核对 720×1280 PNG；预期故障有独立截图。回环断网演练确认 Wi-Fi/移动数据停用后夹具不可达，模拟报错后恢复可达。建立 `clean-20261130`、`old-0.2.7-20261130`，核实旧正式 APK 实装 code 22，并恢复到未安装产品的干净快照。未测试覆盖升级业务。
 - 三端同时运行时，统一 `Probe -ExerciseFailure` 和 `Network` 均通过各自断言；宿主余约 6.3 GiB 内存。这是一次并行环境冒烟和证据复跑，不代表长期稳定性或三端产品同步。三端都已建立 `clean-20261130` 与 `old-0.2.7-20261130`，从干净环境重新接入未安装产品；未运行候选包业务与覆盖升级。
-- `ENV-08` 为 `BLOCKED`：没有获授权的独立、受正式客户端信任的测试 HTTPS。`ENV-06` 回环 HTTP 夹具仅探测来宾断网和退出恢复，不使用生产服务，不计为 HTTPS、SSE 或三端同步通过。
+- 第一阶段当时的 `ENV-08` 为 `BLOCKED`：没有获授权的独立、受正式客户端信任的测试 HTTPS。`ENV-06` 回环 HTTP 夹具仅探测来宾断网和退出恢复，不计为 HTTPS、SSE 或三端同步通过。后续维护者授权本轮仅用合成账号接入 `memo.djhx.site`，三端 HTTPS 与实际收发已有证据；这不是 SQLite／epoch 隔离验证。候选安装、实测和未闭合项见[0.2.8 三端虚拟机验证](releases/0.2.8-vm-validation.md)。
 
 ## 5. 测试环境、网络与版本基线
 
