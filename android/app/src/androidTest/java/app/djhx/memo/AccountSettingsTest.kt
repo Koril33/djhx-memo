@@ -3,6 +3,7 @@ package app.djhx.memo
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -99,6 +100,46 @@ class AccountSettingsTest {
                 assertNull(node("On this device"))
                 click(offline)
                 waitFor { node("Space settings") != null && node(offline) != null && node("On this device") != null }
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                store.clear()
+                PresentationStore(app).update(original)
+            }
+        }
+    }
+
+    @Test fun losingDefaultNetworkShowsEditorNoticeBeforeAnySyncAttempt() {
+        val app = ApplicationProvider.getApplicationContext<MemoApplication>()
+        val store = ViewModelStore()
+        val internetRoute = mutableStateOf(true)
+        lateinit var model: MemoModel
+        val original = PresentationStore(app).preferences
+        val offline = "Offline · Keep editing locally"
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    model = MemoModel(app, Accounts(firstAccountSync = "pending"))
+                    store.put("network-editor", model)
+                    activity.presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai"))
+                    activity.setContent {
+                        MemoPresentation(activity.presentation) {
+                            MemoScreen(model, onLink = {}, deviceHasInternetRoute = internetRoute.value)
+                        }
+                    }
+                }
+                waitFor { !model.busy && model.state.optJSONObject("sync")?.optString("state") == "pending" }
+                scenario.onActivity { model.newNote() }
+                waitFor { model.editorOpen && node("Draft") != null }
+                assertNull(node(offline))
+                scenario.onActivity { internetRoute.value = false }
+                waitFor { node(offline) != null }
+                click(offline)
+                waitFor { node("On this device") != null }
+                assertEquals("pending", model.state.optJSONObject("sync")?.optString("state"))
+                click("Close")
+                scenario.onActivity { internetRoute.value = true }
+                waitFor { node(offline) == null }
             }
         } finally {
             instrumentation.runOnMainSync {

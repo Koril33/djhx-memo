@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
                     window.statusBarColor = android.graphics.Color.TRANSPARENT
                     window.navigationBarColor = android.graphics.Color.TRANSPARENT
                 }
-                MemoScreen(model, ::openLink)
+                MemoScreen(model, ::openLink, rememberInternetRouteAvailable())
             }
         }
     }
@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 @Suppress("CyclomaticComplexMethod", "TooGenericExceptionCaught")
-internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
+internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInternetRoute: Boolean = true) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf("display") }
     var more by remember { mutableStateOf(false) }
@@ -512,7 +512,13 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                     }
                 }
                 AttentionBanner(model, onSettings = openSettings)
-                if (model.editorOpen && model.state.optJSONObject("sync")?.optString("state") == "offline") {
+                val syncState = model.state.optJSONObject("sync")?.optString("state")
+                val showOffline = when (syncState) {
+                    "offline" -> true
+                    "pending", "syncing", "synced" -> !deviceHasInternetRoute
+                    else -> false // Keep sign-in, recovery and sync errors authoritative.
+                }
+                if (model.editorOpen && profile?.optString("kind") == "account" && showOffline) {
                     OfflineEditingNotice { statusDetails = true }
                 }
             }
