@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 @Suppress("CyclomaticComplexMethod", "TooGenericExceptionCaught")
-private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
+internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf("display") }
     var more by remember { mutableStateOf(false) }
@@ -206,7 +206,7 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
             }
         }
     }
-    var importConfirm by rememberSaveable { mutableStateOf(false) }
+    var importTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var pickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val token = pickerToken
@@ -337,7 +337,8 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                         Column(
                             Modifier.weight(1f).heightIn(min = 48.dp)
                                 .clickable { if (model.editorOpen) statusDetails = true else openSettings("spaces") }
-                                .padding(vertical = 4.dp)
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Text(
                                 if (model.editorOpen) {
@@ -356,15 +357,18 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                if (model.editorOpen) compactSaveLabel(model) else shortProfileLabel(profile),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (model.saveFailed) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
+                            val subtitle = if (model.editorOpen) editorSaveNotice(model) else shortProfileLabel(profile)
+                            if (subtitle != null) {
+                                Text(
+                                    subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (model.saveFailed) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                         if (model.editorOpen) {
                             MemoIconButton(
@@ -376,7 +380,7 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                             }
                         } else {
                             MemoIconButton(
-                                cloudIcon(model.state.optJSONObject("sync")),
+                                cloudIcon(model.state.optJSONObject("sync"), showSynced = true),
                                 statusLabel
                             ) { statusDetails = true }
                         }
@@ -435,20 +439,22 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                                             model.showTrash(!model.trash)
                                         }
                                     }
-                                    MemoMenuItem(
-                                        R.drawable.ic_ui_file_input,
-                                        stringResource(R.string.import_markdown),
-                                        !model.busy && profile?.optBoolean("read_only") != true
-                                    ) {
-                                        more = false
-                                        if (profile?.optString("kind") == "account") importConfirm = true else launchImport()
+                                    if (!model.editorOpen) {
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_file_input,
+                                            stringResource(R.string.import_note),
+                                            !model.busy && profile != null && !profile.optBoolean("read_only")
+                                        ) {
+                                            more = false
+                                            importTarget = profile?.optString("id")
+                                        }
                                     }
                                     MemoMenuItem(
                                         R.drawable.ic_ui_file_output,
                                         stringResource(
                                             if (model.editorOpen) {
                                                 R.string.export_current_note
-                                            } else if (model.trash) R.string.export_trash else R.string.export_space
+                                            } else if (model.trash) R.string.export_trash_zip else R.string.export_note_set_zip
                                         ),
                                         enabled = !model.busy && !model.noteExport.writing && noteExportId == null &&
                                             (!model.editorOpen || model.content.isNotBlank())
@@ -474,7 +480,7 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                                         val deleted = model.selected!!.optBoolean("deleted")
                                         val purgeState = model.selected!!.optString("purge_state")
                                         if (!deleted || purgeState != "purged") {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            Spacer(Modifier.height(8.dp))
                                             if (deleted) {
                                                 MemoMenuItem(
                                                     R.drawable.ic_ui_trash_2,
@@ -506,6 +512,9 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                     }
                 }
                 AttentionBanner(model, onSettings = openSettings)
+                if (model.editorOpen && model.state.optJSONObject("sync")?.optString("state") == "offline") {
+                    OfflineEditingNotice { statusDetails = true }
+                }
             }
         },
         floatingActionButton = {
@@ -574,21 +583,39 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
             }
         }
     }
-    if (importConfirm) {
+    importTarget?.let { target ->
+        val destination = profile?.takeIf { it.optString("id") == target }
         MemoAlertDialog(
-            onDismissRequest = { importConfirm = false },
-            title = { Text(stringResource(R.string.import_markdown)) },
-            text = { Text(stringResource(R.string.import_cloud_help)) },
+            onDismissRequest = { importTarget = null },
+            title = { Text(stringResource(R.string.import_note)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (destination == null) {
+                        Text(stringResource(R.string.error_session))
+                    } else {
+                        Text(profileLabel(destination), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.import_file_requirement))
+                        if (destination.optString("kind") == "account") {
+                            Text(stringResource(R.string.import_cloud_help))
+                        }
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    importConfirm = false
-                    launchImport()
-                }) { Text(stringResource(R.string.okay)) }
+                TextButton(
+                    enabled = destination != null,
+                    onClick = {
+                        importTarget = null
+                        if (model.state.optJSONObject("profile")?.optString("id") == target) {
+                            launchImport()
+                        } else {
+                            model.reportText(R.string.error_session)
+                        }
+                    }
+                ) { Text(stringResource(R.string.choose_import_file)) }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { importConfirm = false }
-                ) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { importTarget = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -1098,18 +1125,34 @@ private fun AttentionBanner(model: MemoModel, onSettings: (String) -> Unit) {
 }
 
 @Composable
-private fun compactSaveLabel(model: MemoModel): String = stringResource(
-    when {
-        model.saveFailed -> R.string.save_failed_short
-        model.pending -> R.string.save_pending
-        model.selected == null -> R.string.draft_short
-        else -> R.string.saved_short
+private fun OfflineEditingNotice(onStatus: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().background(colors.surfaceVariant)
+            .clickable(onClickLabel = stringResource(R.string.status_details), onClick = onStatus)
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MemoIcon(R.drawable.ic_ui_cloud_off, tint = colors.onSurfaceVariant)
+        Text(
+            stringResource(R.string.cloud_offline),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant
+        )
     }
-)
+}
 
-private fun cloudIcon(sync: JSONObject?): Int = when (sync?.optString("state")) {
+@Composable
+private fun editorSaveNotice(model: MemoModel): String? = when {
+    model.saveFailed -> stringResource(R.string.save_failed_short)
+    model.selected == null -> stringResource(R.string.draft_short)
+    else -> null
+}
+
+private fun cloudIcon(sync: JSONObject?, showSynced: Boolean = false): Int = when (sync?.optString("state")) {
+    "synced" -> if (showSynced) R.drawable.ic_ui_cloud_check else R.drawable.ic_ui_cloud
     "local" -> R.drawable.ic_ui_file_text
-    "synced" -> R.drawable.ic_ui_cloud_check
     "offline" -> R.drawable.ic_ui_cloud_off
     "auth_required", "recovery_required", "error" -> R.drawable.ic_ui_circle_alert
     else -> R.drawable.ic_ui_cloud
