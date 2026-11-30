@@ -69,10 +69,30 @@ async function clickText(text) {
     `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===${JSON.stringify(text)} && b.getClientRects().length).click()`,
   );
 }
+async function checkSelectionLayout() {
+  const layout = () =>
+    evaluate(`[
+      document.querySelector('.list-heading h1')?.textContent,
+      document.querySelector('.list-space-label')?.textContent,
+      document.querySelector('.search').getBoundingClientRect().top,
+    ]`);
+  const before = await layout();
+  assert.ok(before[0] && before[1], 'the view and space must be visible');
+  await click('选择笔记');
+  await until(`document.activeElement?.classList.contains('selection-exit')`);
+  assert.deepEqual(
+    await layout(),
+    before,
+    'multi-select must keep the view, space and search position',
+  );
+  await evaluate(`document.querySelector('.selection-exit').click()`);
+  await until(`document.activeElement?.classList.contains('list-select-button')`);
+  assert.deepEqual(await layout(), before, 'cancel must restore the original toolbar');
+}
 let fixture;
 const body = `Windows 0.1.4 验证 ${Date.now()}`;
 try {
-  await until(`!!document.querySelector('.cm-content')`);
+  await until(`!!document.querySelector('main[aria-busy="false"]')`);
   const runtime = await evaluate(`window.__TAURI_INTERNALS__.invoke('runtime_info')`);
   assert.equal(runtime.version, process.env.DJHX_EXPECTED_VERSION ?? '0.1.5');
   assert.equal(runtime.debug_http, true);
@@ -88,6 +108,14 @@ try {
   await send('Input.insertText', { text: body });
   await until(`document.querySelector('.note-card-title')?.textContent===${JSON.stringify(body)}`);
   fixture = (await core({ action: 'list' }))[0];
+  assert.ok(
+    await evaluate(`(() => {
+    const slot = document.querySelector('.cm-lineNumbers .cm-gutterElement');
+    return slot && slot.getBoundingClientRect().width >= 48 &&
+      getComputedStyle(slot.closest('.cm-gutters')).borderRightWidth === '0px';
+  })()`),
+    'line numbers must have a wider, borderless gutter',
+  );
   await new Promise((resolve) => setTimeout(resolve, 650));
   await send('Input.insertText', { text: ' additional input' });
   await until(
@@ -138,6 +166,7 @@ try {
   assert.equal(await evaluate(`document.documentElement.scrollWidth<=window.innerWidth`), true);
   await click('显示笔记列表');
   assert.equal(await evaluate(`document.documentElement.scrollWidth<=window.innerWidth`), true);
+  await checkSelectionLayout();
   await click('隐藏笔记列表');
   await send('Emulation.clearDeviceMetricsOverride');
   const collapsed = await send('Page.captureScreenshot', { format: 'png' });
@@ -158,6 +187,7 @@ try {
   await until(`document.querySelector('.note-column').textContent.includes('暂无笔记')`);
   await click('回收站');
   await until(`!!document.querySelector('.note-card')`);
+  await checkSelectionLayout();
   await evaluate(`document.querySelector('.note-card').click()`);
   await until(`document.querySelector('.info-strip.warning-strip')?.textContent.includes('恢复')`);
   await click('笔记操作');

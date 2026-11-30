@@ -203,20 +203,56 @@ svg {
 }
 .list-heading {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   margin-bottom: 12px;
+  min-width: 0;
+}
+.list-heading-main,
+.list-heading-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.list-heading-main {
+  gap: 8px;
+}
+.list-heading-actions {
+  min-height: 40px;
+  gap: 4px;
 }
 .list-heading h1 {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.list-heading > span {
+.list-space-label {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 3px 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+}
+.list-record-count {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--muted);
-  margin-left: auto;
-  white-space: nowrap;
+  margin-right: auto;
 }
 .list-heading .icon-button {
   width: 36px;
@@ -330,27 +366,6 @@ svg {
 .list-empty strong {
   font-size: 13px;
   font-weight: 400;
-}
-.list-footer {
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-}
-.profile-button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.profile-button span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .workspace {
   min-width: 0;
@@ -1300,21 +1315,17 @@ svg {
   color: var(--muted);
 }
 
-/* List selection keeps the heading height and content alignment stable. */
-.list-heading {
-  min-height: 40px;
-}
-.list-heading.selecting {
-  gap: 4px;
-  margin-left: -4px;
-  margin-right: -4px;
-  padding: 2px 4px;
+.list-heading-actions.selecting {
+  margin-inline: -4px;
+  padding-inline: 4px;
   border-radius: 10px;
   background: var(--selected);
 }
 .selection-count {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
