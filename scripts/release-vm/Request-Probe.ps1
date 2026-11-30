@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-$directory = New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA DjhxReleaseVm) -Force
+$directory = New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'DjhxReleaseVm/ui-v2') -Force
 $id = [guid]::NewGuid().ToString('N')
 $request = Join-Path $directory.FullName "$id.request"
 $response = Join-Path $directory.FullName "$id.json"

@@ -196,7 +196,7 @@ function Probe-Network($name) {
             if ($name -eq 'windows') {
                 $cred = (Get-Content -Raw -LiteralPath (Join-Path $local credentials.local.json) | ConvertFrom-Json).windows
                 if (!$cred.password -or $cred.username -cne $targets.windows.username) { throw 'Missing local dedicated guest credentials' }
-                [IO.File]::WriteAllText($passwordFile, $cred.password)
+                [IO.File]::WriteAllText($passwordFile, $cred.password + [Environment]::NewLine)
             }
         }
         function Reachable {
@@ -210,7 +210,9 @@ function Probe-Network($name) {
             }
             $null = Find-Desktop $name
             $exe = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-            $arguments = @('-NoProfile', '-Command', "curl.exe -sS --noproxy '*' --max-time 3 '$url'; Write-Output GUEST_END")
+            $source = "curl.exe -sS --noproxy '*' --max-time 3 '$url'; Write-Output GUEST_END"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($source))
+            $arguments = @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded)
             $reply = Tool (VBox) (@('guestcontrol', $targets.$name.uuid, 'run', '--exe', $exe, '--username', $cred.username,
                 '--passwordfile', $passwordFile, '--timeout', '8000', '--', $exe) + $arguments) 12
             if ($reply -notlike '*GUEST_END*') { throw 'Guest reachability probe did not complete' }
@@ -330,7 +332,9 @@ foreach ($name in $platforms) {
                 "$($session -replace '\r?\n', '; '); $probe"
             }
             windows {
-                $reply = Desktop-Ssh windows 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\DjhxReleaseVm\Request-Probe.ps1'
+                $request = '$ProgressPreference="SilentlyContinue"; try { $path = Join-Path $env:LOCALAPPDATA "DjhxReleaseVm/Drivers/Request-Probe.ps1"; if (!(Test-Path -LiteralPath $path)) { $path = "C:\ProgramData\DjhxReleaseVm\Request-Probe.ps1" }; & $path } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }'
+                $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($request))
+                $reply = Desktop-Ssh windows "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
                 $value = $reply | ConvertFrom-Json
                 if ($value.user -ine $targets.windows.username -or $value.session -lt 1 -or $value.text -cne 'DJHX release VM Windows UI probe') { throw 'Windows interactive user, session or exact marker did not match' }
                 $reply

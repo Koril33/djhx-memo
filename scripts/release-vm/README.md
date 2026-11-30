@@ -56,7 +56,13 @@ $share = '\\VBOXSVR\release-bootstrap'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$share\Initialize-WindowsGuest.ps1" -Username koril -PublicKeyPath "$share\id_ed25519.pub"
 ```
 
-重启克隆后检查已进入普通测试用户桌面，再从宿主移除 bootstrap 共享：`& $vbox sharedfolder remove $testVmUuid --name release-bootstrap`。自动登录口令只保存在本机忽略目录和克隆的 Winlogon 配置中。探针通过宿主回环 SSH 发送固定请求，由来宾交互会话中的任务用 UI Automation 操作记事本。检查 WebView2、中文输入法、UAC、托盘和文件选择器时不得用宿主桌面代替。若初始化中途失败，不盲目重复（测试用户可能已建）；修复已报告的来宾组件，或从干净克隆重来。
+若来宾看不到 `\\VBOXSVR\release-bootstrap`，可把上述四个非敏感文件打包，经仅绑定宿主 `127.0.0.1` 的临时 HTTP 服务传入来宾（VirtualBox NAT 中通常为 `10.0.2.2`）；比较宿主、来宾的 `Get-FileHash` 后在来宾解包执行，随即关闭临时服务。不要分享整个工作区或凭据目录。
+
+重启克隆后检查已进入普通测试用户桌面；首次登录有隐私设置界面时，为专用测试用户关闭非必要选项并完成初始化。持久 bootstrap 共享要在克隆正常关机后从宿主移除：`& $vbox sharedfolder remove $testVmUuid --name release-bootstrap`。自动登录口令只保存在本机忽略目录和克隆的 Winlogon 配置中。探针通过宿主回环 SSH 发送固定请求，由来宾交互会话中的任务用 UI Automation 操作记事本。检查 WebView2、中文输入法、UAC、托盘和文件选择器时不得用宿主桌面代替。
+
+已初始化的克隆可在普通测试用户的 `%LOCALAPPDATA%\DjhxReleaseVm\Drivers` 下成对更新 `Watch-Probe.ps1` 和 `Request-Probe.ps1`，并仅从该用户的交互登录启动更新后的 watcher（用 `powershell.exe -NoProfile -MTA -WindowStyle Hidden -ExecutionPolicy Bypass -File <完整文件路径>`）。宿主优先使用这份专用配置；没有用户覆盖才使用 `C:\ProgramData\DjhxReleaseVm` 下的初始化版本。不要在同一登录会话启动两个使用相同请求目录的 watcher。
+
+若初始化在创建测试账户后中断，先检查错误；仅确认是本脚本创建的专用账户时才用 `-Resume` 重试，脚本会检查账户描述并复用已有配置文件。Windows 可选 OpenSSH 功能首次安装时可能等待 Windows Update；如失败，保留错误码，不把 NAT 转发端口打开等同于 SSH 已启动。
 
 ### Android API 35
 
