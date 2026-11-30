@@ -31,7 +31,7 @@
 
 ## 验证与测试隔离
 
-候选安装包的三端原生界面操作、自动截图及问题描述格式见 [发布前虚拟机验收方案](release-vm-validation.md)。
+候选安装包的三端环境搭建、原生界面操作、自动截图及问题描述格式见 [发布前虚拟机验收实施手册](release-vm-validation.md)。
 
 按 [validation](validation.md)选择模块入口。Windows 没有 Bash 时使用模块 README 中的原生命令；服务端 Unix 部署及 Android JNI 的未移植环节用已说明的 Linux/WSL 环境，不虚报原生 Windows 全链路通过。
 
