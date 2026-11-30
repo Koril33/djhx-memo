@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 /** Saved-account presentation and reauthentication intent are exercised in real Compose. */
 @RunWith(AndroidJUnit4::class)
 class AccountSettingsTest {
-    private class Accounts : CoreBridge {
+    private class Accounts(private val firstAccountSync: String = "auth_required") : CoreBridge {
         var active = "account-a"
         private fun profile(id: String) = JSONObject().put("id", id).put("kind", "account")
             .put("label", id).put("username", id).put("server_url", "https://fixture.invalid").put("read_only", false)
@@ -26,7 +26,7 @@ class AccountSettingsTest {
                 .put("profiles", JSONArray().put(profile("account-a")).put(profile("account-b")))
                 .put("event_seq", active).put("redirects", JSONObject())
                 .put("credential_persistent", true)
-                .put("sync", JSONObject().put("state", if (active == "account-a") "auth_required" else "synced"))
+                .put("sync", JSONObject().put("state", if (active == "account-a") firstAccountSync else "synced"))
             "list" -> JSONArray()
             "switch" -> {
                 active = fields.toMap()["profile_id"].toString()
@@ -59,6 +59,39 @@ class AccountSettingsTest {
         var target = checkNotNull(node(label))
         while (!target.isClickable && target.parent != null) target = target.parent
         assertTrue(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    @Test fun offlineAccountEditorShowsNoticeAndOpensStatusDetails() {
+        val app = ApplicationProvider.getApplicationContext<MemoApplication>()
+        val store = ViewModelStore()
+        lateinit var model: MemoModel
+        val original = PresentationStore(app).preferences
+        val offline = "Offline · Keep editing locally"
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    model = MemoModel(app, Accounts(firstAccountSync = "offline"))
+                    store.put("offline-editor", model)
+                    activity.presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai"))
+                    activity.setContent {
+                        MemoPresentation(activity.presentation) {
+                            MemoScreen(model, onLink = {})
+                        }
+                    }
+                }
+                waitFor { !model.busy && model.state.optJSONObject("sync")?.optString("state") == "offline" }
+                assertNull(node(offline))
+                scenario.onActivity { model.newNote() }
+                waitFor { model.editorOpen && node(offline) != null }
+                click(offline)
+                waitFor { node("Space settings") != null && node(offline) != null }
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                store.clear()
+                PresentationStore(app).update(original)
+            }
+        }
     }
 
     @Test fun savedAccountsKeepLoginCollapsedAndChangingSpaceAbandonsReauthentication() {

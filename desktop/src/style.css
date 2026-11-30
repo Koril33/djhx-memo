@@ -219,6 +219,7 @@ svg {
   gap: 8px;
 }
 .list-heading-actions {
+  min-height: 40px;
   gap: 4px;
 }
 .list-heading h1 {
@@ -1314,24 +1315,17 @@ svg {
   color: var(--muted);
 }
 
-/* List selection keeps the heading height and content alignment stable. */
-.list-heading {
-  min-height: 0;
-}
-.list-heading.selecting {
-  flex-direction: row;
-  align-items: center;
-  min-height: 40px;
-  gap: 4px;
-  margin-left: -4px;
-  margin-right: -4px;
-  padding: 2px 4px;
+.list-heading-actions.selecting {
+  margin-inline: -4px;
+  padding-inline: 4px;
   border-radius: 10px;
   background: var(--selected);
 }
 .selection-count {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   font-weight: 600;

@@ -159,7 +159,6 @@
     <string name="export_expired">导出请求无法恢复，请打开笔记重新导出。未改用当前笔记写入旧请求。</string>
     <string name="export_short">导出</string>
     <string name="save_failed_short">保存失败</string>
-    <string name="saved_short">已保存</string>
     <string name="draft_short">草稿</string>
     <string name="local_status">本机保存</string>
     <string name="cloud_status">云同步</string>
@@ -215,8 +214,8 @@
     <string name="undo_partial">部分笔记状态已变化，未能恢复。请在回收站检查。</string>
     <string name="undo_trash">撤销删除</string>
     <string name="trashed_count">已移入回收站 %1$d 条</string>
-    <string name="import_markdown">导入 Markdown</string>
     <string name="import_note">导入笔记</string>
+    <string name="import_file_requirement">每次可选择一个 UTF-8 Markdown（.md）文件。</string>
     <string name="import_cloud_help">导入到当前账号后会同步到其他设备。是否继续？</string>
     <string name="markdown_imported">已导入到当前空间并保存。</string>
     <string name="import_invalid">请选择有效的 UTF-8 Markdown 文件。</string>

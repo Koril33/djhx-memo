@@ -57,6 +57,10 @@ export const messages = {
   },
   importMarkdown: { 'zh-CN': '导入 Markdown', en: 'Import Markdown' },
   importNote: { 'zh-CN': '导入笔记', en: 'Import note' },
+  importFileRequirement: {
+    'zh-CN': '每次可选择一个 UTF-8 Markdown（.md）文件。',
+    en: 'Choose one UTF-8 Markdown (.md) file at a time.',
+  },
   importedMarkdown: { 'zh-CN': '已导入到 {space}', en: 'Imported into {space}' },
   importCloud: {
     'zh-CN': '导入到当前账号后会同步到其他设备。继续？',
@@ -110,7 +114,6 @@ export const messages = {
   searchNotes: { 'zh-CN': '搜索笔记', en: 'Search notes' },
   noNotesYet: { 'zh-CN': '暂无笔记', en: 'No notes yet' },
   emptyNoteTitle: { 'zh-CN': '空白笔记', en: 'Empty note' },
-  savedShort: { 'zh-CN': '已保存', en: 'Saved' },
   draftShort: { 'zh-CN': '草稿', en: 'Draft' },
   statusDetails: { 'zh-CN': '保存与同步状态', en: 'Save & sync status' },
   localStatus: { 'zh-CN': '本地保存', en: 'Local save' },
@@ -249,10 +252,6 @@ export const messages = {
     'zh-CN': '回收站',
     en: 'Trash',
   },
-  exportTrash: {
-    'zh-CN': '导出回收站',
-    en: 'Export trash',
-  },
   exportTrashZip: {
     'zh-CN': '导出回收站 ZIP',
     en: 'Export trash (ZIP)',
@@ -296,10 +295,6 @@ export const messages = {
   localTagline: {
     'zh-CN': '文字先留在你身边',
     en: 'Your words stay with you',
-  },
-  switchSpace: {
-    'zh-CN': '切换空间',
-    en: 'Switch space',
   },
   noteList: {
     'zh-CN': '笔记列表',

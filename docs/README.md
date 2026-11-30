@@ -5,7 +5,7 @@
 ## 入口
 
 - 使用：[quick-start](quick-start.md)　安装、离线使用与接入自有服务器。
-- 客户端界面整理：[client-0.2.8-development](client-0.2.8-development.md)　讨论依据、截图、契约取舍与验收清单。
+- 客户端界面整理：[client-0.2.8-development](client-0.2.8-development.md)　讨论依据、改动前截图及[验证记录](releases/0.2.8-validation.md)。
 - 开发：[dev-setup](dev-setup.md)　公共工具链入口（[Linux](dev-setup-linux-portable.md) / [Windows](dev-setup-windows.md)）。
 - 架构：[architecture](architecture.md)　模块、数据流与跨端边界。
 - 验收：[validation](validation.md)　本地检查与三端 v1 清单。

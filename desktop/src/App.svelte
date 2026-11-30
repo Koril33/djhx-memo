@@ -136,6 +136,8 @@
   let runtime: RuntimeInfo | null = null;
   let notes: Note[] = [];
   let selecting = false;
+  let selectNotesButton: HTMLButtonElement;
+  let selectionExitButton: HTMLButtonElement;
   let selection = new Set<string>();
   type BatchResult = {
     results: {
@@ -322,7 +324,7 @@
   async function importMarkdown(confirmed = false): Promise<void> {
     const profile = state!.profile;
     if (!pendingMarkdown) {
-      if (profile.kind === 'account' && !confirmed) {
+      if (!confirmed) {
         markdownConfirmProfile = profile;
         return;
       }
@@ -1493,77 +1495,82 @@
     aria-label={t('noteList')}
   >
     <header class="list-header">
-      <div
-        class="list-heading"
-        class:selecting
-        role="toolbar"
-        aria-label={t(selecting ? 'selectNotes' : 'noteList')}
-      >
-        {#if selecting}
-          <button
-            class="icon-button selection-exit"
-            disabled={busy}
-            aria-label={t('cancel')}
-            title={t('cancel')}
-            on:click={clearListActions}><Icon name="x" size={18} /></button
-          >
-          <strong class="selection-count">{t('selectedCount', { count: selection.size })}</strong>
-          <button
-            class="selection-all"
-            class:checked={selection.size === notes.length && notes.length > 0}
-            disabled={busy || !notes.length}
-            title={t('selectAll')}
-            aria-label={t('selectAll')}
-            aria-pressed={selection.size === notes.length && notes.length > 0}
-            on:click={() => {
-              selection =
-                selection.size === notes.length ? new Set() : new Set(notes.map((n) => n.id));
-            }}
-          >
-            <span class="selection-check" aria-hidden="true"
-              >{#if selection.size === notes.length && notes.length > 0}<Icon
-                  name="check"
-                  size={12}
-                />{/if}</span
-            >{t('selectAllShort')}
-          </button>
-          {#if trash}
+      <div class="list-heading">
+        <div class="list-heading-main">
+          <h1>{t(trash ? 'trash' : 'allNotes')}</h1>
+          {#if state}<span
+              class="list-space-label"
+              title={profileLabel(state.profile, t, language, preferences.timeZone)}
+              >{state.profile.kind === 'account'
+                ? state.profile.username || t('accountSpace')
+                : t(state.profile.kind === 'recovery' ? 'recoveryShort' : 'localShort')}</span
+            >{/if}
+        </div>
+        <div
+          class="list-heading-actions"
+          class:selecting
+          role="toolbar"
+          aria-label={t(selecting ? 'selectNotes' : 'noteList')}
+        >
+          {#if selecting}
             <button
-              class="icon-button selection-restore"
-              disabled={busy || !selection.size}
-              aria-label={t('restoreNote')}
-              title={t('restoreNote')}
-              on:click={() => run(() => batchRestore())}
-              ><Icon name="rotate-ccw" size={18} /></button
+              class="icon-button selection-exit"
+              disabled={busy}
+              aria-label={t('cancel')}
+              title={t('cancel')}
+              bind:this={selectionExitButton}
+              on:click={async () => {
+                clearListActions();
+                await tick();
+                selectNotesButton?.focus();
+              }}><Icon name="x" size={18} /></button
             >
+            <strong class="selection-count">{t('selectedCount', { count: selection.size })}</strong>
             <button
-              class="icon-button selection-trash"
-              disabled={busy || !selection.size}
-              aria-label={t('purgeNote')}
-              title={t('purgeNote')}
-              on:click={openBatchPurgeConfirmation}><Icon name="trash-2" size={18} /></button
+              class="selection-all"
+              class:checked={selection.size === notes.length && notes.length > 0}
+              disabled={busy || !notes.length}
+              title={t('selectAll')}
+              aria-label={t('selectAll')}
+              aria-pressed={selection.size === notes.length && notes.length > 0}
+              on:click={() => {
+                selection =
+                  selection.size === notes.length ? new Set() : new Set(notes.map((n) => n.id));
+              }}
             >
+              <span class="selection-check" aria-hidden="true"
+                >{#if selection.size === notes.length && notes.length > 0}<Icon
+                    name="check"
+                    size={12}
+                  />{/if}</span
+              >{t('selectAllShort')}
+            </button>
+            {#if trash}
+              <button
+                class="icon-button selection-restore"
+                disabled={busy || !selection.size}
+                aria-label={t('restoreNote')}
+                title={t('restoreNote')}
+                on:click={() => run(() => batchRestore())}
+                ><Icon name="rotate-ccw" size={18} /></button
+              >
+              <button
+                class="icon-button selection-trash"
+                disabled={busy || !selection.size}
+                aria-label={t('purgeNote')}
+                title={t('purgeNote')}
+                on:click={openBatchPurgeConfirmation}><Icon name="trash-2" size={18} /></button
+              >
+            {:else}
+              <button
+                class="icon-button selection-trash"
+                disabled={busy || !selection.size}
+                aria-label={t('moveToTrash')}
+                title={t('moveToTrash')}
+                on:click={() => run(() => batchTrash())}><Icon name="trash-2" size={18} /></button
+              >
+            {/if}
           {:else}
-            <button
-              class="icon-button selection-trash"
-              disabled={busy || !selection.size}
-              aria-label={t('moveToTrash')}
-              title={t('moveToTrash')}
-              on:click={() => run(() => batchTrash())}><Icon name="trash-2" size={18} /></button
-            >
-          {/if}
-        {:else}
-          <div class="list-heading-main">
-            <h1>{t(trash ? 'trash' : 'allNotes')}</h1>
-            {#if state}<span
-                class="list-space-label"
-                title={profileLabel(state.profile, t, language, preferences.timeZone)}
-                >{state.profile.kind === 'account'
-                  ? state.profile.username || t('accountSpace')
-                  : t(state.profile.kind === 'recovery' ? 'recoveryShort' : 'localShort')}</span
-              >{/if}
-          </div>
-          <div class="list-heading-actions">
             <span class="list-record-count"
               >{t(query ? 'matches' : 'records', { count: notes.length })}</span
             >
@@ -1572,9 +1579,12 @@
               title={t('selectNotes')}
               disabled={busy || !state || state.profile.read_only}
               aria-label={t('selectNotes')}
-              on:click={() => {
+              bind:this={selectNotesButton}
+              on:click={async () => {
                 selecting = true;
                 selection = new Set();
+                await tick();
+                selectionExitButton?.focus();
               }}
             >
               <Icon name="list-checks" size={18} />
@@ -1606,16 +1616,20 @@
                       pendingMarkdown = null;
                     }}><Icon name="x" />{t('cancel')} · {t('importNote')}</button
                   >{/if}
-                <button disabled={!state || busy} on:click={(event) => menuAction(event, exportNotes)}
-                  ><Icon name="file-output" />{t(trash ? 'exportTrashZip' : 'exportNoteSetZip')}</button
+                <button
+                  disabled={!state || busy}
+                  on:click={(event) => menuAction(event, exportNotes)}
+                  ><Icon name="file-output" />{t(
+                    trash ? 'exportTrashZip' : 'exportNoteSetZip',
+                  )}</button
                 >
                 <button on:click={(event) => menuAction(event, () => openSettings())}
                   ><Icon name="settings" />{t('settings')}</button
                 >
               </div>
             </details>
-          </div>
-        {/if}
+          {/if}
+        </div>
       </div>
       <label class="search"
         ><Icon name="search" size={20} /><input
@@ -2031,10 +2045,10 @@
             name={state?.profile.kind !== 'account'
               ? 'file-text'
               : state.sync.state === 'offline'
-                  ? 'cloud-off'
-                  : ['error', 'auth_required', 'recovery_required'].includes(state.sync.state)
-                    ? 'circle-alert'
-                    : 'cloud'}
+                ? 'cloud-off'
+                : ['error', 'auth_required', 'recovery_required'].includes(state.sync.state)
+                  ? 'circle-alert'
+                  : 'cloud'}
             size={16}
           />
           <span
@@ -2060,6 +2074,10 @@
             >
           </div>
           <dl class="status-details">
+            {#if state}
+              <dt>{t('currentSpace')}</dt>
+              <dd>{profileLabel(state.profile, t, language, preferences.timeZone)}</dd>
+            {/if}
             <dt>{t('localStatus')}</dt>
             <dd>{saveLabel}</dd>
             <dt>{t('cloudStatus')}</dt>
@@ -2564,7 +2582,10 @@
       <p>
         <strong>{profileLabel(markdownConfirmProfile, t, language, preferences.timeZone)}</strong>
       </p>
-      <p class="help-text">{t('importCloud')}</p>
+      <p class="help-text">{t('importFileRequirement')}</p>
+      {#if markdownConfirmProfile.kind === 'account'}
+        <p class="help-text">{t('importCloud')}</p>
+      {/if}
       <div class="dialog-actions">
         <button
           class="secondary-button"

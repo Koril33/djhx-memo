@@ -148,9 +148,15 @@
     '.cm-gutters': {
       backgroundColor: 'transparent',
       color: 'var(--muted)',
-      borderRight: '1px solid var(--border)',
+      borderRight: 'none',
     },
-    '.cm-lineNumbers .cm-gutterElement': { color: 'var(--muted)' },
+    '.cm-lineNumbers .cm-gutterElement': {
+      boxSizing: 'border-box',
+      minWidth: '48px',
+      padding: '0 12px 0 8px',
+      textAlign: 'right',
+      fontVariantNumeric: 'tabular-nums',
+    },
   });
 
   /**

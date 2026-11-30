@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 @Suppress("CyclomaticComplexMethod", "TooGenericExceptionCaught")
-private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
+internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf("display") }
     var more by remember { mutableStateOf(false) }
@@ -206,7 +206,7 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
             }
         }
     }
-    var importConfirm by rememberSaveable { mutableStateOf(false) }
+    var importTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var pickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val token = pickerToken
@@ -376,7 +376,7 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                             }
                         } else {
                             MemoIconButton(
-                                cloudIcon(model.state.optJSONObject("sync")),
+                                cloudIcon(model.state.optJSONObject("sync"), showSynced = true),
                                 statusLabel
                             ) { statusDetails = true }
                         }
@@ -439,10 +439,10 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_file_input,
                                             stringResource(R.string.import_note),
-                                            !model.busy && profile?.optBoolean("read_only") != true
+                                            !model.busy && profile != null && !profile.optBoolean("read_only")
                                         ) {
                                             more = false
-                                            if (profile?.optString("kind") == "account") importConfirm = true else launchImport()
+                                            importTarget = profile?.optString("id")
                                         }
                                     }
                                     MemoMenuItem(
@@ -508,6 +508,9 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
                     }
                 }
                 AttentionBanner(model, onSettings = openSettings)
+                if (model.editorOpen && model.state.optJSONObject("sync")?.optString("state") == "offline") {
+                    OfflineEditingNotice { statusDetails = true }
+                }
             }
         },
         floatingActionButton = {
@@ -576,21 +579,30 @@ private fun MemoScreen(model: MemoModel, onLink: (String) -> Unit) {
             }
         }
     }
-    if (importConfirm) {
+    importTarget?.let { target ->
         MemoAlertDialog(
-            onDismissRequest = { importConfirm = false },
-            title = { Text(stringResource(R.string.import_markdown)) },
-            text = { Text(stringResource(R.string.import_cloud_help)) },
+            onDismissRequest = { importTarget = null },
+            title = { Text(stringResource(R.string.import_note)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.import_file_requirement))
+                    if (profile?.optString("id") == target && profile.optString("kind") == "account") {
+                        Text(stringResource(R.string.import_cloud_help))
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    importConfirm = false
-                    launchImport()
+                    importTarget = null
+                    if (model.state.optJSONObject("profile")?.optString("id") == target) {
+                        launchImport()
+                    } else {
+                        model.reportText(R.string.error_session)
+                    }
                 }) { Text(stringResource(R.string.okay)) }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { importConfirm = false }
-                ) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { importTarget = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -1100,6 +1112,25 @@ private fun AttentionBanner(model: MemoModel, onSettings: (String) -> Unit) {
 }
 
 @Composable
+private fun OfflineEditingNotice(onStatus: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().background(colors.surfaceVariant)
+            .clickable(onClickLabel = stringResource(R.string.status_details), onClick = onStatus)
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MemoIcon(R.drawable.ic_ui_cloud_off, tint = colors.onSurfaceVariant)
+        Text(
+            stringResource(R.string.cloud_offline),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
 private fun compactSaveLabel(model: MemoModel): String = stringResource(
     when {
         model.saveFailed -> R.string.save_failed_short
@@ -1108,7 +1139,8 @@ private fun compactSaveLabel(model: MemoModel): String = stringResource(
     }
 )
 
-private fun cloudIcon(sync: JSONObject?): Int = when (sync?.optString("state")) {
+private fun cloudIcon(sync: JSONObject?, showSynced: Boolean = false): Int = when (sync?.optString("state")) {
+    "synced" -> if (showSynced) R.drawable.ic_ui_cloud_check else R.drawable.ic_ui_cloud
     "local" -> R.drawable.ic_ui_file_text
     "offline" -> R.drawable.ic_ui_cloud_off
     "auth_required", "recovery_required", "error" -> R.drawable.ic_ui_circle_alert
