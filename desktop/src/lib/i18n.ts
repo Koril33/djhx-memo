@@ -55,16 +55,16 @@ export const messages = {
     'zh-CN': '已彻底删除 {count} 条 · 失败 {failed} 条',
     en: 'Permanently deleted {count} notes · {failed} failed',
   },
-  importMarkdown: { 'zh-CN': '导入 Markdown', en: 'Import Markdown' },
   importNote: { 'zh-CN': '导入笔记', en: 'Import note' },
+  chooseImportFile: { 'zh-CN': '选择文件', en: 'Choose file' },
   importFileRequirement: {
     'zh-CN': '每次可选择一个 UTF-8 Markdown（.md）文件。',
     en: 'Choose one UTF-8 Markdown (.md) file at a time.',
   },
   importedMarkdown: { 'zh-CN': '已导入到 {space}', en: 'Imported into {space}' },
   importCloud: {
-    'zh-CN': '导入到当前账号后会同步到其他设备。继续？',
-    en: 'Imported notes will sync to your other devices. Continue?',
+    'zh-CN': '导入后会同步到该账号的其他设备。',
+    en: 'After import, the note will sync to the other devices on this account.',
   },
   importInvalid: {
     'zh-CN': '请选择有效的 UTF-8 Markdown 文件。',

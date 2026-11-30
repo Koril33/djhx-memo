@@ -2578,7 +2578,7 @@
       tabindex="-1"
     >
       <span class="import-icon"><Icon name="file-input" size={24} /></span>
-      <h2 id="markdown-heading">{t('importMarkdown')}</h2>
+      <h2 id="markdown-heading">{t('importNote')}</h2>
       <p>
         <strong>{profileLabel(markdownConfirmProfile, t, language, preferences.timeZone)}</strong>
       </p>
@@ -2604,7 +2604,7 @@
               if (target?.id !== state?.profile.id) throw new LocalizedError('profileChanged');
               await importMarkdown(true);
             });
-          }}>{t('importMarkdown')}</button
+          }}>{t('chooseImportFile')}</button
         >
       </div>
     </div>

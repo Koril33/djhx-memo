@@ -20,7 +20,8 @@ class AccountSettingsTest {
     private class Accounts(private val firstAccountSync: String = "auth_required") : CoreBridge {
         var active = "account-a"
         private fun profile(id: String) = JSONObject().put("id", id).put("kind", "account")
-            .put("label", id).put("username", id).put("server_url", "https://fixture.invalid").put("read_only", false)
+            .put("label", "$id · https://fixture.invalid").put("username", id)
+            .put("server_url", "https://fixture.invalid").put("read_only", false)
         override suspend fun call(action: String, vararg fields: Pair<String, Any?>): Any = when (action) {
             "state" -> JSONObject().put("profile", profile(active))
                 .put("profiles", JSONArray().put(profile("account-a")).put(profile("account-b")))
@@ -28,6 +29,7 @@ class AccountSettingsTest {
                 .put("credential_persistent", true)
                 .put("sync", JSONObject().put("state", if (active == "account-a") firstAccountSync else "synced"))
             "list" -> JSONArray()
+            "get" -> JSONObject().put("id", "fixture-note").put("content", "Synthetic saved note")
             "switch" -> {
                 active = fields.toMap()["profile_id"].toString()
                 JSONObject()
@@ -39,7 +41,8 @@ class AccountSettingsTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private fun node(label: String): AccessibilityNodeInfo? {
         fun find(current: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (current.text?.toString() == label || current.contentDescription?.toString() == label) return current
+            val matchesText = current.text?.lineSequence()?.any { it == label } == true
+            if (matchesText || current.contentDescription?.toString() == label) return current
             for (index in 0 until current.childCount) current.getChild(
                 index
             )?.let { find(it)?.let { found -> return found } }
@@ -61,7 +64,7 @@ class AccountSettingsTest {
         assertTrue(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
-    @Test fun offlineAccountEditorShowsNoticeAndOpensStatusDetails() {
+    @Test fun accountImportShowsDestinationAndOfflineEditorKeepsStatusDetails() {
         val app = ApplicationProvider.getApplicationContext<MemoApplication>()
         val store = ViewModelStore()
         lateinit var model: MemoModel
@@ -81,10 +84,21 @@ class AccountSettingsTest {
                 }
                 waitFor { !model.busy && model.state.optJSONObject("sync")?.optString("state") == "offline" }
                 assertNull(node(offline))
+                click("More")
+                click("Import note")
+                waitFor { node("Choose file") != null }
+                assertNotNull(node("Import note"))
+                assertNotNull(node("account-a · https://fixture.invalid"))
+                assertNotNull(node("Choose one UTF-8 Markdown (.md) file at a time."))
+                assertNotNull(node("After import, the note will sync to the other devices on this account."))
+                click("Cancel")
                 scenario.onActivity { model.newNote() }
-                waitFor { model.editorOpen && node(offline) != null }
+                waitFor { model.editorOpen && node(offline) != null && node("Draft") != null }
+                scenario.onActivity { model.open(JSONObject().put("id", "fixture-note")) }
+                waitFor { model.selected?.optString("id") == "fixture-note" && node("Draft") == null }
+                assertNull(node("On this device"))
                 click(offline)
-                waitFor { node("Space settings") != null && node(offline) != null }
+                waitFor { node("Space settings") != null && node(offline) != null && node("On this device") != null }
             }
         } finally {
             instrumentation.runOnMainSync {

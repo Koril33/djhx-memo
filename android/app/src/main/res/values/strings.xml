@@ -216,7 +216,8 @@
     <string name="trashed_count">%1$d moved to trash</string>
     <string name="import_note">Import note</string>
     <string name="import_file_requirement">Choose one UTF-8 Markdown (.md) file at a time.</string>
-    <string name="import_cloud_help">Imported notes will sync to your other devices. Continue?</string>
+    <string name="import_cloud_help">After import, the note will sync to the other devices on this account.</string>
+    <string name="choose_import_file">Choose file</string>
     <string name="markdown_imported">Imported and saved in the current space.</string>
     <string name="import_invalid">Choose a valid UTF-8 Markdown file.</string>
     <string name="import_empty">The Markdown file is empty.</string>

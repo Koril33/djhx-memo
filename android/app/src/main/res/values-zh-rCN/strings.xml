@@ -216,7 +216,8 @@
     <string name="trashed_count">已移入回收站 %1$d 条</string>
     <string name="import_note">导入笔记</string>
     <string name="import_file_requirement">每次可选择一个 UTF-8 Markdown（.md）文件。</string>
-    <string name="import_cloud_help">导入到当前账号后会同步到其他设备。是否继续？</string>
+    <string name="import_cloud_help">导入后会同步到该账号的其他设备。</string>
+    <string name="choose_import_file">选择文件</string>
     <string name="markdown_imported">已导入到当前空间并保存。</string>
     <string name="import_invalid">请选择有效的 UTF-8 Markdown 文件。</string>
     <string name="import_empty">Markdown 文件内容为空。</string>
