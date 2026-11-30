@@ -1,0 +1,11 @@
+{
+  "tools": { "vbox": "", "adb": "", "sdk": "" },
+  "windows": {
+    "name": "djhx-release-win10", "uuid": "", "nic": 1, "sshPort": 2223, "username": "koril"
+  },
+  "ubuntu": {
+    "name": "djhx-release-ubuntu2404", "uuid": "", "nic": 1, "sshPort": 2222, "username": "koril"
+  },
+  "android": { "avd": "djhx-release-api35", "serial": "" },
+  "testHttps": ""
+}
