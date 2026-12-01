@@ -5,12 +5,14 @@
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import Editor from './Editor.svelte';
   import type { EditorView } from '@codemirror/view';
+  import { Transaction } from '@codemirror/state';
   import { splitScroll } from './lib/split-scroll';
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
-  import { call, native, errorText, coreErrorText } from './lib/bridge';
+  import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
+  import { attachmentViewport, type ImageNode } from './lib/attachment-preview';
   import { EditorSession } from './lib/editor-session';
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
@@ -475,6 +477,34 @@
     },
   );
 
+  type ImageInsertResult = { note: Note; may_shift_color: boolean };
+  type ImageReceipt = { committed: boolean; note?: Note | null; may_shift_color?: boolean };
+  let imageFrame: { key: string; nodes: ImageNode[] } | null = null;
+  let imageFrameKey = '';
+  let imageSerial = 0;
+  let imageInFlight = false;
+
+  async function updateImageFrame(key: string, noteId: string | undefined, generation: string | undefined) {
+    if (imageFrameKey === key) return;
+    imageFrameKey = key;
+    imageFrame = null;
+    const clearing = ++imageSerial;
+    // Invalidate the resource namespace even if the next preparation fails.
+    await native('prepare_local_images', { serial: clearing, requestJson: null }).catch(() => {});
+    if (!key || key !== imageFrameKey || !noteId || !generation) return;
+    try {
+      const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id: 'local' });
+      if (key !== imageFrameKey) return;
+      const nodes = await native<ImageNode[]>('prepare_local_images', {
+        serial: ++imageSerial,
+        requestJson: JSON.stringify({ profile_id: 'local', selection_revision, id: noteId, expected_generation: generation }),
+      });
+      if (key === imageFrameKey) imageFrame = { key, nodes };
+    } catch {
+      // Stale, missing, or unavailable resources leave the safe placeholders.
+    }
+  }
+
   const previewState = new PreviewState();
   $: previewSnapshot = previewState.capture({
     source: editor.content,
@@ -482,6 +512,10 @@
     documentKey,
     noteId: editor.note?.id ?? null,
   });
+  $: imageKey = effectiveMode !== 'source' && state?.profile.kind === 'local' && editor.note &&
+    editor.note.content === editor.content && editor.content.includes('![')
+    ? `${previewSnapshot.version}:${editor.note.generation}` : '';
+  $: void updateImageFrame(imageKey, editor.note?.id, editor.note?.generation);
   $: outline = locateHeadings(previewSnapshot.source);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
@@ -501,6 +535,7 @@
           previewSnapshot.version,
           language,
           codeHighlights,
+          imageFrame?.key === imageKey ? imageFrame.nodes : [],
         );
 
   function scheduleHighlight(source: string): void {
@@ -563,18 +598,19 @@
   $: readOnly =
     (busy && !editor.composing) ||
     editor.inputLocked ||
+    imageInFlight ||
     (lifecyclePending && !editor.composing) ||
     !!editor.note?.deleted ||
     !!state?.profile.read_only ||
     (activeMismatch && !editor.composing);
-  $: title = [
-    ...(editor.content
-      .split('\n')
-      .find((line) => line.trim())
-      ?.replace(/^\s*#{1,6}\s+/, '') ?? t('untitled')),
-  ]
-    .slice(0, 80)
-    .join('');
+  $: title = editor.note && editor.note.content === editor.content
+    ? editor.note.title
+    : [
+        ...(editor.content
+          .split('\n')
+          .find((line) => line.trim())
+          ?.replace(/^\s*#{1,6}\s+/, '') ?? t('untitled')),
+      ].slice(0, 80).join('');
 
   function time(value: string | null, locale = language, zone = preferences.timeZone): string {
     return formatTime(value, locale, zone, t('noRecord'));
@@ -984,10 +1020,82 @@
     });
     if (path) notify('exported', { path });
   }
+  async function insertImage(): Promise<void> {
+    if (editorPage === 'welcome' || state?.profile.kind !== 'local' || editor.note?.deleted) return;
+    if (editor.composing) throw new LocalizedError('finishComposition');
+    // Keep an already-visible split view; otherwise focus the source selection.
+    if (effectiveMode === 'preview') setEditorMode('source', false);
+    await tick();
+    const view = sourceView;
+    if (!view || view.composing || view.state.doc.toString() !== editor.content) return;
+    const { from, to } = view.state.selection.main;
+    const source = editor.content;
+    const key = documentKey;
+    const writing = editor;
+    const sameDocument = () => editor === writing && documentKey === key &&
+      state?.profile.id === 'local' && sourceView === view;
+    const encoder = new TextEncoder();
+    const byteOffset = (offset: number) => {
+      const before = source.charCodeAt(offset - 1);
+      const after = source.charCodeAt(offset);
+      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+        throw new LocalizedError('attachmentPosition');
+      }
+      return encoder.encode(source.slice(0, offset)).length;
+    };
+    imageInFlight = true;
+    try {
+      await writing.finishLifecycle(async () => {
+        if (!sameDocument() || writing.content !== source) throw new LocalizedError('profileChanged');
+        const request_id = crypto.randomUUID();
+        const profile_id = 'local';
+        const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id });
+        if (!sameDocument() || writing.content !== source) throw new LocalizedError('profileChanged');
+        const request = { profile_id, selection_revision, request_id, source,
+          start: byteOffset(from), end: byteOffset(to), id: writing.note?.id, expected_generation: writing.note?.generation };
+        let result: ImageInsertResult;
+        try {
+          const raw = await native<string | null>('pick_local_image', { requestJson: JSON.stringify(request) });
+          if (raw === null) return;
+          result = decodeCore<ImageInsertResult>(raw);
+        } catch (error) {
+          const receipt = await call<ImageReceipt>({ action: 'local_image_receipt', profile_id, selection_revision, request_id }).catch(() => null);
+          if (!receipt?.committed || !receipt.note) throw error;
+          result = { note: receipt.note, may_shift_color: !!receipt.may_shift_color };
+        }
+        if (!sameDocument() || (writing.content !== source && writing.content !== result.note.content)) {
+          throw new LocalizedError('profileChanged');
+        }
+        const end = result.note.content.length - (source.length - to);
+        writing.acceptSavedAttachment(result.note);
+        if (view.state.doc.toString() === source && result.note.content.slice(0, from) === source.slice(0, from) &&
+            result.note.content.slice(end) === source.slice(to)) {
+          view.dispatch({ changes: { from, to, insert: result.note.content.slice(from, end) },
+            selection: { anchor: end }, annotations: Transaction.remote.of(true), scrollIntoView: true });
+        }
+        enterNote();
+        if (result.may_shift_color) notify('attachmentColor');
+      });
+    } finally {
+      imageInFlight = false;
+      if (sameDocument()) view.focus();
+    }
+  }
+
   async function exportCurrentNote(): Promise<void> {
     const content = editor.exportSnapshot();
     if (!content.trim()) return;
-    const path = await native<string | null>('export_note', { content });
+    const profile_id = state?.profile.id;
+    const snapshot = editor.note;
+    const key = documentKey;
+    const path = profile_id === 'local'
+      ? await (async () => {
+          const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id });
+          if (key !== documentKey || state?.profile.id !== profile_id) throw new LocalizedError('profileChanged');
+          return native<string | null>('export_local_note', { requestJson: JSON.stringify({ profile_id, selection_revision,
+            id: snapshot?.id, expected_generation: snapshot?.generation, content }) });
+        })()
+      : await native<string | null>('export_note', { content });
     if (path) notify('noteExported', { path });
   }
   async function rescue(andSwitch = false): Promise<void> {
@@ -1830,6 +1938,10 @@
                   on:click={(event) => menuAction(event, () => setDeleted(false))}
                   ><Icon name="rotate-ccw" />{t('restoreNote')}</button
                 >{/if}
+              {#if state?.profile.kind === 'local' && !editor.note?.deleted}
+                <button disabled={busy || lifecyclePending || activeMismatch} on:click={(event) => menuAction(event, insertImage)}
+                  ><Icon name="file-input" />{t('attachmentInsert')}</button>
+              {/if}
               <button
                 disabled={busy || !editor.content}
                 on:click={(event) => menuAction(event, copyBuffer)}
@@ -2095,6 +2207,7 @@
             <article
               class="markdown"
               use:previewEvents
+              use:attachmentViewport={preview}
               role="document"
               aria-label={t('safePreview')}
             >

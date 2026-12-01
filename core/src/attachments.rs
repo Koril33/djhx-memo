@@ -8,5 +8,8 @@ mod references;
 pub(crate) use references::{derive_note, first_image_title};
 
 pub use codec::{ImageError, ImageMime, PreparedImage, prepare_image};
-pub use local::{AttachmentInput, AttachmentPreviewError, LocalImage};
+pub use local::{
+    AttachmentInput, AttachmentPreviewError, LocalExport, LocalExportError, LocalExportJob,
+    LocalImage, LocalPreviewNode, LocalPreviewObject,
+};
 pub use references::{ImageReference, ReferenceError, image_references};

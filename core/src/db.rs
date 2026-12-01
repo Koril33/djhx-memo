@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+pub(crate) mod backfill;
+
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_local.sql"),
     include_str!("../migrations/0002_search.sql"),
@@ -58,7 +60,9 @@ pub(crate) fn open_at_version(path: &Path, target: usize) -> Result<Connection> 
         } else {
             if version > 0 && i as i64 == version {
                 let backup = path.with_extension(format!("before-v{next}.sqlite"));
-                if !backup.exists() {
+                if next == 6 {
+                    backup_before_v6(&db, &backup)?;
+                } else if !backup.exists() {
                     db.backup(
                         rusqlite::MAIN_DB,
                         &backup,
@@ -82,6 +86,60 @@ pub(crate) fn open_at_version(path: &Path, target: usize) -> Result<Connection> 
     }
     private_file(path)?;
     Ok(db)
+}
+
+fn backup_before_v6(db: &Connection, output: &Path) -> Result<()> {
+    use rusqlite::OpenFlags;
+    let check = || -> Result<()> {
+        let metadata = std::fs::symlink_metadata(output)?;
+        if !metadata.is_file() {
+            return Err(AppError::new(
+                "LOCAL_STORAGE_FAILED",
+                "迁移备份不是常规文件",
+            ));
+        }
+        let saved = Connection::open_with_flags(output, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version: i64 = saved.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version != 5 {
+            return Err(AppError::new(
+                "LOCAL_STORAGE_FAILED",
+                "迁移备份不完整，已停止升级",
+            ));
+        }
+        Ok(())
+    };
+    match std::fs::symlink_metadata(output) {
+        Ok(_) => return check(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    // Only publish the stable backup name after SQLite is done copying and
+    // the entire temporary file has been synced. An interruption can leave
+    // a private staging file, never a partial file at the recovery name.
+    let staged = tempfile::Builder::new()
+        .prefix(".memo-before-v6-")
+        .tempfile_in(parent)?;
+    db.backup(
+        rusqlite::MAIN_DB,
+        staged.path(),
+        None::<fn(rusqlite::backup::Progress)>,
+    )?;
+    private_file(staged.path())?;
+    staged.as_file().sync_all()?;
+    match staged.persist_noclobber(output) {
+        Ok(_) => {}
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            check()?;
+        }
+        Err(e) => return Err(e.error.into()),
+    }
+    #[cfg(unix)]
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn private_file(path: &Path) -> Result<()> {
@@ -113,6 +171,12 @@ pub(crate) fn note(db: &Connection, id: &str) -> Result<LocalNote> {
     db.query_row("SELECT id,content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes WHERE id=?",[id],row_note).optional()?.ok_or_else(||AppError::new("NOT_FOUND","笔记不存在"))
 }
 fn check_search_ready(db: &Connection, deleted: Option<bool>) -> Result<()> {
+    if backfill::pending(db)? {
+        return Err(AppError {
+            retryable: true,
+            ..AppError::new("SEARCH_INDEX_NOT_READY", "正在更新搜索索引，正文仍可编辑")
+        });
+    }
     let incomplete: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM note_projection p JOIN notes n ON n.rowid=p.rowid WHERE p.complete=0 AND n.purge_state!='purged' AND (?1 IS NULL OR n.deleted=?1))",
         [deleted], |r| r.get(0),

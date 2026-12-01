@@ -84,6 +84,7 @@ core 应区分 `ATTACHMENT_UNSUPPORTED_FORMAT`、`ATTACHMENT_ANIMATED_UNSUPPORTE
 
 ### 导出
 
+- 单篇本机图片包最多读取 128 MiB 的已登记图片；超过上限时只提供显式文字导出或取消，不生成截断的完整包。平台出口以每次最多 64 KiB 的原生读取交付生成好的临时文件；不缓存可恢复的下载链接。
 - 无附件时保持现有文件类型和 manifest。编辑器确认的单篇正文含有效附件引用时，正常出口为 ZIP，内含 `note.md`、`manifest.json` 和 `attachments/<hex>.<jpg|png>`。单篇使用当前编辑缓冲，保留保存失败时的纯文本救援出口。
 - 本机／账号／恢复空间笔记集、回收站、服务端导出均保持现有正文选择范围。带图或带缺图记录的 ZIP 使用 `format_version=2`，沿用现有 manifest 的笔记记录，`attachments` 数组每条含 `digest`（`sha256:<hex>`）、`file`、`mime`、`size`，每个 digest 只打包一份。单篇的 `notes` 只有一个条目，`file` 为 `note.md`，草稿尚无笔记 ID 时为本次导出生成 UUID，绝不写回原笔记。仅改写包内已经存在的图片目标为相对路径，正确处理引用式和同组定义的普通链接，保持其余文本。
 - 完整包需包含所引用的图片。账号客户端可先下载缺失对象，离线或取不到时给出缺图清单并让用户取消、稍后重试，或明确选择文本导出。仅导出文字时保留未打包的原引用；明确无法取得的对象列入 `missing_attachments`，其余未打包对象列入 `omitted_attachments`，各条目含 `digest` 和去重后的 `note_files` 文件名数组，不把主动省略当对象已丢失。云端仍用 `/v1/export`，保留原 `include_deleted` 参数，附件模式参见 [附件 API](attachment-api.md)。固定正文快照和对应对象代次，用有界逻辑租约而非同时打开所有文件；释放数据库事务后打包到受限私有临时文件或流式输出，不整包跨桥接 Base64。平台通过单次作业句柄交付结果，不默认覆盖已有用户文件；不承诺任意 Android 文档提供者支持原子替换，失败或取消须报告并尽力清理未完成产物。 [既有导出规则](product-v1.md) · [服务端导出实现](../server/export.go)

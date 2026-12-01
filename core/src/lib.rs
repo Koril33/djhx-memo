@@ -79,6 +79,8 @@ impl MemoApp {
         .map_err(|_| CoreError::Storage)?;
         let engine = Arc::new(engine);
         Engine::start(&engine);
+        *lock(&engine.backfill_worker).map_err(|_| CoreError::Storage)? =
+            Some(db::backfill::start(&engine));
         Ok(Arc::new(Self { inner: engine }))
     }
 
@@ -94,9 +96,25 @@ impl MemoApp {
     }
 }
 
+impl Drop for MemoApp {
+    fn drop(&mut self) {
+        // A retiring projection worker must not hold the data-directory lock
+        // when the platform immediately opens the app again.
+        let retiring = self
+            .inner
+            .backfill_worker
+            .lock()
+            .ok()
+            .and_then(|mut worker| worker.take());
+        drop(retiring);
+    }
+}
+
 pub(crate) struct Engine {
     activity: Arc<update_barrier::ActivityGate>,
+    backfill_worker: Mutex<Option<db::backfill::Worker>>,
     attachment_work: Mutex<()>,
+    image_export_work: Arc<AtomicBool>,
     root: PathBuf,
     _root_lock: std::fs::File,
     registry: Mutex<Registry>,
@@ -173,7 +191,9 @@ impl Engine {
             .map_err(|_| AppError::network())?;
         let this = Self {
             activity: Arc::default(),
+            backfill_worker: Mutex::new(None),
             attachment_work: Mutex::new(()),
+            image_export_work: Arc::default(),
             root,
             _root_lock: root_lock,
             registry: Mutex::new(registry),

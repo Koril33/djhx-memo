@@ -236,8 +236,8 @@ export const messages = {
     en: 'ZIP exported: {path}',
   },
   noteExported: {
-    'zh-CN': '笔记已导出为 Markdown：{path}',
-    en: 'Note exported as Markdown: {path}',
+    'zh-CN': '笔记已导出：{path}',
+    en: 'Note exported: {path}',
   },
   rescued: {
     'zh-CN': '当前文字已保全为 Markdown：{path}',
@@ -889,6 +889,16 @@ export const messages = {
     'zh-CN': '已禁止自动加载',
     en: 'Automatic loading blocked',
   },
+  attachmentInsert: { 'zh-CN': '插入图片', en: 'Insert image' },
+  attachmentLoad: { 'zh-CN': '加载图片', en: 'Load image' },
+  attachmentUnavailable: { 'zh-CN': '图片暂不可用', en: 'Image unavailable' },
+  attachmentReadFailed: { 'zh-CN': '无法读取所选图片。', en: 'Could not read the selected image.' },
+  attachmentFormat: { 'zh-CN': '请选择静态 JPEG 或 PNG。', en: 'Choose a static JPEG or PNG.' },
+  attachmentResize: { 'zh-CN': '图片超出大小或处理上限，请缩小后重试。', en: 'Image exceeds the size or processing limit. Resize it and retry.' },
+  attachmentPosition: { 'zh-CN': '无法在此位置插图，请检查编辑内容或选择普通正文。', en: 'Cannot insert an image here. Choose a position in ordinary Markdown text.' },
+  attachmentLimit: { 'zh-CN': '图片节点太多或正文过于复杂。', en: 'Too many images or the Markdown is too complex.' },
+  attachmentColor: { 'zh-CN': '图片已保存，去除颜色描述后可能略有色差。', en: 'Image saved. Removing its color information may change how it looks.' },
+  searchIndexNotReady: { 'zh-CN': '搜索索引尚未就绪，仍可打开和编辑笔记。', en: 'The search index is not ready. You can still open and edit notes.' },
   taskUncheck: {
     'zh-CN': '取消完成',
     en: 'Mark incomplete',

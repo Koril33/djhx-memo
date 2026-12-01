@@ -21,7 +21,9 @@ CREATE TABLE attachment_insert_receipts (
 DROP TRIGGER notes_insert;
 DROP TRIGGER notes_delete;
 DROP TRIGGER notes_update;
-DROP TABLE notes_fts;
+-- Retire the old index by renaming its metadata. Dropping a large FTS table
+-- here could reclaim all of its pages inside the first-open transaction.
+ALTER TABLE notes_fts RENAME TO notes_fts_before_v6;
 CREATE TABLE note_projection (
     rowid INTEGER PRIMARY KEY,
     value TEXT NOT NULL,
@@ -40,6 +42,17 @@ CREATE VIEW note_search AS
   FROM notes n LEFT JOIN note_projection p ON p.rowid=n.rowid;
 CREATE VIRTUAL TABLE notes_fts USING fts5(content,content='note_search',content_rowid='rowid',tokenize='trigram');
 
+-- A range for pre-existing rows and a sparse overlay for notes touched by
+-- live writes ahead of the range cursor. Both survive interruption. A new
+-- empty database does not enter the backfill state.
+CREATE TABLE note_search_backfill (
+  singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+  through_rowid INTEGER,
+  ceiling_rowid INTEGER NOT NULL
+);
+CREATE TABLE note_search_early (rowid INTEGER PRIMARY KEY);
+INSERT INTO note_search_backfill SELECT 1,NULL,max(rowid) FROM notes HAVING max(rowid) IS NOT NULL;
+
 CREATE TRIGGER projection_insert AFTER INSERT ON note_projection BEGIN
   INSERT INTO note_attachment_refs SELECT new.rowid,value FROM json_each(new.value,'$.digests');
 END;
@@ -53,17 +66,27 @@ CREATE TRIGGER notes_insert AFTER INSERT ON notes BEGIN
   INSERT INTO note_projection(rowid,value)
     SELECT new.rowid,value FROM (SELECT memo_note_projection_v1(new.content) AS value LIMIT 1) WHERE value IS NOT NULL;
   INSERT INTO notes_fts(rowid,content) SELECT rowid,content FROM note_search WHERE rowid=new.rowid;
+  INSERT INTO note_search_early(rowid)
+    SELECT new.rowid FROM note_search_backfill WHERE new.rowid<=ceiling_rowid AND (through_rowid IS NULL OR through_rowid<new.rowid);
 END;
 CREATE TRIGGER notes_delete AFTER DELETE ON notes BEGIN
-  INSERT INTO notes_fts(notes_fts,rowid,content) VALUES('delete',old.rowid,coalesce((SELECT content FROM note_projection WHERE rowid=old.rowid),old.content));
+  INSERT INTO notes_fts(notes_fts,rowid,content)
+    SELECT 'delete',old.rowid,coalesce((SELECT content FROM note_projection WHERE rowid=old.rowid),old.content)
+    WHERE NOT EXISTS (SELECT 1 FROM note_search_backfill WHERE old.rowid<=ceiling_rowid AND (through_rowid IS NULL OR through_rowid<old.rowid))
+          OR EXISTS (SELECT 1 FROM note_search_early WHERE rowid=old.rowid);
   DELETE FROM note_projection WHERE rowid=old.rowid;
+  DELETE FROM note_search_early WHERE rowid=old.rowid;
 END;
 CREATE TRIGGER notes_update AFTER UPDATE OF content ON notes WHEN old.content IS NOT new.content BEGIN
-  INSERT INTO notes_fts(notes_fts,rowid,content) VALUES('delete',old.rowid,coalesce((SELECT content FROM note_projection WHERE rowid=old.rowid),old.content));
+  INSERT INTO notes_fts(notes_fts,rowid,content)
+    SELECT 'delete',old.rowid,coalesce((SELECT content FROM note_projection WHERE rowid=old.rowid),old.content)
+    WHERE NOT EXISTS (SELECT 1 FROM note_search_backfill WHERE old.rowid<=ceiling_rowid AND (through_rowid IS NULL OR through_rowid<old.rowid))
+          OR EXISTS (SELECT 1 FROM note_search_early WHERE rowid=old.rowid);
   DELETE FROM note_projection WHERE rowid=old.rowid;
   INSERT INTO note_projection(rowid,value)
     SELECT new.rowid,value FROM (SELECT memo_note_projection_v1(new.content) AS value LIMIT 1) WHERE value IS NOT NULL;
   INSERT INTO notes_fts(rowid,content) SELECT rowid,content FROM note_search WHERE rowid=new.rowid;
+  INSERT INTO note_search_early(rowid)
+    SELECT new.rowid FROM note_search_backfill WHERE new.rowid<=ceiling_rowid AND (through_rowid IS NULL OR through_rowid<new.rowid)
+          AND NOT EXISTS (SELECT 1 FROM note_search_early WHERE rowid=new.rowid);
 END;
-INSERT OR IGNORE INTO note_projection(rowid,value) SELECT rowid,memo_note_projection_v1(content) FROM notes;
-INSERT INTO notes_fts(notes_fts) VALUES('rebuild');

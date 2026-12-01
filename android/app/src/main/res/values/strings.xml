@@ -300,4 +300,20 @@
     <string name="purged_pending_failed">Permanently deleted %1$d · %2$d pending · %3$d failed</string>
     <string name="outline_title">Outline</string>
     <string name="outline_empty">No headings</string>
+    <string name="insert_image">Insert image</string>
+    <string name="attachment_image">Local image</string>
+    <string name="image_unavailable">Image unavailable: %1$s</string>
+    <string name="image_read_failed">Could not read the selected image.</string>
+    <string name="image_input_too_large">The image exceeds 64 MiB.</string>
+    <string name="image_format_failed">Choose a static JPEG or PNG image.</string>
+    <string name="image_resize_needed">Resize the image and try again.</string>
+    <string name="image_reference_limit">The note has too many images or is too complex.</string>
+    <string name="image_position_failed">The editor or selection changed. Select the image again.</string>
+    <string name="image_busy">Image processing is busy. Try again shortly.</string>
+    <string name="image_color_warning">The image was saved. Its colors may differ from the original.</string>
+    <string name="search_index_building">The search index is being rebuilt. Try again shortly.</string>
+    <string name="image_export_incomplete">Cannot make a complete image export</string>
+    <string name="image_export_budget">Images exceed 128 MiB. Cancel, or export text with an attachment manifest.</string>
+    <string name="image_export_missing">%1$d images are unavailable. Cancel to retry, or export text with an attachment manifest.</string>
+    <string name="export_text_only">Export text only</string>
 </resources>

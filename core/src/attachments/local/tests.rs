@@ -38,6 +38,92 @@ fn image_lookup(note: &Value) -> Value {
 }
 
 #[test]
+fn export_verified_local_snapshot_rewrites_images_and_reports_missing_separately() {
+    let (root, app, bytes) = fixture();
+    let saved = insert(&app, &draft("", 0, 0), &bytes).unwrap();
+    let note = &saved["note"];
+    let lookup = image_lookup(note);
+    let digest = lookup["digest"].as_str().unwrap();
+    let source = format!(
+        "![**图像**][p]\n\n[p]: {PREFIX}{digest} \"sample\"\n\n[not an image][p]\n\n![another]({PREFIX}{digest})"
+    );
+    let absent = "1".repeat(64);
+    let app = MemoApp {
+        inner: Arc::new(app),
+    };
+    let mut payload = json!({"profile_id":"local","selection_revision":"0","id":note["id"],"expected_generation":note["generation"],"content":source,"text_only":false});
+    let complete = app.prepare_local_note_export(payload.to_string()).unwrap();
+    assert!(complete.zip && complete.missing.is_empty());
+    assert!(matches!(
+        app.prepare_local_note_export(payload.to_string()),
+        Err(LocalExportError::Busy)
+    ));
+    let read_zip = |job: Arc<LocalExportJob>| {
+        let mut bytes = Vec::new();
+        loop {
+            let part = job.read_chunk().unwrap();
+            assert!(part.len() <= 65536);
+            if part.is_empty() {
+                break;
+            }
+            bytes.extend(part);
+        }
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap()
+    };
+    let mut archive = read_zip(complete.job.unwrap());
+    assert_eq!(archive.len(), 3);
+    let relative = format!("attachments/{digest}.png");
+    let mut verified = Vec::new();
+    archive
+        .by_name(&relative)
+        .unwrap()
+        .read_to_end(&mut verified)
+        .unwrap();
+    assert_eq!(verified, app.inner.read_local_image(&lookup).unwrap().bytes);
+    let mut markdown = String::new();
+    archive
+        .by_name("note.md")
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    assert!(markdown.starts_with(&format!("![**图像**]({relative} \"sample\")")));
+    assert!(
+        markdown.contains(&format!("[p]: {PREFIX}{digest}"))
+            && markdown.contains("[not an image][p]")
+    );
+    assert!(markdown.ends_with(&format!("![another]({relative})")));
+    let with_missing = format!("{source}\n\n![missing]({PREFIX}{absent})");
+    payload["content"] = json!(with_missing);
+    let failed = app.prepare_local_note_export(payload.to_string()).unwrap();
+    assert!(failed.job.is_none());
+    assert_eq!(failed.missing, vec![format!("sha256:{absent}")]);
+    payload["text_only"] = json!(true);
+    let partial = app.prepare_local_note_export(payload.to_string()).unwrap();
+    assert_eq!(partial.omitted, vec![format!("sha256:{digest}")]);
+    let mut archive = read_zip(partial.job.unwrap());
+    assert_eq!(archive.len(), 2);
+    let manifest: Value =
+        serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
+    assert_eq!(
+        manifest["missing_attachments"][0]["note_files"],
+        json!(["note.md"])
+    );
+    assert_eq!(
+        manifest["omitted_attachments"][0]["digest"],
+        format!("sha256:{digest}")
+    );
+    let mut markdown = String::new();
+    archive
+        .by_name("note.md")
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    assert_eq!(markdown, with_missing);
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn local_image_restarts_deduplicates_and_replays_insert_receipt() {
     let (root, app, bytes) = fixture();
     let text = "中文😀选区尾部";
@@ -228,6 +314,61 @@ fn native_attachment_callback_is_chunked_and_rejects_invalid_reader_results() {
 }
 
 #[test]
+fn native_preview_grants_use_utf16_occurrences_and_exact_file_generation() {
+    let (root, app, raw) = fixture();
+    let prefix = "中文😀";
+    let saved = insert(&app, &draft(prefix, prefix.len(), prefix.len()), &raw).unwrap();
+    let request = image_lookup(&saved["note"]);
+    let nodes = app.prepare_local_preview(&request).unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].start as usize, prefix.encode_utf16().count() + 2);
+    let reference = saved["note"]["content"].as_str().unwrap();
+    assert_eq!(nodes[0].end as usize, reference.encode_utf16().count());
+    let grant = nodes.into_iter().next().unwrap().object.unwrap();
+    let handle = MemoApp {
+        inner: Arc::new(app),
+    };
+    assert_eq!(
+        handle.read_preview_object(&grant).unwrap().mime,
+        "image/png"
+    );
+    let db = db::open(&root.join("local.sqlite")).unwrap();
+    let digest = request["digest"].as_str().unwrap();
+    let previous = object(&db, digest).unwrap().unwrap();
+    let path = root
+        .join("local.blobs")
+        .join(format!("blob-{}", previous.generation));
+    std::fs::write(path, "corrupt fixture").unwrap();
+    insert(&handle.inner, &draft("", 0, 0), &raw).unwrap();
+    assert!(matches!(
+        handle.read_preview_object(&grant),
+        Err(AttachmentPreviewError::Unavailable)
+    ));
+    let fresh = handle
+        .prepare_local_preview(&request.to_string())
+        .unwrap()
+        .pop()
+        .unwrap()
+        .object
+        .unwrap();
+    assert_eq!(
+        handle.read_preview_object(&fresh).unwrap().mime,
+        "image/png"
+    );
+    handle
+        .inner
+        .selection_revision
+        .fetch_add(1, Ordering::SeqCst);
+    assert!(matches!(
+        handle.read_preview_object(&fresh),
+        Err(AttachmentPreviewError::Unavailable)
+    ));
+    drop(db);
+    drop(handle);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn generation_publication_never_replaces_an_existing_name() {
     let (root, app, _) = fixture();
     let generation = id();
@@ -299,6 +440,14 @@ fn schema_six_projects_reference_style_search_and_preserves_formal_state() {
         frozen.op_id
     );
     assert!(path.with_extension("before-v6.sqlite").is_file());
+    assert_eq!(
+        db::list(&upgraded, "旅行照", false).unwrap_err().code,
+        "SEARCH_INDEX_NOT_READY"
+    );
+    assert_eq!(
+        db::backfill::step(&mut upgraded).unwrap(),
+        db::backfill::Step::Done
+    );
     assert_eq!(db::list(&upgraded, "旅行照", false).unwrap().len(), 1);
     let hit = db::search_notes(&upgraded, "旅行", false)
         .unwrap()

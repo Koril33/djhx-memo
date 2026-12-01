@@ -54,6 +54,19 @@ export class EditorSession {
     this.changed();
   }
 
+  /** Adopt a native image transaction after the current editor has flushed. */
+  acceptSavedAttachment(note: Note): void {
+    if (this.unsaved || this.composing || this.error || this.saving) {
+      throw new InvokeError({ code: 'LOCAL_GENERATION_CONFLICT', message: '', retryable: false });
+    }
+    this.note = note;
+    this.content = note.content;
+    this.committed = note.content;
+    this.requestId = crypto.randomUUID();
+    this.changed();
+    this.saved();
+  }
+
   edit(content: string): void {
     if (this.inputLocked) {
       this.changed();

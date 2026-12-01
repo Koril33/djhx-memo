@@ -365,6 +365,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "syntect",
+ "tempfile",
  "two-face",
  "uniffi",
  "uuid",

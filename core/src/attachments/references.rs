@@ -17,6 +17,8 @@ pub struct ImageReference {
     pub digest: String,
     /// Parsed, plain-text alternative label; escape for the target renderer.
     pub alt: String,
+    /// Markdown image title, if present; escape before serialization.
+    pub title: String,
     /// Optional width hint; do not use for decoding or allocating a buffer.
     pub width_hint: Option<u16>,
     /// Optional height hint; do not use for decoding or allocating a buffer.
@@ -64,7 +66,12 @@ fn parse(source: &str) -> Result<Parsed, ReferenceError> {
             return Err(ReferenceError::BudgetExceeded);
         }
         match event {
-            Event::Start(Tag::Image { dest_url, id, .. }) => {
+            Event::Start(Tag::Image {
+                dest_url,
+                id,
+                title,
+                ..
+            }) => {
                 if depth == 0 {
                     image_def = events
                         .reference_definitions()
@@ -76,6 +83,7 @@ fn parse(source: &str) -> Result<Parsed, ReferenceError> {
                                 source: span,
                                 digest: digest.into(),
                                 alt: String::new(),
+                                title: title.to_string(),
                                 width_hint,
                                 height_hint,
                             }

@@ -88,12 +88,13 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 
 ## 图片附件原生接口（0.2.10 开发分支，本机空间）
 
-以下是 [当前原生 Core 层](../docs/image-attachments-local-core-validation.md)的接口，不是桌面 WebView 或 Android UI 已接入的能力；账号和恢复空间暂不可使用，不能由 Markdown 触发选图。
+以下是本机空间的原生图片桥接。桌面和 Android 接入方式见[阶段验证](../docs/image-attachments-native-validation.md)。账号和恢复空间暂不可使用，Markdown 不得触发选图。
 
 - `attachment_editor_anchor(profile_id)` 返回 `{selection_revision}`；平台另外捕获笔记或草稿及编辑会话身份。空间切走再切回也会改变这个进程内代次。重新打开进程后须重新获取，不能当成持久会话标识。
 - `MemoApp.insert_local_image(request, input)` 是 UniFFI 方法，桌面 Rust 等价入口为 `insert_local_image_from(request, reader)`。`request` 是 JSON：`profile_id`、`selection_revision`、稳定 UUID `request_id`、`source`、UTF-8 半开区间 `start/end`，已有笔记还带 `id/expected_generation`。回调 `AttachmentInput.read_chunk(maximum)` 返回至多请求长度（最多 64 KiB）的字节、空数组表示 EOF、`None` 表示失败；不得在回调中重入 Core。总输入不超过 64 MiB。响应使用 JSON 信封，成功的 `data` 为 `{note,may_shift_color}`，不含图片或路径。平台须独立锁定编辑会话或拒绝过期选择，旧笔记代次不会覆盖新正文。
 - `local_image_receipt(profile_id,selection_revision,request_id)` 可不重读图片就确认落盘结果。成功回执含 `committed:true,note_id,generation,may_shift_color`；只在原保存代次仍是活动笔记时返回 `note`，否则为 `null`，不得据此覆盖新编辑。尚无回执为 `{committed:false}`。
-- `MemoApp.read_local_image(request)` 只返回与 `profile_id,selection_revision,id,expected_generation,digest` 一致的当前本机正文所引用且已校验的二进制 `LocalImage{bytes,mime,width,height}`，不会取网，也不返回文件路径。失败为 `ATTACHMENT_BUSY` 或 `ATTACHMENT_UNAVAILABLE`。渲染端仍需窗口/快照绑定、正确节点定位和有界调度，不能按全局 digest 暴露浏览路径。
+- `MemoApp.read_local_image(request)` 只返回与 `profile_id,selection_revision,id,expected_generation,digest` 一致的当前本机正文所引用且已校验的二进制 `LocalImage{bytes,mime,width,height}`，不会取网，也不返回文件路径。预览使用 `local_preview_nodes`（桌面 `prepare_local_preview`）：对已保存快照返回 UTF-16 `start/end`、纯文本 `alt` 和可空的不透明对象授权。`read_local_preview_object`（桌面 `read_preview_object`）复核确切文件代次；失败为 `ATTACHMENT_BUSY` 或 `ATTACHMENT_UNAVAILABLE`。平台还要绑定当前窗口和正文快照、精确匹配节点、限制可见图片并发，不按全局 digest 或 Markdown URL 暴露文件。
+- `prepare_local_note_export(request)` 使用 `profile_id,selection_revision,id,expected_generation,content,text_only` 捕获本机单篇缓冲。草稿省略 `id/expected_generation`，已有笔记仍复核其保存代次，不要求缓冲已提交。返回 `{filename,zip,missing,omitted,over_budget,job}`；缺图或超预算的完整导出没有作业，只有用户显式确认才能用 `text_only` 重试。有作业时仅原生持有，`read_chunk()` 每次至多 64 KiB，空块为结束；取消可 `discard()` 或释放句柄。无附件时仍导出 Markdown；图片 ZIP 使用 manifest v2，不跨桥接传整包或文件路径。
 - 写入归入既有更新屏障。搜索收到 `SEARCH_INDEX_NOT_READY` 时不得回退到原文目录筛选或全文搜索；正常打开和编辑笔记不受影响。
 
 ## 原生更新接口（0.1.5）

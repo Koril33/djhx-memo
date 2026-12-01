@@ -821,6 +821,10 @@ mod tests {
             "synthetic offline marker"
         );
         assert_eq!(
+            db::backfill::step(&mut upgraded).unwrap(),
+            db::backfill::Step::Done
+        );
+        assert_eq!(
             db::search_notes(&upgraded, "offline", false).unwrap().len(),
             1
         );

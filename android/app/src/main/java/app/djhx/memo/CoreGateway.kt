@@ -1,11 +1,16 @@
 package app.djhx.memo
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.djhx_memo_core.CoreException
+import uniffi.djhx_memo_core.LocalPreviewNode
+import uniffi.djhx_memo_core.LocalPreviewObject
 import uniffi.djhx_memo_core.MemoApp
 
 /** 平台后台调用契约；测试可以验证 UI 的并发协调而不重写同步规则。 */
@@ -39,7 +44,48 @@ class CoreGateway(context: Context) : CoreBridge {
     override suspend fun call(action: String, vararg fields: Pair<String, Any?>): Any = withContext(Dispatchers.IO) {
         val request = JSONObject().put("action", action)
         fields.forEach { (key, value) -> request.put(key, value ?: JSONObject.NULL) }
-        val result = JSONObject(core.invoke(request.toString()))
+        resultData(core.invoke(request.toString()))
+    }
+
+    internal suspend fun insertImage(request: JSONObject, uri: Uri): JSONObject = withContext(Dispatchers.IO) {
+        try {
+            withPickedImage(
+                appContext,
+                uri
+            ) { input -> resultData(core.insertLocalImage(request.toString(), input)) as JSONObject }
+        } catch (_: SecurityException) {
+            throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+        } catch (_: java.io.IOException) {
+            throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+        }
+    }
+
+    internal suspend fun previewImages(id: String, generation: String): List<LocalPreviewNode> = withContext(
+        Dispatchers.IO
+    ) {
+        val anchor = obj("attachment_editor_anchor", "profile_id" to "local")
+            .put("profile_id", "local").put("id", id).put("expected_generation", generation)
+        core.localPreviewNodes(anchor.toString())
+    }
+
+    internal suspend fun prepareImageExport(request: JSONObject): uniffi.djhx_memo_core.LocalExport = withContext(
+        Dispatchers.IO
+    ) {
+        try { core.prepareLocalNoteExport(request.toString()) } catch (_: uniffi.djhx_memo_core.LocalExportException) {
+            throw CoreFailure("EXPORT_FAILED", "")
+        }
+    }
+
+    internal suspend fun decodeImage(grant: LocalPreviewObject): Bitmap? = withContext(Dispatchers.IO) {
+        val image = core.readLocalPreviewObject(grant)
+        var sample = 1
+        while (maxOf(image.width, image.height) / sample.toUInt() > 640u) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size, options)
+    }
+
+    private fun resultData(raw: String): Any {
+        val result = JSONObject(raw)
         if (!result.optBoolean("ok")) {
             val error = result.optJSONObject("error")
             throw CoreFailure(
@@ -48,7 +94,7 @@ class CoreGateway(context: Context) : CoreBridge {
                 error?.optBoolean("retryable") == true
             )
         }
-        result.opt("data") ?: JSONObject.NULL
+        return result.opt("data") ?: JSONObject.NULL
     }
 }
 

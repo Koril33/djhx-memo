@@ -164,10 +164,12 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     val context = LocalContext.current
     val menuConfiguration = LocalConfiguration.current
     val currentContext = rememberUpdatedState(context)
-    var noteExportId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedExportId by rememberSaveable { mutableStateOf<String?>(null) }
+    val noteExportId = model.noteExport.session.id ?: savedExportId
     noteExportId?.let { id ->
+        LaunchedEffect(id) { savedExportId = id }
         key(id) {
-            NoteExportPicker(id, model) { completed -> if (noteExportId == completed) noteExportId = null }
+            NoteExportPicker(id, model) { completed -> if (savedExportId == completed) savedExportId = null }
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -236,6 +238,13 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                 importer.launch(arrayOf("text/markdown", "text/plain", "application/octet-stream"))
             }
         }
+    }
+    val imageSelectionSource = remember { ImageSelectionSource() }
+    var imagePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val token = imagePickerToken
+        imagePickerToken = null
+        if (token != null) model.completeImage(token, uri)
     }
     BackHandler(model.selecting && !settings) { if (!model.busy) model.cancelSelection() }
     BackHandler(model.editorOpen && !settings) { model.backToList() }
@@ -396,6 +405,19 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     LocalContext provides context,
                                     LocalConfiguration provides menuConfiguration
                                 ) {
+                                    if (model.canInsertImage && !readOnly && !preview) {
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_file_input,
+                                            stringResource(R.string.insert_image),
+                                            !model.busy && imagePickerToken == null && !model.updateLocked
+                                        ) {
+                                            more = false
+                                            model.beginImage(imageSelectionSource.selection(model.content)) { token ->
+                                                imagePickerToken = token
+                                                imagePicker.launch(arrayOf("image/jpeg", "image/png"))
+                                            }
+                                        }
+                                    }
                                     if (model.editorOpen && !preview && !readOnly) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_search,
@@ -462,7 +484,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     ) {
                                         more = false
                                         if (model.editorOpen) {
-                                            model.beginNoteExport()?.let { noteExportId = it.id }
+                                            model.requestNoteExport()
                                         } else {
                                             export()
                                         }
@@ -561,15 +583,25 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         onBlur = model::retrySave,
                         onComposition = model::composing,
                         onEdit = model::edit,
+                        imageSelectionSource = imageSelectionSource,
                         outlineTarget = model.outlineTarget,
                         onOutlineTargetConsumed = model::consumeOutlineTarget
                     )
                     if (preview || readOnly) {
+                        val native = model.imageGateway?.takeIf { profile?.optString("id") == "local" && !model.updateLocked }
+                        val saved = model.selected?.takeIf { it.optString("content") == model.content }
+                        val images = rememberPreviewImages(
+                            native,
+                            saved?.nullableString("id"),
+                            saved?.nullableString("generation")
+                        )
                         MarkdownPreview(
                             model.content,
                             editable = !readOnly && !model.busy,
                             codeHighlights = codeHighlights,
                             modifier = Modifier.fillMaxSize(),
+                            images = images,
+                            decodeImage = native?.let { it::decodeImage },
                             onTask = model::toggleTask,
                             onLink = onLink
                         )
@@ -591,6 +623,33 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                 )
             }
         }
+    }
+    model.imageExportConfirmation?.let { confirmation ->
+        MemoAlertDialog(
+            onDismissRequest = { model.finishImageExportConfirmation(false) },
+            title = { Text(stringResource(R.string.image_export_incomplete)) },
+            text = {
+                Text(
+                    if (confirmation.overBudget) {
+                        stringResource(
+                            R.string.image_export_budget
+                        )
+                    } else {
+                        stringResource(R.string.image_export_missing, confirmation.missing)
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { model.finishImageExportConfirmation(true) }
+                ) { Text(stringResource(R.string.export_text_only)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { model.finishImageExportConfirmation(false) }
+                ) { Text(stringResource(R.string.cancel)) }
+            }
+        )
     }
     importTarget?.let { target ->
         val destination = profile?.takeIf { it.optString("id") == target }

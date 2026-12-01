@@ -2,7 +2,7 @@
 use std::io::{self, Read};
 use std::path::Path;
 
-pub(super) use platform::Directory;
+pub(super) use platform::{Directory, open_input};
 
 const BLOB_DIR: &str = "local.blobs";
 
@@ -79,6 +79,15 @@ mod platform {
     use std::fs::File;
     use std::io;
     use std::path::Path;
+
+    pub(crate) fn open_input(path: &Path) -> io::Result<File> {
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        let file: File = fs::open(path, flags, Mode::empty())?.into();
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        Ok(file)
+    }
 
     pub(crate) struct Directory {
         root: File,
@@ -164,6 +173,18 @@ mod platform {
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ, FILE_SHARE_WRITE, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
+
+    pub(crate) fn open_input(path: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let m = file.metadata()?;
+        if !m.is_file() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        Ok(file)
+    }
 
     pub(crate) struct Directory {
         path: PathBuf,

@@ -359,9 +359,134 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     /** Installation consent temporarily locks editing without dropping its durable buffer. */
     val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.installing == true
 
+    private var imageEdit: ImageEdit? = null
+    internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
+    private val localEditor: Boolean get() = editorOpen && editorProfileId == "local" && currentProfileId() == "local"
+    internal val canInsertImage: Boolean get() = gateway is CoreGateway && localEditor && selected?.optBoolean("deleted") != true
+
+    private fun imageEditorMatches(captured: Long): Boolean = canInsertImage && !compositionActive && revision == captured
+
+    internal fun beginImage(selection: ImageSelection?, launch: (String) -> Unit) = action {
+        if (!canInsertImage || imageEdit != null) return@action
+        if (compositionActive) {
+            reportText(R.string.finish_composition)
+            return@action
+        }
+        // A missing view selection is only safe for a still-empty draft.
+        val range = selection ?: if (content.isEmpty()) ImageSelection(0, 0) else return@action
+        val source = content
+        val captured = revision
+        val start = imageByteOffset(source, range.start)
+        val end = imageByteOffset(source, range.end)
+        if (start == null || end == null || end < start) {
+            reportText(R.string.image_position_failed)
+            return@action
+        }
+        if (!flush() || !imageEditorMatches(captured)) return@action
+        val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to "local")
+        if (!imageEditorMatches(captured)) return@action
+        val request = anchor.put("profile_id", "local").put("request_id", UUID.randomUUID().toString())
+            .put("source", source).put("start", start).put("end", end)
+            .put("id", selected?.optString("id") ?: JSONObject.NULL)
+            .put("expected_generation", selected?.optString("generation") ?: JSONObject.NULL)
+        val operation = ImageEdit(captured, request)
+        imageEdit = operation
+        try {
+            launch(operation.token)
+        } catch (error: Exception) {
+            imageEdit = null
+            throw error
+        }
+    }
+
+    internal fun completeImage(token: String, uri: android.net.Uri?) {
+        val operation = imageEdit?.takeIf { it.token == token } ?: return
+        imageEdit = null
+        if (uri == null || busy || updateLocked) return
+        action {
+            val native = gateway as? CoreGateway ?: return@action
+            val request = operation.request
+            if (!imageEditorMatches(operation.revision) || pending || !operation.matchesSavedNote(selected)) {
+                reportText(R.string.image_position_failed)
+                return@action
+            }
+            val result = try {
+                native.insertImage(request, uri)
+            } catch (error: CoreFailure) {
+                val receipt = gateway.obj(
+                    "local_image_receipt",
+                    "profile_id" to "local",
+                    "selection_revision" to request.getString("selection_revision"),
+                    "request_id" to operation.token
+                )
+                if (!receipt.optBoolean("committed")) throw error
+                receipt
+            }
+            val note = result.optJSONObject("note") ?: throw CoreFailure("LOCAL_GENERATION_CONFLICT", "")
+            if (revision != operation.revision || !canInsertImage) return@action
+            selected = note
+            content = note.getString("content")
+            revision++
+            pending = false
+            firstUncommittedAt = 0
+            localStatus = UiText(R.string.save_success)
+            refreshOutline()
+            noteLargeNoteIfNeeded()
+            if (result.optBoolean("may_shift_color")) actionNotice = UiText(R.string.image_color_warning)
+            loadNotes()
+        }
+    }
+
+    internal var imageExportConfirmation by mutableStateOf<ImageExportConfirmation?>(null)
+        private set
+    private val exportActive: Boolean get() = noteExport.session.active || noteExport.writing || imageExportConfirmation != null
+
+    internal fun requestNoteExport() {
+        if (busy || updateLocked || exportActive) return
+        if (!editorOpen || content.isBlank() || selected?.optString("purge_state") in setOf("pending", "purged")) return
+        if (compositionActive) {
+            reportText(R.string.finish_composition)
+            return
+        }
+        val native = imageGateway
+        if (currentProfileId() != "local" || native == null || !content.contains("![")) {
+            beginNoteExport()
+            return
+        }
+        val source = content
+        val saved = selected
+        val captured = revision
+        action {
+            val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to "local")
+            if (revision != captured || !localEditor || compositionActive) return@action
+            val request = anchor.put("profile_id", "local").put("content", source)
+                .put("id", saved?.optString("id") ?: JSONObject.NULL)
+                .put("expected_generation", saved?.optString("generation") ?: JSONObject.NULL).put("text_only", false)
+            val result = native.prepareImageExport(request)
+            val job = result.job
+            if (job == null) {
+                imageExportConfirmation = ImageExportConfirmation(request, result.missing.size, result.overBudget)
+            } else {
+                noteExport.session.beginNative(result.filename, result.zip, job)
+            }
+        }
+    }
+
+    internal fun finishImageExportConfirmation(textOnly: Boolean) {
+        val confirmation = imageExportConfirmation ?: return
+        imageExportConfirmation = null
+        if (!textOnly) return
+        action {
+            val native = imageGateway ?: return@action
+            val result = native.prepareImageExport(confirmation.request.put("text_only", true))
+            val job = result.job ?: throw CoreFailure("EXPORT_FAILED", "")
+            noteExport.session.beginNative(result.filename, result.zip, job)
+        }
+    }
+
     /** Refuses handoff while composition or another UI operation is unresolved. */
     suspend fun prepareUpdate(): Boolean {
-        if (busy || noteExport.writing) return false
+        if (busy || exportActive || imageEdit != null) return false
         if (compositionActive || !flush()) return false
         val native = gateway as? CoreGateway ?: return false
         native.pauseForUpdate()

@@ -226,6 +226,40 @@ pub struct LocalImage {
     pub height: u32,
 }
 
+/// One parser-authorized occurrence in the saved note, using UTF-16 offsets
+/// for platform editors. A missing object still yields a placeholder node.
+#[derive(uniffi::Record)]
+pub struct LocalPreviewNode {
+    /// Start offset, inclusive.
+    pub start: u32,
+    /// End offset, exclusive.
+    pub end: u32,
+    /// Plain-text alternative label.
+    pub alt: String,
+    /// Exact file generation and authorized snapshot, if bytes are registered.
+    pub object: Option<std::sync::Arc<LocalPreviewObject>>,
+}
+
+/// Opaque native image authority. Platform code must further scope it to its
+/// own active window and preview revision, never serializing it to Markdown.
+#[derive(Clone, uniffi::Object)]
+pub struct LocalPreviewObject {
+    selection: u64,
+    note_id: String,
+    note_generation: i64,
+    digest: String,
+    file_generation: String,
+    width: u32,
+    height: u32,
+}
+
+impl LocalPreviewObject {
+    /// Bounded layout dimensions (not authorization and not decoded pixels).
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+}
+
 /// Reasons a native frontend cannot obtain an image for the saved snapshot.
 #[derive(Debug, uniffi::Error)]
 pub enum AttachmentPreviewError {
@@ -306,11 +340,78 @@ impl MemoApp {
     }
 }
 
+#[uniffi::export]
+impl MemoApp {
+    /// Read bytes for the exact native grant, without accepting a platform path.
+    pub fn read_local_preview_object(
+        &self,
+        grant: std::sync::Arc<LocalPreviewObject>,
+    ) -> std::result::Result<LocalImage, AttachmentPreviewError> {
+        self.read_preview_object(&grant)
+    }
+
+    /// Calculate authorized positions for a saved note without loading images.
+    pub fn local_preview_nodes(
+        &self,
+        request: String,
+    ) -> std::result::Result<Vec<LocalPreviewNode>, AttachmentPreviewError> {
+        self.prepare_local_preview(&request)
+    }
+}
+
 impl MemoApp {
     /// Native desktop equivalent of `insert_local_image`; input reads take
     /// place inside the core's update barrier and image working-set slot.
     pub fn insert_local_image_from(&self, request: &str, input: impl Read) -> String {
         envelope(self.inner.insert_image(request, input))
+    }
+
+    /// Native file-picker entry; the adapter must supply only the selected
+    /// file, never a path provided by Markdown or a WebView request.
+    pub fn insert_local_image_from_path(&self, request: &str, path: &std::path::Path) -> String {
+        match super::files::open_input(path) {
+            Ok(file) => self.insert_local_image_from(request, file),
+            Err(_) => envelope(Err(AppError::new(
+                "ATTACHMENT_READ_FAILED",
+                "无法读取所选图片",
+            ))),
+        }
+    }
+
+    /// Prepare image occurrences in the current, saved local note. Does not
+    /// load bytes. `request` carries profile, selection, note and generation.
+    pub fn prepare_local_preview(
+        &self,
+        request: &str,
+    ) -> std::result::Result<Vec<LocalPreviewNode>, AttachmentPreviewError> {
+        if request.len() > 4096 {
+            return Err(AttachmentPreviewError::Unavailable);
+        }
+        let request =
+            serde_json::from_str(request).map_err(|_| AttachmentPreviewError::Unavailable)?;
+        self.inner
+            .prepare_local_preview(&request)
+            .map_err(preview_error)
+    }
+
+    /// Read the exact generation in an opaque grant, fenced again by the
+    /// current selection and saved note generation. Replacement revokes it.
+    pub fn read_preview_object(
+        &self,
+        grant: &LocalPreviewObject,
+    ) -> std::result::Result<LocalImage, AttachmentPreviewError> {
+        let request = json!({"profile_id":"local", "selection_revision":grant.selection.to_string(), "id":grant.note_id,
+            "expected_generation":grant.note_generation.to_string(), "digest":grant.digest});
+        self.inner
+            .read_local_image_at_generation(&request, Some(&grant.file_generation))
+            .map_err(preview_error)
+    }
+}
+
+fn preview_error(err: AppError) -> AttachmentPreviewError {
+    match err.code.as_str() {
+        "ATTACHMENT_BUSY" | "UPDATE_BUSY" => AttachmentPreviewError::Busy,
+        _ => AttachmentPreviewError::Unavailable,
     }
 }
 
@@ -470,7 +571,68 @@ impl Engine {
         Ok(json!({"note":note.view(false, false),"may_shift_color":prepared.may_shift_color}))
     }
 
+    fn prepare_local_preview(&self, request: &Value) -> Result<Vec<LocalPreviewNode>> {
+        let _activity = self.activity.enter()?;
+        let profile = text(request, "profile_id")?;
+        let selection = text(request, "selection_revision")?
+            .parse()
+            .map_err(|_| invalid())?;
+        let _active = self.check_local_selection(&profile, selection)?;
+        let note_id = text(request, "id")?;
+        let generation = counter(&text(request, "expected_generation")?)?;
+        if !valid_id(&note_id) {
+            return Err(invalid());
+        }
+        let db = db::open(&self.path(&Profile::local()))?;
+        let tx = db.unchecked_transaction()?;
+        let note = db::note(&tx, &note_id)?;
+        if note.generation != generation || note.purge_state == "purged" {
+            return Err(missing());
+        }
+        let mut bytes = 0;
+        let mut utf16 = 0;
+        let mut nodes = Vec::new();
+        for r in image_references(&note.content).map_err(|_| missing())? {
+            let gap = note
+                .content
+                .get(bytes..r.source.start)
+                .ok_or_else(missing)?;
+            let raw = note.content.get(r.source.clone()).ok_or_else(missing)?;
+            let start = utf16 + gap.encode_utf16().count();
+            let end = start + raw.encode_utf16().count();
+            bytes = r.source.end;
+            utf16 = end;
+            let object = object(&tx, &r.digest)?.map(|file| {
+                std::sync::Arc::new(LocalPreviewObject {
+                    selection,
+                    note_id: note_id.clone(),
+                    note_generation: generation,
+                    digest: r.digest,
+                    file_generation: file.generation,
+                    width: file.width,
+                    height: file.height,
+                })
+            });
+            nodes.push(LocalPreviewNode {
+                start: u32::try_from(start).map_err(|_| missing())?,
+                end: u32::try_from(end).map_err(|_| missing())?,
+                alt: r.alt,
+                object,
+            });
+        }
+        tx.commit()?;
+        Ok(nodes)
+    }
+
     fn read_local_image(&self, request: &Value) -> Result<LocalImage> {
+        self.read_local_image_at_generation(request, None)
+    }
+
+    fn read_local_image_at_generation(
+        &self,
+        request: &Value,
+        file_generation: Option<&str>,
+    ) -> Result<LocalImage> {
         let _activity = self.activity.enter()?;
         let profile = text(request, "profile_id")?;
         let selection = text(request, "selection_revision")?
@@ -497,6 +659,9 @@ impl Engine {
             return Err(missing());
         }
         let o = object(&db, &digest)?.ok_or_else(missing)?;
+        if file_generation.is_some_and(|expected| o.generation != expected) {
+            return Err(missing());
+        }
         let bytes = o.read(&self.root, &digest)?;
         drop(guard);
         Ok(LocalImage {
@@ -507,6 +672,9 @@ impl Engine {
         })
     }
 }
+
+mod export;
+pub use export::{LocalExport, LocalExportError, LocalExportJob};
 
 #[cfg(test)]
 mod tests;
