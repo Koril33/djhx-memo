@@ -23,6 +23,10 @@ type Config struct {
 	LoginFailures        int
 	RegisterAttempts     int
 	Heartbeat            time.Duration
+	// BootstrapDir is an exclusive, private, non-backed-up runtime directory.
+	// Empty directory and allowlist leave the capability off.
+	BootstrapDir   string
+	BootstrapUsers []string
 }
 type rateEntry struct {
 	count   int
@@ -44,6 +48,7 @@ type Server struct {
 	rates     map[string]rateEntry
 	streams   map[string]*stream
 	authSlots chan struct{}
+	bootstrap *bootstrapCache
 }
 
 // New validates configuration and initializes request limiting and SSE coordination.
@@ -67,6 +72,11 @@ func New(store *Store, cfg Config) (*Server, error) {
 			return nil, e
 		}
 		s.proxy = append(s.proxy, block)
+	}
+	var err error
+	s.bootstrap, err = newBootstrap(s)
+	if err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -131,8 +141,10 @@ func httpStatus(code string) int {
 		return 403
 	case "NOT_FOUND":
 		return 404
-	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED":
+	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE":
 		return 409
+	case "BOOTSTRAP_EXPIRED":
+		return 410
 	case "NOTE_TOO_LARGE", "NOTE_NOT_FOUND", "INVALID_BASE_REV":
 		return 422
 	case "PROTOCOL_UNSUPPORTED":
@@ -231,7 +243,21 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		h, err := s.store.head(r.Context(), a.UserID)
 		e = err
 		if e == nil {
-			writeJSON(w, 200, map[string]any{"epoch": s.cfg.Epoch, "head_seq": num(h), "protocol_version": 2})
+			status := map[string]any{"epoch": s.cfg.Epoch, "head_seq": num(h), "protocol_version": 2}
+			if s.bootstrap.enabled(a) {
+				status["capabilities"] = []string{"bootstrap_snapshot_v1"}
+			}
+			writeJSON(w, 200, status)
+			return
+		}
+	case r.URL.Path == "/v1/sync/bootstrap" && r.Method == http.MethodPost:
+		e = s.bootstrapStart(w, r, a)
+		if e == nil {
+			return
+		}
+	case strings.HasPrefix(r.URL.Path, "/v1/sync/bootstrap/") && r.Method == http.MethodGet:
+		e = s.bootstrapGet(w, r, a)
+		if e == nil {
 			return
 		}
 	case r.URL.Path == "/v1/sync/push" && r.Method == http.MethodPost:
@@ -581,8 +607,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, a identity) {
 	}
 }
 
-// Shutdown closes SSE streams before HTTP graceful shutdown waits for handlers.
+// Shutdown invalidates bootstrap jobs and closes SSE before HTTP graceful shutdown.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.bootstrap != nil {
+		s.bootstrap.close()
+	}
 	s.mu.Lock()
 	for id, st := range s.streams {
 		close(st.stop)

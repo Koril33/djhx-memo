@@ -3,7 +3,7 @@
   "info": {
     "title": "djhx-memo v1 API",
     "version": "0.1.4",
-    "description": "0.1.4 增量实现契约；同步协议 protocol_version=2。单条彻底删除及兼容门槛见 permanent-deletion.md。"
+    "description": "0.1.4 实现基线，protocol_version=2。首次引导增量已定稿但未发布；新增端点和能力字段标为 x-djhx-status: not-released，见 sync-bootstrap.md。"
   },
   "security": [
     {
@@ -214,6 +214,99 @@
           "default": {
             "$ref": "#/components/responses/ErrorResponse"
           }
+        }
+      }
+    },
+    "/v1/sync/bootstrap": {
+      "post": {
+        "x-djhx-status": "not-released",
+        "operationId": "createSyncBootstrap",
+        "summary": "为首次同步创建一致分页快照",
+        "description": "仅在 sync/status 广告 bootstrap_snapshot_v1 时调用。旧协议仍为 2。按账号、设备、确切会话、epoch、request_id 去重；复核会话后才返回齐备的快照。409 包含 SYNC_EPOCH_MISMATCH 或 BOOTSTRAP_TOO_LARGE；429/503 带 Retry-After。详见 sync-bootstrap.md。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BootstrapStart"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Memo-Protocol",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "const": "2"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同一有效作业的固定 manifest，不包含笔记页",
+            "headers": {"Cache-Control": {"schema": {"const": "no-store"}}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/BootstrapManifest"}
+              }
+            }
+          },
+          "404": {"$ref": "#/components/responses/ErrorResponse"},
+          "409": {"$ref": "#/components/responses/ErrorResponse"},
+          "410": {"$ref": "#/components/responses/ErrorResponse"},
+          "429": {"$ref": "#/components/responses/ErrorResponse"},
+          "503": {"$ref": "#/components/responses/ErrorResponse"},
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        }
+      }
+    },
+    "/v1/sync/bootstrap/{snapshot_id}/pages/{page}": {
+      "get": {
+        "x-djhx-status": "not-released",
+        "operationId": "getSyncBootstrapPage",
+        "summary": "读取同一快照的一页；只允许原设备的确切会话",
+        "description": "完整 JSON 解压后不超过 8 MiB；按 note ID 字节升序，页边界固定。未知、他人作业、禁用和越界均为 404。仅能确认该会话拥有的作业已过期时可用 410 BOOTSTRAP_EXPIRED；epoch 不匹配为 409。详见 sync-bootstrap.md。",
+        "parameters": [
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/Id"}
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "description": "从 0 开始，无前导零的非负十进制整数，严格小于 total_pages",
+            "schema": {"$ref": "#/components/schemas/BootstrapIndex"}
+          },
+          {
+            "name": "epoch",
+            "in": "query",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/Id"}
+          },
+          {
+            "name": "X-Memo-Protocol",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "const": "2"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "固定 manifest 字段、页号及该页笔记",
+            "headers": {"Cache-Control": {"schema": {"const": "no-store"}}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/BootstrapPage"}
+              }
+            }
+          },
+          "404": {"$ref": "#/components/responses/ErrorResponse"},
+          "409": {"$ref": "#/components/responses/ErrorResponse"},
+          "410": {"$ref": "#/components/responses/ErrorResponse"},
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
         }
       }
     },
@@ -728,12 +821,67 @@
           "protocol_version": {
             "type": "integer",
             "const": 2
+          },
+          "capabilities": {
+            "x-djhx-status": "not-released",
+            "description": "可选能力名；bootstrap_snapshot_v1 仅对符合部署启用范围的调用方出现。未知值忽略。",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string"}
           }
         },
         "required": [
           "epoch",
           "head_seq",
           "protocol_version"
+        ]
+      },
+      "BootstrapStart": {
+        "type": "object",
+        "properties": {
+          "epoch": {"$ref": "#/components/schemas/Id"},
+          "request_id": {"$ref": "#/components/schemas/Id"}
+        },
+        "required": ["epoch", "request_id"],
+        "additionalProperties": false
+      },
+      "BootstrapIndex": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "BootstrapManifest": {
+        "type": "object",
+        "description": "snapshot_cursor 为固定 H；非空时 total_pages <= total_rows，应用另校验。",
+        "properties": {
+          "snapshot_id": {"$ref": "#/components/schemas/Id"},
+          "epoch": {"$ref": "#/components/schemas/Id"},
+          "snapshot_cursor": {"$ref": "#/components/schemas/Counter"},
+          "total_rows": {"$ref": "#/components/schemas/BootstrapIndex"},
+          "total_pages": {"$ref": "#/components/schemas/BootstrapIndex"}
+        },
+        "required": ["snapshot_id", "epoch", "snapshot_cursor", "total_rows", "total_pages"],
+        "if": {"properties": {"total_rows": {"const": 0}}},
+        "then": {"properties": {"snapshot_cursor": {"const": "0"}, "total_pages": {"const": 0}}},
+        "else": {"properties": {"snapshot_cursor": {"pattern": "^[1-9][0-9]{0,18}$"}, "total_pages": {"minimum": 1}}}
+      },
+      "BootstrapPage": {
+        "allOf": [
+          {"$ref": "#/components/schemas/BootstrapManifest"},
+          {
+            "type": "object",
+            "properties": {
+              "total_rows": {"minimum": 1},
+              "page": {"$ref": "#/components/schemas/BootstrapIndex"},
+              "notes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": {"$ref": "#/components/schemas/Note"}
+              }
+            },
+            "required": ["page", "notes"]
+          }
         ]
       },
       "Conflict": {

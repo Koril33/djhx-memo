@@ -5,6 +5,7 @@
 ## 入口
 
 - 使用：[quick-start](quick-start.md)　安装、离线使用与接入自有服务器。
+- 0.2.9 候选：[首次云同步修复与发布验证](releases/0.2.9-validation.md)。
 - 客户端界面整理：[client-0.2.8-development](client-0.2.8-development.md)　讨论依据、改动前截图及[验证记录](releases/0.2.8-validation.md)。
 - 开发：[dev-setup](dev-setup.md)　公共工具链入口（[Linux](dev-setup-linux-portable.md) / [Windows](dev-setup-windows.md)）。
 - 架构：[architecture](architecture.md)　模块、数据流与跨端边界。
@@ -25,6 +26,7 @@
 ## 设计与决策
 
 - 架构决策：[adr/README](adr/README.md)，以各条目标明的接受/提议状态为准。
+- 云同步首次引导：[设计定稿](sync-snapshot-bootstrap-design.md)、[ADR-0023](adr/0023-sync-snapshot-bootstrap.md)、[正式规范](../spec/sync-bootstrap.md)与[验证计划](sync-snapshot-bootstrap-validation.md)和[分支实现验证记录](sync-bootstrap-implementation-validation.md)（未发布）。
 - 搜索与快捷键：[search-design](search-design.md) / [shortcuts-design](shortcuts-design.md)。
 - 自动更新：[automatic-update-design](automatic-update-design.md)、[update-publishing](update-publishing.md) 与 [调研](research/rust-gui-auto-update-survey.md)。
 - CLI 调研草案：[cli-design](research/cli-design.md) 与 [跨平台编译调研](research/cli-cross-platform-survey.md)（尚未实现，非 spec 契约）。

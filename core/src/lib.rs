@@ -2,6 +2,7 @@
 //! The behavioral contract is in spec/core-api.md and spec/sync-protocol.md.
 #![warn(missing_docs)]
 
+mod bootstrap;
 mod db;
 mod highlight;
 mod list_actions;
@@ -113,6 +114,7 @@ pub(crate) struct Engine {
     allow_http: bool,
     foreground: AtomicBool,
     event: AtomicU64,
+    selection_revision: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
@@ -188,6 +190,7 @@ impl Engine {
             allow_http,
             foreground: AtomicBool::new(true),
             event: AtomicU64::new(1),
+            selection_revision: AtomicU64::new(0),
         };
         let registry = lock(&this.registry)?;
         this.persist_registry(&registry)?;
@@ -318,8 +321,13 @@ impl Engine {
         // Recovery spaces are read-only archives outside the v1 search scope.
         targets.retain(|p| p.kind != "recovery");
         let mut hits: Vec<crate::search::SearchHit> = Vec::new();
+        let mut initializing = Vec::new();
         for profile in targets {
             let database = db::open(&self.path(&profile))?;
+            if profile.kind == "account" && bootstrap::pending(&database)? {
+                initializing.push(profile.id);
+                continue;
+            }
             for mut hit in db::search_notes(&database, query, include_deleted)? {
                 hit.profile_id = profile.id.clone();
                 hit.space_kind = profile.kind.clone();
@@ -335,7 +343,11 @@ impl Engine {
         });
         let truncated = hits.len() > 50;
         hits.truncate(50);
-        Ok(json!({"hits": hits, "truncated": truncated}))
+        let mut result = json!({"hits": hits, "truncated": truncated});
+        if !initializing.is_empty() {
+            result["initializing_profile_ids"] = json!(initializing);
+        }
+        Ok(result)
     }
     fn changed(&self, profile: &Profile) {
         self.event.fetch_add(1, Ordering::SeqCst);
@@ -393,6 +405,9 @@ impl Engine {
                 "恢复空间为只读，请选择复制到账号空间",
             ));
         }
+        if profile.kind == "account" && bootstrap::pending(&db::open(&self.path(profile))?)? {
+            return Err(bootstrap::not_ready());
+        }
         Ok(registry)
     }
 
@@ -417,7 +432,10 @@ impl Engine {
                 .cloned()
                 .ok_or_else(|| AppError::new("NOT_FOUND", "空间不存在"))?;
             db::open(&self.path(&target_profile))?;
-            registry.selected = target;
+            if registry.selected != target {
+                self.selection_revision.fetch_add(1, Ordering::SeqCst);
+                registry.selected = target;
+            }
             self.persist_registry(&registry)?;
             drop(registry);
             self.changed(&target_profile);
@@ -439,11 +457,25 @@ impl Engine {
         if action == "state" {
             return self.state(&profile);
         }
+        if matches!(action.as_str(), "cancel_bootstrap" | "resume_bootstrap") {
+            if request["profile_id"].as_str() != Some(profile.id.as_str()) {
+                return Err(AppError::new("INVALID_REQUEST", "首次同步操作需要空间标识"));
+            }
+            return self.control_bootstrap(&profile, action == "cancel_bootstrap");
+        }
         if action == "sync" {
             lock(&self.auto_blocked)?.remove(&profile.id);
             if request["wait"].as_bool().unwrap_or(false) {
-                // Sync failures belong in SyncInfo, including background work.
-                let _ = self.synchronize(&profile);
+                // Return a superseded call's outcome to its caller without writing
+                // the old error into the replacement session's shared SyncInfo.
+                let result = self.synchronize(&profile);
+                let mut info = self.sync_info(&profile)?;
+                if let Err(error) = result
+                    && error.code == "SESSION_CHANGED"
+                {
+                    info.error = Some(error);
+                }
+                return Ok(json!(info));
             } else {
                 lock(&self.manual_requested)?.insert(profile.id.clone());
                 self.changed(&profile);
@@ -487,6 +519,9 @@ impl Engine {
             return self.import_markdown(request, &profile);
         }
         let mut database = db::open(&self.path(&profile))?;
+        if profile.kind == "account" && bootstrap::pending(&database)? {
+            return Err(bootstrap::not_ready());
+        }
         match action.as_str() {
             "list" => {
                 let query = request["query"].as_str().unwrap_or("");
@@ -653,13 +688,19 @@ impl Engine {
         } else if status.state == "synced" && status.pending > 0 {
             status.state = "pending".into();
         }
+        if profile.kind == "account" {
+            status.bootstrap = bootstrap::status(&db, &status)?;
+            if status.bootstrap.is_some() && status.state == "synced" {
+                status.state = "pending".into();
+            }
+        }
         Ok(status)
     }
     fn state(&self, profile: &Profile) -> Result<Value> {
         let registry = lock(&self.registry)?.clone();
         let db = db::open(&self.path(profile))?;
         let local = db::open(&self.root.join("local.sqlite"))?;
-        let import_count = if profile.kind == "account" {
+        let import_count = if profile.kind == "account" && !bootstrap::pending(&db)? {
             self.import_count(&local, &db, "local")?
         } else {
             0
