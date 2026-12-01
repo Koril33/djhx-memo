@@ -24,13 +24,20 @@ var migrations embed.FS
 
 // Store owns one serialized SQLite connection with durable WAL commits.
 type Store struct {
-	db        *sql.DB
-	now       func() time.Time
-	failpoint func(string) error
+	db            *sql.DB
+	now           func() time.Time
+	failpoint     func(string) error
+	attachmentLab bool
 }
 
 // Open initializes or validates versioned migrations. Existing migration hashes must match.
 func Open(path string) (*Store, error) {
+	return openStore(path, false)
+}
+
+// Until the attachment recovery and rollout gates are implemented, only an
+// isolated test can request schema 3. Ordinary serve/backup must not upgrade it.
+func openStore(path string, attachmentLab bool) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("database path required")
 	}
@@ -61,7 +68,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db, now: time.Now}
+	s := &Store{db: db, now: time.Now, attachmentLab: attachmentLab}
 	if e = s.initialize(); e != nil {
 		_ = db.Close()
 		return nil, e
@@ -79,6 +86,9 @@ func (s *Store) initialize() error {
 		return e
 	}
 	names := []string{"migrations/001_initial.sql", "migrations/002_permanent_deletion.sql"}
+	if s.attachmentLab {
+		names = append(names, "migrations/003_attachments.sql")
+	}
 	if version > len(names) {
 		return errors.New("database schema is newer than this server")
 	}
@@ -372,6 +382,13 @@ func (s *Store) pull(ctx context.Context, user, epoch string, cursor, until int6
 // Backup creates a new consistent SQLite snapshot without stopping the writer.
 // Destination must not already exist; callers should encrypt and copy it off-host.
 func (s *Store) Backup(ctx context.Context, destination string) error {
+	if s.attachmentLab {
+		return errors.New("attachment schema requires a paired backup; SQLite-only backup refused")
+	}
+	return s.backupSQLite(ctx, destination)
+}
+
+func (s *Store) backupSQLite(ctx context.Context, destination string) error {
 	abs, e := filepath.Abs(destination)
 	if e != nil {
 		return e

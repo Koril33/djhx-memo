@@ -27,7 +27,7 @@
 
 - 架构决策：[adr/README](adr/README.md)，以各条目标明的接受/提议状态为准。
 - 云同步首次引导：[设计定稿](sync-snapshot-bootstrap-design.md)、[ADR-0023](adr/0023-sync-snapshot-bootstrap.md)、[正式规范](../spec/sync-bootstrap.md)、[验证计划](sync-snapshot-bootstrap-validation.md)与[0.2.9 候选发布记录](releases/0.2.9-validation.md)。
-- Markdown 图片附件：[0.2.10 草案](../spec/attachments.md)、[架构决定](adr/0024-markdown-image-attachments.md)和[验收场景](../spec/conformance/attachments.md)，基于 `v0.2.9`，待实现。
+- Markdown 图片附件：[0.2.10 草案](../spec/attachments.md)、[架构决定](adr/0024-markdown-image-attachments.md)、[验收场景](../spec/conformance/attachments.md)；当前有[基础处理](image-attachments-foundation-validation.md)与[Go 隔离联调](image-attachments-server-lab-validation.md)，三端功能和生产部署尚未完成。
 - 搜索与快捷键：[search-design](search-design.md) / [shortcuts-design](shortcuts-design.md)。
 - 自动更新：[automatic-update-design](automatic-update-design.md)、[update-publishing](update-publishing.md) 与 [调研](research/rust-gui-auto-update-survey.md)。
 - CLI 调研草案：[cli-design](research/cli-design.md) 与 [跨平台编译调研](research/cli-cross-platform-survey.md)（尚未实现，非 spec 契约）。
