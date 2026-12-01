@@ -5,6 +5,7 @@
 ## 入口
 
 - 使用：[quick-start](quick-start.md)　安装、离线使用与接入自有服务器。
+- 0.2.9 候选：[首次云同步修复与发布验证](releases/0.2.9-validation.md)。
 - 客户端界面整理：[client-0.2.8-development](client-0.2.8-development.md)　讨论依据、改动前截图及[验证记录](releases/0.2.8-validation.md)。
 - 开发：[dev-setup](dev-setup.md)　公共工具链入口（[Linux](dev-setup-linux-portable.md) / [Windows](dev-setup-windows.md)）。
 - 架构：[architecture](architecture.md)　模块、数据流与跨端边界。

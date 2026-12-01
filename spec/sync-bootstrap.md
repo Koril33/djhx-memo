@@ -1,6 +1,6 @@
 # 协议 2 增量：账号空间首次引导
 
-**状态：2026-12-01 定稿，已有独立分支实现，尚未完成验收或发布。** 0.2.8/server 0.1.4 仍执行[现行日志回放](sync-protocol.md#5-pull-分页与并发)。目标发布版本待分配；架构决策见 [ADR-0023](../docs/adr/0023-sync-snapshot-bootstrap.md)，HTTP 机器定义见 [OpenAPI](openapi.yaml)。
+**状态：2026-12-01 定稿，已有独立分支实现，尚未完成验收或发布。** 0.2.8/server 0.1.4 仍执行[现行日志回放](sync-protocol.md#5-pull-分页与并发)。目标为客户端 0.2.9 / core 0.2.4 / server 0.1.5；架构决策见 [ADR-0023](../docs/adr/0023-sync-snapshot-bootstrap.md)，HTTP 机器定义见 [OpenAPI](openapi.yaml)。
 
 ## 1. 范围与不变量
 
