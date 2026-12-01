@@ -67,7 +67,10 @@ impl Engine {
                 .and_then(retry_delay)
             && let Some(deadline) = Instant::now().checked_add(wait)
         {
-            lock(&self.retry_after)?.insert(profile.id.clone(), deadline);
+            let _registry = lock(&self.registry)?;
+            if lock(&self.tokens)?.get(&profile.id).map(String::as_str) == Some(token) {
+                lock(&self.retry_after)?.insert(profile.id.clone(), deadline);
+            }
         }
         self.decode(response)
     }
@@ -198,14 +201,24 @@ impl Engine {
                 device_id: Some(device_id),
                 read_only: false,
             });
-        let db = db::open(&self.path(&profile))?;
-        if db::get_state(&db, "epoch")?.is_none() {
+        let mut db = db::open(&self.path(&profile))?;
+        let is_new = !registry.profiles.iter().any(|p| p.id == profile.id);
+        if is_new {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            db::set_state(&tx, "epoch", &epoch)?;
+            db::set_state(&tx, "bootstrap", "pending")?;
+            tx.commit()?;
+            registry.profiles.push(profile.clone());
+        } else if db::get_state(&db, "epoch")?.is_none() {
             db::set_state(&db, "epoch", &epoch)?;
         }
-        if !registry.profiles.iter().any(|p| p.id == profile.id) {
-            registry.profiles.push(profile.clone());
+        if bootstrap::pending(&db)? {
+            bootstrap::unstage(&mut db)?;
         }
-        registry.selected = profile.id.clone();
+        if registry.selected != profile.id {
+            self.selection_revision.fetch_add(1, Ordering::SeqCst);
+            registry.selected = profile.id.clone();
+        }
         registry.logged_out.remove(&profile.id);
         self.persist_registry(&registry)?;
         let persisted = self.credentials.save(profile.id.clone(), token.clone());
@@ -218,9 +231,12 @@ impl Engine {
         drop(registry);
         self.changed(&profile);
         let local = db::open(&self.root.join("local.sqlite"))?;
-        Ok(
-            json!({"profile":profile,"import_count":self.import_count(&local,&db,"local")?,"credential_persistent":persisted}),
-        )
+        let import_count = if bootstrap::pending(&db)? {
+            0
+        } else {
+            self.import_count(&local, &db, "local")?
+        };
+        Ok(json!({"profile":profile,"import_count":import_count,"credential_persistent":persisted}))
     }
     pub(crate) fn forget_token_if_current(
         &self,
@@ -241,6 +257,13 @@ impl Engine {
         lock(&self.tokens)?.remove(&profile.id);
         lock(&self.persistent)?.remove(&profile.id);
         self.credentials.remove(profile.id.clone());
+        // Even if the disk is unavailable, authentication has already been removed.
+        // A later login must clear this private staging before accepting a new session.
+        if let Ok(mut db) = db::open(&self.path(profile))
+            && bootstrap::pending(&db).unwrap_or(false)
+        {
+            let _ = bootstrap::unstage(&mut db);
+        }
         let mut info = SyncInfo::new("auth_required");
         info.error = Some(AppError::new("AUTH_REQUIRED", "请重新登录，本地笔记已保留"));
         lock(&self.statuses)?.insert(profile.id.clone(), info);
@@ -259,6 +282,7 @@ impl Engine {
         let mut registry = lock(&self.registry)?;
         // A delayed logout cannot move a different account's selected space.
         if registry.selected == profile.id && registry.logged_out.contains(&profile.id) {
+            self.selection_revision.fetch_add(1, Ordering::SeqCst);
             registry.selected = "local".into();
         }
         self.persist_registry(&registry)?;
@@ -284,6 +308,10 @@ impl Engine {
         if current.kind != "account" {
             return Err(AppError::new("RECOVERY_REQUIRED", "已保全恢复空间"));
         }
+        let mut old_db = db::open(&self.path(profile))?;
+        if bootstrap::pending(&old_db)? {
+            bootstrap::unstage(&mut old_db)?;
+        }
         current.kind = "recovery".into();
         current.read_only = true;
         current.label = format!(
@@ -299,6 +327,7 @@ impl Engine {
         db::set_state(&fresh_db, "epoch", epoch)?;
         updated.profiles.push(fresh.clone());
         if updated.selected == profile.id {
+            self.selection_revision.fetch_add(1, Ordering::SeqCst);
             updated.selected = fresh.id.clone();
         }
         updated.logged_out.insert(profile.id.clone());
@@ -395,18 +424,18 @@ impl Engine {
             engine: self,
             profile_id: profile.id.clone(),
         };
+        let token_at_start = self.token(profile).ok();
         let mut result = (|| {
             let result = self.sync_round(profile);
             if result
                 .as_ref()
                 .is_err_and(|e| e.code == "CURSOR_INVALID" || e.code == "SYNC_EPOCH_MISMATCH")
-                && let (Ok(status), Ok(token)) = (
-                    self.api(profile, "GET", "/v1/sync/status", None),
-                    self.token(profile),
-                )
+                && let Some(token) = &token_at_start
+                && let Ok(status) =
+                    self.api_with_token(profile, token, "GET", "/v1/sync/status", None)
                 && let Some(epoch) = status["epoch"].as_str()
             {
-                self.recover(profile, epoch, token)?;
+                self.recover(profile, epoch, token.clone())?;
                 return Err(AppError::new(
                     "RECOVERY_REQUIRED",
                     "同步历史已变化，旧数据库已保全",
@@ -418,11 +447,15 @@ impl Engine {
         // Publish the result under the same lock as session replacement: an
         // older 401 must not re-block an account after a successful login.
         let registry = lock(&self.registry)?;
-        if result.as_ref().is_err_and(|e| e.code == "AUTH_REQUIRED")
+        if result.as_ref().is_err_and(|e| e.code == "SESSION_CHANGED") {
+            return result;
+        }
+        if result.is_err()
             && !registry.logged_out.contains(&profile.id)
-            && lock(&self.tokens)?.contains_key(&profile.id)
+            && lock(&self.tokens)?.get(&profile.id) != token_at_start.as_ref()
         {
             result = Err(session_changed());
+            return result;
         }
         if let Err(error) = &result {
             if !error.retryable {
@@ -458,8 +491,14 @@ impl Engine {
                 retryable: true,
             });
         }
+        let selection = self.selection_revision.load(Ordering::SeqCst);
         let token = self.token(profile)?;
-        let status = self.api(profile, "GET", "/v1/sync/status", None)?;
+        let mut db = db::open(&self.path(profile))?;
+        let awaiting = bootstrap::pending(&db)?;
+        if awaiting && bootstrap::inactive(&db)? {
+            return Ok(());
+        }
+        let status = self.api_with_token(profile, &token, "GET", "/v1/sync/status", None)?;
         if status["protocol_version"] != 2 {
             return Err(AppError::new(
                 "PROTOCOL_UNSUPPORTED",
@@ -467,7 +506,6 @@ impl Engine {
             ));
         }
         let epoch = text(&status, "epoch")?;
-        let mut db = db::open(&self.path(profile))?;
         let old_epoch = db::get_state(&db, "epoch")?;
         if old_epoch.as_deref().is_some_and(|old| old != epoch) {
             self.recover(profile, &epoch, token)?;
@@ -490,6 +528,9 @@ impl Engine {
         }
         lock(&self.statuses)?.insert(profile.id.clone(), SyncInfo::new("syncing"));
         self.event.fetch_add(1, Ordering::SeqCst);
+        if awaiting && self.bootstrap_round(profile, &mut db, &token, &epoch, &status, selection)? {
+            return Ok(());
+        }
         self.pull(profile, &epoch)?;
         let mut permanent: Option<AppError> = None;
         for _ in 0..10_000 {

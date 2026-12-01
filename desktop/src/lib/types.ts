@@ -48,6 +48,10 @@ export interface SyncInfo {
   pending: number;
   last_success: string | null;
   error: CoreError | null;
+  bootstrap?: {
+    mode: 'snapshot' | 'legacy_pull' | null;
+    phase: 'preparing' | 'downloading' | 'catching_up' | 'retry_wait' | 'paused' | 'failed';
+  };
 }
 export interface AppState {
   profile: Profile;

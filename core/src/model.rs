@@ -153,6 +153,8 @@ pub(crate) struct SyncInfo {
     pub pending: usize,
     pub last_success: Option<String>,
     pub error: Option<AppError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bootstrap: Option<crate::bootstrap::BootstrapInfo>,
 }
 impl SyncInfo {
     pub fn new(state: &str) -> Self {
@@ -161,6 +163,7 @@ impl SyncInfo {
             pending: 0,
             last_success: None,
             error: None,
+            bootstrap: None,
         }
     }
 }
