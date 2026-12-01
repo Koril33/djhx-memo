@@ -24,5 +24,6 @@
 - [ADR 0021：桌面Markdown格式检查，0.2.2候选依赖/待兼容验证](0021-desktop-markdownlint.md)
 - [ADR 0022：个人服务器主下载源，0.2.2传输/部署设计待实施评审](0022-primary-download-source.md)
 - [ADR-0023：首次云同步采用一致快照与增量追赶（已接受，未发布）](0023-sync-snapshot-bootstrap.md)
+- [ADR-0024：账号笔记以实时只读链接分享（提议）](0024-public-note-sharing.md)
 
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。
