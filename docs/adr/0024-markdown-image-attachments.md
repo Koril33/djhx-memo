@@ -30,3 +30,8 @@
 - 输入字节数、头部维度/面积与保守的每作业内存估算先于像素分配；平台仍须有总预留和后台任务限制。估算不能替代真机 RSS/PSS 测量。Go Markdown 提取器、实际平台预算与编码性能须另行选型/实测。
 
 见[基础实现与验证记录](../image-attachments-foundation-validation.md)。发布门槛仍以[附件验收场景](../../spec/conformance/attachments.md)为准。
+
+## 本机代次文件的原生设施
+
+- 优先复用已锁定的 `rustix=1.1.6`（Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT；[上游](https://github.com/bytecodealliance/rustix)）和 `windows-sys=0.61.2`（MIT OR Apache-2.0；[上游](https://github.com/microsoft/windows-rs)）。两者已是锁文件/许可证通知中的传递依赖，此处转为直接平台依赖，不新增包。需用目录句柄及不跟随符号链接的读写，避免仅在字符串路径上事前检查。Windows 的隐私继承应用数据目录 ACL。
+- Linux/Android 同目录使用 `RENAME_NOREPLACE`，Windows 使用不带 replace 选项的 `MoveFileExW` 请求写穿。Android 专用 AVD 的 shell 标签拒绝创建硬链接；不在目标系统报错时回退到覆盖式 rename。文件与可持久提交的目录项先于 SQLite 发布；断电及实际旧 API / 文件系统仍须实测。

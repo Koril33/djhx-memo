@@ -97,6 +97,22 @@ pub(crate) fn pending(db: &Connection) -> Result<bool> {
     Ok(db::get_state(db, "bootstrap")?.as_deref() == Some("pending"))
 }
 
+/// Schema 6 doesn't install derived state from schema 5 staging. Keep the
+/// job's pause/failure/attempt policy but start its unpublished input anew.
+pub(crate) fn restart_staging_on_upgrade(tx: &Connection) -> Result<()> {
+    if pending(tx)?
+        && let Some(mut job) = Job::read(tx)?
+    {
+        job.clear_data(tx)?;
+        job.fence = id();
+        job.request = id();
+        job.save(tx)?;
+    } else {
+        tx.execute_batch("DELETE FROM bootstrap_notes; DELETE FROM bootstrap_state")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn status(db: &Connection, sync: &SyncInfo) -> Result<Option<BootstrapInfo>> {
     if !pending(db)? {
         return Ok(None);
@@ -791,10 +807,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("djhx-bootstrap-v4-{}", id()));
         std::fs::create_dir(&root).unwrap();
         let path = root.join("account.sqlite");
-        let mut db = db::open(&path).unwrap();
-        // The migration only adds empty tables. Removing exactly those tables and
-        // its checksum leaves the original four migrations and their data intact.
-        db.execute_batch("DROP TABLE bootstrap_state; DROP TABLE bootstrap_notes; DELETE FROM schema_migrations WHERE version=5; PRAGMA user_version=4").unwrap();
+        let mut db = db::open_at_version(&path, 4).unwrap();
         let tx = db.transaction().unwrap();
         let note = db::create(&tx, "synthetic offline marker".into(), &id(), true).unwrap();
         tx.commit().unwrap();
@@ -825,6 +838,52 @@ mod tests {
         drop(backup);
         drop(upgraded);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn schema_six_discards_only_unpublished_stage_and_preserves_pause_failure_and_budget() {
+        let root = std::env::temp_dir().join(format!("djhx-bootstrap-v5-{}", id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("account.sqlite");
+        let old = db::open_at_version(&path, 5).unwrap();
+        db::set_state(&old, "bootstrap", "pending").unwrap();
+        let mut job = Job::fresh("test-fingerprint".into(), &id());
+        job.paused = true;
+        job.failed = true;
+        job.replacements = 2;
+        job.legacy = true;
+        job.cursor = "7".into();
+        job.until = Some("15".into());
+        job.save(&old).unwrap();
+        old.execute(
+            "INSERT INTO bootstrap_notes VALUES(?1,7,'unused synthetic data')",
+            [id()],
+        )
+        .unwrap();
+        drop(old);
+
+        let db = db::open(&path).unwrap();
+        let restarted = Job::read(&db).unwrap().unwrap();
+        assert!(pending(&db).unwrap());
+        assert!(restarted.paused && restarted.failed && restarted.legacy);
+        assert_eq!(restarted.replacements, 2);
+        assert_eq!(restarted.epoch, job.epoch);
+        assert_eq!(restarted.session, job.session);
+        assert_ne!(restarted.request, job.request);
+        assert_ne!(restarted.fence, job.fence);
+        assert_eq!(restarted.cursor, "0");
+        assert!(restarted.until.is_none());
+        assert!(db::get_state(&db, "cursor").unwrap().is_none());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM bootstrap_notes", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(db::list(&db, "", false).unwrap().is_empty());
+        assert!(path.with_extension("before-v6.sqlite").is_file());
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     struct TestCredentials;

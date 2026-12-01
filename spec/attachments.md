@@ -6,6 +6,8 @@
 
 本文件定义用户行为、图片格式、引用和交付范围。[附件 API](attachment-api.md) 定义网络契约，[存储和生命周期](attachment-lifecycle.md) 定义持久化、同步和清理，[验收场景](conformance/attachments.md) 定义交付检查。[架构决策](../docs/adr/0024-markdown-image-attachments.md) 记录取舍。
 
+当前分支已验证[本机 Core 的存储和搜索](../docs/image-attachments-local-core-validation.md)及 [Go 隔离接口](../docs/image-attachments-server-lab-validation.md)。客户端 UI、账号同步、带图导出与生产入口仍不是已交付能力。
+
 ## 1. 范围和不变量
 
 - Windows、Linux、Android 的目标均为本机和账号空间的 JPEG／PNG 图片，涵盖离线插入和预览、联网同步、配额、搜索、导入导出。账号同步是本项目目标，但生产上传须独立放行；手动或定时回收各自验收后才可开启，本机可再下载图片的缓存淘汰不纳入 0.2.10。

@@ -1,7 +1,9 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
-const PREFIX: &str = "djhx:attachment/sha256/";
+pub(super) const PREFIX: &str = "djhx:attachment/sha256/";
 const SOURCE_LIMIT: usize = 1024 * 1024;
 const NODE_BUDGET: usize = 2048;
 const EVENT_BUDGET: usize = 256 * 1024;
@@ -32,23 +34,42 @@ pub enum ReferenceError {
 /// An error does not provide partial results. Callers must not treat it as an
 /// empty set for indexing or deletion. This function does not authorize bytes.
 pub fn image_references(source: &str) -> Result<Vec<ImageReference>, ReferenceError> {
+    Ok(parse(source)?.refs)
+}
+
+#[derive(Default)]
+struct Parsed {
+    refs: Vec<ImageReference>,
+    defs: HashSet<(usize, usize)>,
+}
+
+fn parse(source: &str) -> Result<Parsed, ReferenceError> {
     if source.len() > SOURCE_LIMIT {
         return Err(ReferenceError::BudgetExceeded);
     }
+    let mut result = Parsed::default();
+    if !source.contains("![") {
+        return Ok(result);
+    }
     let mut depth = 0usize;
     let mut current: Option<ImageReference> = None;
-    let mut refs = Vec::new();
+    let mut image_def = None;
+    let mut link_defs = HashSet::new();
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for (i, (event, span)) in Parser::new_ext(source, options)
-        .into_offset_iter()
-        .enumerate()
-    {
-        if i == EVENT_BUDGET {
+    let mut events = Parser::new_ext(source, options).into_offset_iter();
+    let mut count = 0;
+    while let Some((event, span)) = events.next() {
+        count += 1;
+        if count > EVENT_BUDGET {
             return Err(ReferenceError::BudgetExceeded);
         }
         match event {
-            Event::Start(Tag::Image { dest_url, .. }) => {
+            Event::Start(Tag::Image { dest_url, id, .. }) => {
                 if depth == 0 {
+                    image_def = events
+                        .reference_definitions()
+                        .get(&id)
+                        .map(|d| (d.span.start, d.span.end));
                     current =
                         parse_destination(&dest_url).map(|(digest, width_hint, height_hint)| {
                             ImageReference {
@@ -69,10 +90,18 @@ pub fn image_references(source: &str) -> Result<Vec<ImageReference>, ReferenceEr
                 if depth == 0
                     && let Some(reference) = current.take()
                 {
-                    if refs.len() == NODE_BUDGET {
+                    if result.refs.len() == NODE_BUDGET {
                         return Err(ReferenceError::BudgetExceeded);
                     }
-                    refs.push(reference);
+                    if let Some(def) = image_def.take() {
+                        result.defs.insert(def);
+                    }
+                    result.refs.push(reference);
+                }
+            }
+            Event::Start(Tag::Link { id, .. }) if depth == 0 => {
+                if let Some(d) = events.reference_definitions().get(&id) {
+                    link_defs.insert((d.span.start, d.span.end));
                 }
             }
             Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
@@ -88,7 +117,69 @@ pub fn image_references(source: &str) -> Result<Vec<ImageReference>, ReferenceEr
             _ => {}
         }
     }
-    Ok(refs)
+    result.defs.retain(|d| !link_defs.contains(d));
+    Ok(result)
+}
+
+/// One projection generation used for exact SQL matching, FTS, and refs.
+/// Failed derivation explicitly marks the row without exposing raw destinations.
+pub(crate) fn derive_note(source: &str) -> Option<Value> {
+    let Ok(parsed) = parse(source) else {
+        return Some(json!({"complete":0,"content":"","digests":[]}));
+    };
+    // A note without attachment nodes needs no projection row. Its content
+    // already matches exactly, so don't duplicate it in SQLite or the WAL.
+    if parsed.refs.is_empty() {
+        return None;
+    }
+    let mut replacements = parsed
+        .refs
+        .iter()
+        .map(|r| ((r.source.start, r.source.end), r.alt.as_str()))
+        .chain(parsed.defs.into_iter().map(|span| (span, "")))
+        .collect::<Vec<_>>();
+    replacements.sort_unstable_by_key(|(key, _)| *key);
+    let mut cursor = 0;
+    let mut projected = String::with_capacity(source.len());
+    for ((start, end), replacement) in replacements {
+        if start < cursor {
+            return Some(json!({"complete":0,"content":"","digests":[]}));
+        }
+        projected.push_str(&source[cursor..start]);
+        projected.push_str(replacement);
+        cursor = end;
+    }
+    projected.push_str(&source[cursor..]);
+    let digests = parsed
+        .refs
+        .iter()
+        .map(|r| r.digest.as_str())
+        .collect::<BTreeSet<_>>();
+    Some(json!({"complete":1,"content":projected,"digests":digests}))
+}
+
+pub(crate) fn first_image_title(source: &str, first: &str) -> Option<String> {
+    if !first.starts_with("![") {
+        return None;
+    }
+    let first_byte = source.find(first)?;
+    if let Ok(parsed) = parse(source) {
+        let r = parsed.refs.first()?;
+        if r.source == (first_byte..first_byte + first.len()) {
+            return Some(r.alt.trim().chars().take(80).collect());
+        }
+        None
+    } else {
+        // Do not display an internal destination on an incomplete projection.
+        Some(String::new())
+    }
+}
+
+pub(super) fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn parse_destination(dest: &str) -> Option<(&str, Option<u16>, Option<u16>)> {
@@ -97,11 +188,7 @@ fn parse_destination(dest: &str) -> Option<(&str, Option<u16>, Option<u16>)> {
         Some((digest, query)) => (digest, Some(query)),
         None => (suffix, None),
     };
-    if digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !valid_digest(digest) {
         return None;
     }
     let mut width = None;

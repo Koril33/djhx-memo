@@ -96,6 +96,7 @@ impl MemoApp {
 
 pub(crate) struct Engine {
     activity: Arc<update_barrier::ActivityGate>,
+    attachment_work: Mutex<()>,
     root: PathBuf,
     _root_lock: std::fs::File,
     registry: Mutex<Registry>,
@@ -172,6 +173,7 @@ impl Engine {
             .map_err(|_| AppError::network())?;
         let this = Self {
             activity: Arc::default(),
+            attachment_work: Mutex::new(()),
             root,
             _root_lock: root_lock,
             registry: Mutex::new(registry),
@@ -457,6 +459,12 @@ impl Engine {
         let profile = self.profile(request)?;
         if action == "state" {
             return self.state(&profile);
+        }
+        if action == "attachment_editor_anchor" {
+            return self.attachment_editor_anchor(request);
+        }
+        if action == "local_image_receipt" {
+            return self.local_image_receipt(request);
         }
         if matches!(action.as_str(), "cancel_bootstrap" | "resume_bootstrap") {
             if request["profile_id"].as_str() != Some(profile.id.as_str()) {

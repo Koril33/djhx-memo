@@ -70,4 +70,10 @@ changes 的完整快照用于可靠增量同步，并不意味着 v1 提供历�
 
 ## 首次引导扩展（定稿，未发布）
 
-[首次引导契约](sync-bootstrap.md)在实现分支追加本机 schema 5，在同一账号 SQLite 中单独保存作业绑定、阶段/位置与暂存笔记；既有本机迁移不改写，暂存中无明文 token，不视为活动 notes/shadow/FTS。活动数据和正式 cursor 的安装在同一个提交内生效。服务端 schema 2 不变；服务端私有快照页是有界临时文件，不是账号表、受支持备份或永久历史。
+[首次引导契约](sync-bootstrap.md)在本机 schema 5 的账号 SQLite 中单独保存作业绑定、阶段/位置与暂存笔记；暂存中无明文 token，不视为活动 notes/shadow/FTS。活动数据和正式 cursor 的安装在同一个提交内生效。服务端 schema 2 不变；服务端私有快照页是有界临时文件，不是账号表、受支持备份或永久历史。
+
+## 图片附件扩展（0.2.10 开发分支）
+
+- `0006` 追加本机 schema 6。`attachment_objects` 按 profile 保存 digest、确切文件代次、MIME、大小、尺寸；当前只对 `local` 实现文件发布，目录名为 `local.blobs`。`attachment_insert_receipts` 把插图请求绑定到参数指纹、笔记 ID 和提交代次；对象元数据、笔记与回执同一事务生效。
+- `note_attachment_refs` 去重记录活动正文包含的有效 digest，包括普通回收站正文；无引用的笔记不占该表。`note_search` 使用稀疏 `note_projection` 提供 FTS 和精确匹配：完整无附件节点的笔记沿用原文，超出预算的笔记有明确的未完成投影，搜索不回退到它的原文。新增、改写及删除由同一 SQLite 写入的触发器维护三者。
+- 5→6 只废弃尚未发布的引导输入，保留资格、绑定、明确暂停/失败及替换预算。正式 cursor、原文、shadow 和冻结 outbox 不改写。当前同步迁移回填是开发阶段基线，尚未满足[有界回填及发行验收](attachments.md)。
