@@ -4,6 +4,8 @@
 
 机器可读定义见 [openapi.yaml](openapi.yaml)，使用 OpenAPI 3.1；该文件采用 JSON 语法（兼容 YAML 1.2），可用标准 JSON 工具检查。
 
+后续 [图片附件 API](attachment-api.md) 是协议 2 的独立扩展，尚未实现或广告。落地时同步更新 OpenAPI 和错误码。
+
 ## 1. 通用约定
 
 生产服务器根 URL 可配置，路径统一 `/v1`；默认拒绝跨域。JSON 请求/响应均为 UTF-8，正文文本行尾 LF。seq/rev 等 64 位计数均为十进制字符串。字段范围见 [模型](data-model.md)，错误见 [错误码](error-codes.md)。
