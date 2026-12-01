@@ -77,6 +77,15 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 - 响应和 SearchHit 不变；一库失败为整次错误，无部分成功 DTO。profile/note 复合身份、来源快照、请求失效与跳转规则见 [版本规范](client-0.1.13.md)。
 - 仍经 JSON 桥接调用；不新增 UniFFI 方法，不触发云搜索或同步。UI 可丢弃过期回执，但不可声称因此终止了原生调用。
 
+## 首次云同步引导扩展（未实现）
+
+行为以[首次引导规范](sync-bootstrap.md)为准；以下字段和 action 已定稿，既有客户端不支持。继续用现有 JSON 桥接，不新增 UniFFI 方法。
+
+- `SyncInfo` 可选 `bootstrap: {mode,phase}`。`mode` 为 `snapshot`、`legacy_pull`、`null`（尚未选路径）；`phase` 为 `preparing`、`downloading`、`catching_up`、`retry_wait`、`paused`、`failed`。仅对符合资格但未发布的空间返回，完成后省略。错误用既有 `sync.error`，不得把未发布账号标作 `synced`。`state` 与 `sync` 使用同一 SyncInfo；不把会话指纹、远端作业标识或暂存正文返回 UI。
+- 选中未发布账号时，`list`、`get`、导出和笔记读写（含复制导入）返回 `BOOTSTRAP_NOT_READY`，不能返回伪成功空列表或包含部分笔记的 ZIP。`search_notes` 按选定作用域跳过初始化中的账号，可用可选 `initializing_profile_ids` 提示被排除的 profile；不阻止独立本机结果。其他库的读取失败仍按原契约返回整次错误。
+- `cancel_bootstrap(profile_id)` 返回 `{canceled: boolean}`：与发布事务串行。取消赢才清理未发布正文、持久暂停；发布先完成则 `canceled=false`、不得撤销提交。发起时非选中空间返回 `PROFILE_CHANGED`。UI 等确认后用现有 `switch(local)` 返回本机；不能把发出取消当已停止。
+- `resume_bootstrap(profile_id)` 返回 `SyncInfo`：只在当前未发布账号显式解除暂停/失败，重置自动替换预算并合并调度；已经发布时只返回常规状态，不重置游标或再建快照。SSE、前台或背景任务及普通同步触发不自动解除显式暂停。`event_seq` 仍可提示重读加载状态，暂存阶段不能触发可见笔记出现；提交后再通知实际笔记变化。
+
 ## 原生更新接口（0.1.5）
 
 更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(root,target,version,version_code,application_id)` 使用编译时公钥，公开 `snapshot/check/download/cancel/preferences/defer`；平台 UI 只能提交固定意图。`prepare_install` 返回路径/包身份仅供可信原生安装适配器，不作为 WebView 可调用动作。返回的更新状态与固定错误码见 [自动更新](automatic-updates.md)。

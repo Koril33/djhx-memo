@@ -23,5 +23,6 @@
 - [ADR-0020：jade-ivory母版与可重复渲染资源包](0020-jade-ivory-brand-render.md)
 - [ADR 0021：桌面Markdown格式检查，0.2.2候选依赖/待兼容验证](0021-desktop-markdownlint.md)
 - [ADR 0022：个人服务器主下载源，0.2.2传输/部署设计待实施评审](0022-primary-download-source.md)
+- [ADR-0023：首次云同步采用一致快照与增量追赶（已接受，未实现）](0023-sync-snapshot-bootstrap.md)
 
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。

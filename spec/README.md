@@ -20,6 +20,7 @@
 | [permanent-deletion.md](permanent-deletion.md) | 0.1.4 单条彻底删除、协议 2、Windows 托盘与桌面列表折叠 |
 | [product-v1.md](product-v1.md) | 三端范围、编辑、账号、本机导入、托盘和产品验收 |
 | [sync-protocol.md](sync-protocol.md) | 版本校验、冲突、重试、分页、恢复代次和客户端状态机 |
+| [sync-bootstrap.md](sync-bootstrap.md) | 首次账号空间的一致快照与增量追赶（协议 2 可选扩展；定稿，未实现或启用） |
 | [data-model.md](data-model.md) | 实体、存储边界、约束、迁移和术语 |
 | [auth.md](auth.md) | 邀请注册、登录、设备凭据、注销和授权 |
 | [api.md](api.md) / [openapi.yaml](openapi.yaml) | HTTP/SSE 行为说明与机器可读 API |
