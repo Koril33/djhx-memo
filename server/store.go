@@ -78,7 +78,7 @@ func (s *Store) initialize() error {
 	if e := s.db.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	names := []string{"migrations/001_initial.sql", "migrations/002_permanent_deletion.sql"}
+	names := []string{"migrations/001_initial.sql", "migrations/002_permanent_deletion.sql", "migrations/003_note_sharing.sql"}
 	if version > len(names) {
 		return errors.New("database schema is newer than this server")
 	}

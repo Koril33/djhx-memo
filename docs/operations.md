@@ -80,6 +80,8 @@ sudo -u djhx-memo /usr/local/bin/memo-server password-reset --db /var/lib/djhx-m
 
 ## 6. 一致快照与恢复命令
 
+开发分支的笔记分享默认关闭，启动参数和脱敏管理命令见[服务端说明](../server/README.md#笔记分享开发分支默认关闭)。启用前验证 HTTPS 代理的 `/s/` 路由、缓存及日志。需永久停用链接时，先暂停公开路由，再用 `share-revoke` 撤销。数据库恢复时必须在对外服务前完成 epoch 轮换，并验证恢复前签发的链接返回 404。
+
 在线备份创建新文件，不覆盖现有快照，SQLite `VACUUM INTO` 保证单一一致读取视图。CLI 输出为明文 SQLite，权限 0600；自动任务在私有目录创建临时快照，校验后使用本机公钥加密，再由本机拉取。自动任务配置及私钥保管见 [本机备份](backup-local.md)，下列命令是原始管理入口。
 
 ```sh

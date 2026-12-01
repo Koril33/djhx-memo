@@ -10,6 +10,7 @@ mod markdown_export;
 mod model;
 mod purge;
 mod search;
+mod share;
 mod sync;
 mod update_barrier;
 mod update_catalog;
@@ -104,6 +105,7 @@ pub(crate) struct Engine {
     persistent: Mutex<HashMap<String, bool>>,
     statuses: Mutex<HashMap<String, SyncInfo>>,
     retry_after: Mutex<HashMap<String, Instant>>,
+    share: Mutex<Option<share::ShareSession>>,
     auto_blocked: Mutex<HashSet<String>>,
     requested: Mutex<HashSet<String>>,
     manual_requested: Mutex<HashSet<String>>,
@@ -180,6 +182,7 @@ impl Engine {
             persistent: Mutex::new(HashMap::new()),
             statuses: Mutex::new(HashMap::new()),
             retry_after: Mutex::new(HashMap::new()),
+            share: Mutex::new(None),
             auto_blocked: Mutex::new(HashSet::new()),
             requested: Mutex::new(HashSet::new()),
             manual_requested: Mutex::new(HashSet::new()),
@@ -435,6 +438,7 @@ impl Engine {
             if registry.selected != target {
                 self.selection_revision.fetch_add(1, Ordering::SeqCst);
                 registry.selected = target;
+                *lock(&self.share)? = None;
             }
             self.persist_registry(&registry)?;
             drop(registry);
@@ -456,6 +460,9 @@ impl Engine {
         let profile = self.profile(request)?;
         if action == "state" {
             return self.state(&profile);
+        }
+        if matches!(action.as_str(), "share_get" | "share_list" | "share_write") {
+            return self.share_dispatch(&profile, &action, request);
         }
         if matches!(action.as_str(), "cancel_bootstrap" | "resume_bootstrap") {
             if request["profile_id"].as_str() != Some(profile.id.as_str()) {
@@ -708,7 +715,7 @@ impl Engine {
         let redirects = db::redirects(&db)?;
         lock(&self.redirects_seen)?.insert(profile.id.clone(), redirects.clone());
         Ok(
-            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":self.sync_info(profile)?,"credential_persistent":lock(&self.persistent)?.get(&profile.id).copied().unwrap_or(false),"local_import_count":import_count,"redirects":redirects}),
+            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":self.sync_info(profile)?,"share_session":self.share_availability(profile)?,"credential_persistent":lock(&self.persistent)?.get(&profile.id).copied().unwrap_or(false),"local_import_count":import_count,"redirects":redirects}),
         )
     }
     fn import_count(

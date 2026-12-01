@@ -33,21 +33,7 @@ impl Engine {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value> {
-        let server = profile
-            .server_url
-            .as_ref()
-            .ok_or_else(|| AppError::new("INVALID_REQUEST", "当前空间没有服务器"))?;
-        let response = self
-            .http
-            .request(
-                method
-                    .parse()
-                    .map_err(|_| AppError::new("INVALID_REQUEST", "请求方法无效"))?,
-                format!("{server}{path}"),
-            )
-            .bearer_auth(token)
-            .header("X-Memo-Protocol", "2")
-            .header("Accept", "application/json");
+        let response = self.authenticated_request(profile, token, method, path)?;
         let response = if let Some(body) = body {
             response.json(body)
         } else {
@@ -74,7 +60,28 @@ impl Engine {
         }
         self.decode(response)
     }
-    fn decode(&self, response: reqwest::blocking::Response) -> Result<Value> {
+    pub(crate) fn authenticated_request(
+        &self,
+        profile: &Profile,
+        token: &str,
+        method: &str,
+        path: &str,
+    ) -> Result<reqwest::blocking::RequestBuilder> {
+        let server = profile
+            .server_url
+            .as_ref()
+            .ok_or_else(|| AppError::new("INVALID_REQUEST", "当前空间没有服务器"))?;
+        let method = method
+            .parse()
+            .map_err(|_| AppError::new("INVALID_REQUEST", "请求方法无效"))?;
+        Ok(self
+            .http
+            .request(method, format!("{server}{path}"))
+            .bearer_auth(token)
+            .header("X-Memo-Protocol", "2")
+            .header("Accept", "application/json"))
+    }
+    pub(crate) fn decode(&self, response: reqwest::blocking::Response) -> Result<Value> {
         let status = response.status();
         if status.as_u16() == 204 {
             return Ok(Value::Null);
@@ -228,6 +235,7 @@ impl Engine {
         lock(&self.statuses)?.remove(&profile.id);
         lock(&self.auto_blocked)?.remove(&profile.id);
         lock(&self.retry_after)?.remove(&profile.id);
+        self.clear_sharing(&profile.id)?;
         drop(registry);
         self.changed(&profile);
         let local = db::open(&self.root.join("local.sqlite"))?;
@@ -255,6 +263,7 @@ impl Engine {
         registry.logged_out.insert(profile.id.clone());
         self.persist_registry(&registry)?;
         lock(&self.tokens)?.remove(&profile.id);
+        self.clear_sharing(&profile.id)?;
         lock(&self.persistent)?.remove(&profile.id);
         self.credentials.remove(profile.id.clone());
         // Even if the disk is unavailable, authentication has already been removed.
@@ -526,6 +535,7 @@ impl Engine {
                 "同步历史异常，旧空间已保全",
             ));
         }
+        self.observe_sharing(profile, &token, &epoch, selection, &status)?;
         lock(&self.statuses)?.insert(profile.id.clone(), SyncInfo::new("syncing"));
         self.event.fetch_add(1, Ordering::SeqCst);
         if awaiting && self.bootstrap_round(profile, &mut db, &token, &epoch, &status, selection)? {
@@ -799,7 +809,7 @@ fn session_changed() -> AppError {
     }
 }
 
-fn retry_delay(value: &str) -> Option<Duration> {
+pub(crate) fn retry_delay(value: &str) -> Option<Duration> {
     if let Ok(seconds) = value.trim().parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
@@ -820,6 +830,9 @@ fn public_message(code: &str) -> &'static str {
         "RATE_LIMITED" => "请求过于频繁，请稍后重试",
         "DEVICE_ID_UNAVAILABLE" => "设备标识不可用，请重启应用后重试",
         "SYNC_EPOCH_MISMATCH" => "服务器恢复代次发生变化，本地内容已保留",
+        "SHARE_STATE_CHANGED" => "分享状态已变化，请刷新后重新确认",
+        "SHARE_NOTE_UNAVAILABLE" => "这条笔记已无法分享",
+        "SHARE_LIMIT_REACHED" => "此账号已达到分享数量上限",
         "CURSOR_INVALID" => "同步历史位置无效，本地内容已保留",
         "PROTOCOL_UNSUPPORTED" => "服务器协议不兼容，请升级客户端",
         "INVALID_REQUEST" => "请求参数无效，请检查后重试",

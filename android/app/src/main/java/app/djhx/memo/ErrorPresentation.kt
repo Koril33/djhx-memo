@@ -7,7 +7,13 @@ private val importErrors = mapOf(
     "IMPORT_EMPTY" to R.string.import_empty,
     "IMPORT_READ_FAILED" to R.string.import_read_failed
 )
-internal fun errorResource(code: String?): Int = importErrors[code] ?: coreErrorResource(code)
+private val shareErrors = mapOf(
+    "SHARE_STATE_CHANGED" to R.string.share_changed,
+    "SHARE_NOTE_UNAVAILABLE" to R.string.share_unavailable,
+    "SHARE_SYNC_PENDING" to R.string.share_pending,
+    "SHARE_LIMIT_REACHED" to R.string.share_limit
+)
+internal fun errorResource(code: String?): Int = importErrors[code] ?: shareErrors[code] ?: coreErrorResource(code)
 private fun coreErrorResource(code: String?): Int = when (code) {
     "NOTE_PURGED" -> R.string.note_purged
     "PURGE_PENDING" -> R.string.purge_pending

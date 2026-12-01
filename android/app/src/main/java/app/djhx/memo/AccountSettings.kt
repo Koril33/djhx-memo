@@ -46,6 +46,8 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
         "profiles"
     )?.objects().orEmpty().any { it.optString("kind") == "account" }
     val needsAuth = isAccount && model.state.optJSONObject("sync")?.optString("state") == "auth_required"
+    val shareBinding = model.shareBinding()
+    var shareManager by remember(shareBinding) { mutableStateOf(false) }
 
     var about by remember { mutableStateOf(false) }
     var draft by remember(profileId) {
@@ -118,6 +120,13 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                 }
                             }
                             if (isAccount) {
+                                if (shareBinding != null) {
+                                    item {
+                                        TextButton(enabled = !model.busy, onClick = { shareManager = true }) {
+                                            Text(stringResource(R.string.share_manage))
+                                        }
+                                    }
+                                }
                                 item {
                                     TextButton(onClick = model::logout, enabled = !model.busy) {
                                         MemoIcon(R.drawable.ic_ui_log_out)
@@ -364,6 +373,9 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
             },
             dismissButton = { TextButton(onClick = { revoke = null }) { Text(stringResource(R.string.cancel)) } }
         )
+    }
+    if (shareManager && shareBinding != null) {
+        ShareDialog(model, ShareTarget(shareBinding)) { shareManager = false }
     }
     deviceDetails?.let { entry ->
         MemoAlertDialog(

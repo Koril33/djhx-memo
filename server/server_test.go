@@ -587,7 +587,7 @@ func TestMigrationEpochAndBackup(t *testing.T) {
 	if e = s.IntegrityCheck(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	_, e = s.db.Exec("PRAGMA user_version=3")
+	_, e = s.db.Exec("PRAGMA user_version=4")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -734,7 +734,7 @@ func TestMigrationFailureRollsBackAndUpgradeEmpty(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	var version int
 	_ = s.db.QueryRow("PRAGMA user_version").Scan(&version)
-	if version != 2 {
+	if version != 3 {
 		t.Fatal("upgrade version", version)
 	}
 }

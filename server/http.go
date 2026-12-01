@@ -27,6 +27,10 @@ type Config struct {
 	// Empty directory and allowlist leave the capability off.
 	BootstrapDir   string
 	BootstrapUsers []string
+	// ShareOrigin is the public HTTPS origin. Empty disables sharing.
+	ShareOrigin string
+	// ShareUsers scopes an enabled origin to a pilot. Empty permits all accounts.
+	ShareUsers []string
 }
 type rateEntry struct {
 	count   int
@@ -49,6 +53,7 @@ type Server struct {
 	streams   map[string]*stream
 	authSlots chan struct{}
 	bootstrap *bootstrapCache
+	shares    *shareService
 }
 
 // New validates configuration and initializes request limiting and SSE coordination.
@@ -74,6 +79,10 @@ func New(store *Store, cfg Config) (*Server, error) {
 		s.proxy = append(s.proxy, block)
 	}
 	var err error
+	s.shares, err = newShareService(cfg.ShareOrigin, cfg.ShareUsers)
+	if err != nil {
+		return nil, err
+	}
 	s.bootstrap, err = newBootstrap(s)
 	if err != nil {
 		return nil, err
@@ -141,7 +150,8 @@ func httpStatus(code string) int {
 		return 403
 	case "NOT_FOUND":
 		return 404
-	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE":
+	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE",
+		"SHARE_NOTE_UNAVAILABLE", "SHARE_STATE_CHANGED", "SHARE_LIMIT_REACHED":
 		return 409
 	case "BOOTSTRAP_EXPIRED":
 		return 410
@@ -182,6 +192,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", requestID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.URL.Path == "/s" || strings.HasPrefix(r.URL.Path, "/s/") {
+		s.publicShare(w, r)
+		return
+	}
 	if r.Header.Get("Origin") != "" {
 		writeError(w, r, apiError("INVALID_REQUEST"))
 		return
@@ -217,6 +231,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case shareAPIRoute(r.URL.Path):
+		e = s.shareHTTP(w, r, a)
+		if e == nil {
+			return
+		}
 	case r.URL.Path == "/v1/auth/logout" && r.Method == http.MethodPost:
 		e = s.store.revoke(r.Context(), a, a.DeviceID)
 		if e == nil {
@@ -244,8 +263,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		e = err
 		if e == nil {
 			status := map[string]any{"epoch": s.cfg.Epoch, "head_seq": num(h), "protocol_version": 2}
+			var capabilities []string
 			if s.bootstrap.enabled(a) {
-				status["capabilities"] = []string{"bootstrap_snapshot_v1"}
+				capabilities = append(capabilities, "bootstrap_snapshot_v1")
+			}
+			if s.shares.enabled(a.UserID) {
+				capabilities = append(capabilities, shareCapability)
+			}
+			if len(capabilities) > 0 {
+				status["capabilities"] = capabilities
 			}
 			writeJSON(w, 200, status)
 			return
