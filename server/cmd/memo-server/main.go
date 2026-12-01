@@ -49,6 +49,8 @@ func run(args []string) error {
 	registrationDisabled := flags.Bool("registration-disabled", false, "disable invitation registration")
 	loginFailures := flags.Int("login-failures", 5, "failed login threshold per IP/account per 15 minutes")
 	registerAttempts := flags.Int("register-attempts", 5, "registration attempts per IP per hour")
+	bootstrapDir := flags.String("bootstrap-dir", "", "exclusive private runtime directory for temporary snapshot pages")
+	bootstrapUsers := flags.String("bootstrap-users", "", "comma-separated user IDs allowed to use snapshot bootstrap (default off)")
 	id := flags.String("id", "", "invitation ID for invite-revoke")
 	username := flags.String("username", "", "account for interactive password-reset")
 	output := flags.String("output", "", "new backup destination")
@@ -137,7 +139,11 @@ func run(args []string) error {
 		if *proxies != "" {
 			trusted = strings.Split(*proxies, ",")
 		}
-		api, e := memo.New(store, memo.Config{Epoch: epoch, DevHTTP: *devHTTP, TrustedProxies: trusted, RegistrationDisabled: *registrationDisabled, LoginFailures: *loginFailures, RegisterAttempts: *registerAttempts})
+		var pilot []string
+		if *bootstrapUsers != "" {
+			pilot = strings.Split(*bootstrapUsers, ",")
+		}
+		api, e := memo.New(store, memo.Config{Epoch: epoch, DevHTTP: *devHTTP, TrustedProxies: trusted, RegistrationDisabled: *registrationDisabled, LoginFailures: *loginFailures, RegisterAttempts: *registerAttempts, BootstrapDir: *bootstrapDir, BootstrapUsers: pilot})
 		if e != nil {
 			return e
 		}
@@ -150,6 +156,7 @@ func run(args []string) error {
 		log.Printf("memo-server listening on %s", *listen)
 		select {
 		case err := <-done:
+			_ = api.Shutdown(ctx)
 			if errors.Is(err, http.ErrServerClosed) {
 				return nil
 			}

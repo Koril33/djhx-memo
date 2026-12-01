@@ -586,8 +586,15 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         }
     }
 
+    internal val bootstrap: JSONObject?
+        get() = state.optJSONObject("sync")?.optJSONObject("bootstrap")
+
     private suspend fun loadNotes() {
         val request = ++listRequest
+        if (bootstrap != null) {
+            notes = emptyList()
+            return
+        }
         val found = gateway.array(
             "list",
             "profile_id" to currentProfileId(),
@@ -747,6 +754,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     fun newNote() = action {
+        if (bootstrap != null) return@action
         if (!flush()) return@action
         selected = null
         content = ""
@@ -850,7 +858,25 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         loadNotes()
     }
 
-    fun sync() = action { if (flush()) gateway.call("sync") }
+    fun sync() = action {
+        if (!flush()) return@action
+        if (bootstrap == null) {
+            gateway.call("sync")
+        } else {
+            gateway.call("resume_bootstrap", "profile_id" to currentProfileId())
+            refresh()
+        }
+    }
+
+    internal fun cancelBootstrap() = action {
+        if (bootstrap == null) return@action
+        val result = gateway.obj("cancel_bootstrap", "profile_id" to currentProfileId())
+        if (result.optBoolean("canceled")) {
+            gateway.call("switch", "profile_id" to "local")
+            clearSelection()
+        }
+        refreshAll()
+    }
 
     fun switchProfile(profile: String) = action {
         if (!flush()) return@action

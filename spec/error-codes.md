@@ -27,7 +27,7 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 
 所有未说明的 5xx 视为临时错误，网络超时视为结果未知，原 op_id 重试。冲突是成功保存副本的业务结果 `status=conflict`，不作为 HTTP 409。already_deleted 是成功确认。
 
-## 首次引导增量错误（定稿，未实现）
+## 首次引导增量错误（定稿，未发布）
 
 | code | 范围 | 可重试 | 行为 |
 |---|---|---|---|
@@ -35,6 +35,7 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 | BOOTSTRAP_EXPIRED | HTTP 410 | 否 | 原会话的作业过期；不能重试同一失效页，按上限重新获取完整快照 |
 | BOOTSTRAP_INVALID_RESPONSE | core | 否 | manifest、页或未安装追赶响应矛盾；不推进正式 cursor，不静默回退 |
 | BOOTSTRAP_NOT_READY | core | 否 | 当前账号尚未发布，禁止直接读写该账号的笔记；本机空间可继续使用 |
+| BOOTSTRAP_CURSOR_INVALID | core | 否 | 未发布的追赶位置无效且未确认 epoch 变化；清理未发布阶段后等待显式重试，不触发既有副本的保全恢复 |
 
 `NOT_FOUND`、`AUTH_REQUIRED`、`SYNC_EPOCH_MISMATCH`、`RATE_LIMITED`、`SERVER_BUSY` 和本地存储错误仍按既有格式与[首次引导契约](sync-bootstrap.md)处理。错误消息不应用于判断是否回退。
 

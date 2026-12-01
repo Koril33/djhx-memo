@@ -288,7 +288,7 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                         "data" -> {
                             item {
                                 SectionTitle(R.string.export_short)
-                                TextButton(onClick = onExport, enabled = !model.busy) {
+                                TextButton(onClick = onExport, enabled = !model.busy && model.bootstrap == null) {
                                     MemoIcon(R.drawable.ic_ui_file_output)
                                     Spacer(Modifier.width(12.dp))
                                     Text(
@@ -298,7 +298,7 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                     )
                                 }
                             }
-                            if (isAccount) {
+                            if (isAccount && model.bootstrap == null) {
                                 item {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     SectionTitle(R.string.copy_import)

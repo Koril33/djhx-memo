@@ -1,6 +1,6 @@
 # 云同步首次引导：研究验证与实施验收计划
 
-本文件配套[设计定稿](sync-snapshot-bootstrap-design.md)和[首次引导正式契约](../spec/sync-bootstrap.md)。当前无快照端点、core 引导状态或 UI 实现；**“已运行”仅指模型实验和原有代码基线，不是新功能验收。** 所有实验使用合成笔记及临时数据库；没有访问现网、个人账号、真实笔记或用户凭据。
+本文件配套[设计定稿](sync-snapshot-bootstrap-design.md)和[首次引导正式契约](../spec/sync-bootstrap.md)。**本文的“已运行”仅指设计定稿时的模型实验和原有代码基线，不是新功能验收。** 实现后的证据另见[实现验证记录](sync-bootstrap-implementation-validation.md)。 所有实验使用合成笔记及临时数据库；没有访问现网、个人账号、真实笔记或用户凭据。
 
 ## 1. 已经执行的研究验证
 

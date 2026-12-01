@@ -240,6 +240,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     BackHandler(model.selecting && !settings) { if (!model.busy) model.cancelSelection() }
     BackHandler(model.editorOpen && !settings) { model.backToList() }
     val profile = model.state.optJSONObject("profile")
+    val bootstrap = model.bootstrap
     val readOnly = profile?.optBoolean("read_only") == true || model.selected?.optBoolean("deleted") == true
     val openSettings: (String) -> Unit = { tab ->
         settingsTab = tab
@@ -443,7 +444,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                         MemoMenuItem(
                                             R.drawable.ic_ui_file_input,
                                             stringResource(R.string.import_note),
-                                            !model.busy && profile != null && !profile.optBoolean("read_only")
+                                            !model.busy && bootstrap == null && profile != null && !profile.optBoolean("read_only")
                                         ) {
                                             more = false
                                             importTarget = profile?.optString("id")
@@ -456,7 +457,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                                 R.string.export_current_note
                                             } else if (model.trash) R.string.export_trash_zip else R.string.export_note_set_zip
                                         ),
-                                        enabled = !model.busy && !model.noteExport.writing && noteExportId == null &&
+                                        enabled = !model.busy && bootstrap == null && !model.noteExport.writing && noteExportId == null &&
                                             (!model.editorOpen || model.content.isNotBlank())
                                     ) {
                                         more = false
@@ -524,7 +525,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             }
         },
         floatingActionButton = {
-            val canCreate = !model.editorOpen && !model.trash && !model.selecting
+            val canCreate = !model.editorOpen && !model.trash && !model.selecting && bootstrap == null
             if (canCreate && profile?.optBoolean("read_only") != true) {
                 NewNoteButton(enabled = !model.busy) {
                     preview = false
@@ -574,6 +575,8 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         )
                     }
                 }
+            } else if (bootstrap != null && model.searchQuery.isBlank()) {
+                BootstrapNotice(model, bootstrap)
             } else {
                 NoteList(
                     model,
@@ -702,6 +705,35 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             text = { Text(message.resolve(context)) },
             confirmButton = { TextButton(onClick = model::dismissMessage) { Text(stringResource(R.string.okay)) } }
         )
+    }
+}
+
+@Composable
+private fun BootstrapNotice(model: MemoModel, bootstrap: JSONObject) {
+    val phase = bootstrap.optString("phase")
+    val label = when (phase) {
+        "downloading" -> R.string.bootstrap_downloading
+        "catching_up" -> if (bootstrap.optString("mode") == "legacy_pull") {
+            R.string.bootstrap_legacy
+        } else {
+            R.string.bootstrap_catching_up
+        }
+        "retry_wait" -> R.string.bootstrap_retry_wait
+        "paused" -> R.string.bootstrap_paused
+        "failed" -> R.string.bootstrap_failed
+        else -> R.string.bootstrap_preparing
+    }
+    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.bootstrap_title), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(label))
+        if (phase == "retry_wait" || phase == "paused" || phase == "failed") {
+            TextButton(onClick = { model.sync() }, enabled = !model.busy) {
+                Text(stringResource(R.string.bootstrap_retry))
+            }
+        }
+        TextButton(onClick = { model.cancelBootstrap() }, enabled = !model.busy) {
+            Text(stringResource(R.string.bootstrap_cancel))
+        }
     }
 }
 

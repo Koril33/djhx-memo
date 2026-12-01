@@ -27,6 +27,7 @@ fn markdown_import_batch_trash_and_undo_converge() {
     let name = format!("batch_{}", &uid()[..8]);
     a.register(&service, &name, &service.url);
     b.login(&name, &service.url);
+    a.sync(); // An uninstalled first account cannot write/import yet.
     let content = "# Imported 中文😀\n```rust\nlet x = 1;\n```";
     let imported = call(
         &a.app,
@@ -124,6 +125,162 @@ fn permanent_delete_http_conformance() {
     assert!(b.list(false).is_empty());
     assert!(b.list(true).is_empty());
 }
+/// Uses a seeded isolated account (51+ current rows), and a separate authorized writer session.
+#[test]
+#[ignore = "requires DJHX_SERVER_BIN or isolated DJHX_BOOTSTRAP_TEST_URL"]
+fn first_sync_hides_partial_pages_cancels_and_chases_real_http() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut fixture = None;
+    let (url, username, password, writer) = if let Ok(url) =
+        std::env::var("DJHX_BOOTSTRAP_TEST_URL")
+    {
+        (
+            url,
+            std::env::var("DJHX_BOOTSTRAP_TEST_USER").expect("synthetic fixture user"),
+            std::env::var("DJHX_BOOTSTRAP_TEST_PASSWORD").expect("synthetic fixture password"),
+            std::env::var("DJHX_BOOTSTRAP_TEST_WRITER").expect("separate fixture device token"),
+        )
+    } else {
+        let mut service = Service::new();
+        let seed = Client::new();
+        seed.register(&service, "bootstrap_test_fixture", &service.url);
+        let writer = seed.token();
+        let user = seed.state()["profile"]["user_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let status = wire(&service.url, &writer, "GET", "/v1/sync/status", None);
+        for count in [50, 5] {
+            let ops = (0..count).map(|_| json!({"op_id":uid(),"note_id":uid(),"base_rev":"0","deleted":false,"content":"Bootstrap fixture revision"})).collect::<Vec<_>>();
+            let reply = wire(
+                &service.url,
+                &writer,
+                "POST",
+                "/v1/sync/push",
+                Some(json!({"epoch":status["epoch"], "ops":ops})),
+            );
+            assert!(
+                reply["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|v| v["status"] == "accepted")
+            );
+        }
+        service.stop();
+        service.start_with_bootstrap(Some(&user));
+        let url = service.url.clone();
+        fixture = Some(service);
+        (
+            url,
+            "bootstrap_test_fixture".into(),
+            "integration fixture password".into(),
+            writer,
+        )
+    };
+    let proxy = LossProxy::new(url.clone());
+    let client = Client::new();
+    call(
+        &client.app,
+        json!({"action":"login","server_url":proxy.url,"username":username,"password":password,"device_name":"Core bootstrap QA"}),
+    );
+    let profile = client.profile();
+    assert_eq!(client.state()["sync"]["bootstrap"]["phase"], "preparing");
+    proxy.hold_second_bootstrap_page();
+    let app = client.app.clone();
+    let work = thread::spawn(move || envelope(&app, json!({"action":"sync","wait":true})));
+    proxy.wait_for_held_status();
+    assert_eq!(client.state()["sync"]["bootstrap"]["phase"], "downloading");
+    for request in [
+        json!({"action":"list"}),
+        json!({"action":"export"}),
+        json!({"action":"create","content":"must not write","request_id":uid()}),
+    ] {
+        assert_eq!(
+            envelope(&client.app, request)["error"]["code"],
+            "BOOTSTRAP_NOT_READY"
+        );
+    }
+    let staged_search = call(
+        &client.app,
+        json!({"action":"search_notes","query":"Bootstrap"}),
+    );
+    assert_eq!(staged_search["hits"], json!([]));
+    assert_eq!(staged_search["initializing_profile_ids"], json!([profile]));
+    let db = rusqlite::Connection::open(client.root.0.join(format!("{profile}.sqlite"))).unwrap();
+    let count = |table: &str| {
+        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(count("bootstrap_notes"), 50);
+    assert_eq!(count("notes"), 0);
+    assert_eq!(
+        call(
+            &client.app,
+            json!({"action":"cancel_bootstrap","profile_id":profile})
+        )["canceled"],
+        true
+    );
+    assert_eq!(count("bootstrap_notes"), 0);
+    proxy.release_status();
+    work.join().unwrap();
+    client.sync();
+    assert_eq!(client.state()["sync"]["bootstrap"]["phase"], "paused");
+    assert_eq!(count("notes"), 0);
+
+    let status = wire(&url, &writer, "GET", "/v1/sync/status", None);
+    assert_eq!(status["capabilities"], json!(["bootstrap_snapshot_v1"]));
+    let epoch = status["epoch"].as_str().unwrap();
+    let tail = uid();
+    let mark = format!("Bootstrap catch-up {}", &tail[..8]);
+    let pushed = wire(
+        &url,
+        &writer,
+        "POST",
+        "/v1/sync/push",
+        Some(
+            json!({"epoch":epoch,"ops":[{"op_id":uid(),"note_id":tail,"base_rev":"0","deleted":false,"content":mark}]}),
+        ),
+    );
+    assert_eq!(pushed["results"][0]["status"], "accepted");
+    proxy.hold_second_bootstrap_page();
+    call(
+        &client.app,
+        json!({"action":"resume_bootstrap","profile_id":profile}),
+    );
+    proxy.wait_for_held_status();
+    assert_eq!(count("notes"), 0);
+    proxy.release_status();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let state = client.state();
+        if state["sync"]["bootstrap"].is_null() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "bootstrap did not activate: {}",
+            state["sync"]
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(client.get(&tail)["content"], mark);
+    assert_eq!(count("bootstrap_notes"), 0);
+    assert_eq!(count("outbox"), 0);
+    assert!(count("notes") >= 52);
+    assert_eq!(count("notes"), count("note_shadows"));
+    let found = call(&client.app, json!({"action":"search_notes","query":mark}));
+    assert_eq!(found["hits"][0]["note_id"], tail);
+    drop(db);
+    let client = client.restart();
+    assert!(client.state()["sync"]["bootstrap"].is_null());
+    assert_eq!(client.get(&tail)["content"], mark);
+    client.sync();
+    drop(fixture);
+}
+
 struct Temporary(PathBuf);
 impl Temporary {
     fn new() -> Self {
@@ -211,7 +368,11 @@ impl Service {
             .to_owned()
     }
     fn start(&mut self) {
-        let child = Command::new(&self.binary)
+        self.start_with_bootstrap(None);
+    }
+    fn start_with_bootstrap(&mut self, pilot_user: Option<&str>) {
+        let mut command = Command::new(&self.binary);
+        let child = command
             .arg("serve")
             .arg("--dev-http")
             .arg("--listen")
@@ -222,9 +383,14 @@ impl Service {
             .arg(self.root.0.join("runtime/epoch"))
             .args(["--register-attempts", "1000", "--login-failures", "1000"])
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        if let Some(user) = pilot_user {
+            child
+                .arg("--bootstrap-dir")
+                .arg(self.root.0.join("jobs"))
+                .args(["--bootstrap-users", user]);
+        }
+        let child = child.spawn().unwrap();
         self.child = Some(child);
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -335,6 +501,9 @@ impl Client {
         assert!(result["error"].is_null(), "sync status error: {result}");
     }
     fn create(&self, content: &str) -> Value {
+        if self.state()["sync"]["bootstrap"].is_object() {
+            self.sync(); // Business scenarios start after first account activation.
+        }
         call(
             &self.app,
             json!({"action":"create","profile_id":self.profile(),"request_id":uid(),"content":content}),
@@ -421,6 +590,7 @@ struct StatusGate {
 struct ProxyControl {
     drop_push: AtomicBool,
     hold_status: AtomicBool,
+    hold_bootstrap_tail: AtomicBool,
     status_gate: Mutex<StatusGate>,
     status_cv: Condvar,
     captured: Mutex<Option<Value>>,
@@ -470,6 +640,12 @@ impl LossProxy {
     fn hold_next_status(&self) {
         *self.control.status_gate.lock().unwrap() = StatusGate::default();
         self.control.hold_status.store(true, Ordering::SeqCst);
+    }
+    fn hold_second_bootstrap_page(&self) {
+        *self.control.status_gate.lock().unwrap() = StatusGate::default();
+        self.control
+            .hold_bootstrap_tail
+            .store(true, Ordering::SeqCst);
     }
     fn wait_for_held_status(&self) {
         let gate = self.control.status_gate.lock().unwrap();
@@ -548,8 +724,10 @@ fn proxy_request(mut stream: TcpStream, upstream: &str, control: &ProxyControl) 
     }
     drop(reader);
     if method == "GET"
-        && path == "/v1/sync/status"
-        && control.hold_status.swap(false, Ordering::SeqCst)
+        && ((path == "/v1/sync/status" && control.hold_status.swap(false, Ordering::SeqCst))
+            || (path.starts_with("/v1/sync/bootstrap/")
+                && path.contains("/pages/1?")
+                && control.hold_bootstrap_tail.swap(false, Ordering::SeqCst)))
     {
         let mut gate = control.status_gate.lock().unwrap();
         gate.waiting = true;
@@ -891,6 +1069,7 @@ fn account_switch_revocation_and_failed_credential_removal() {
     let local = a.create("仅本机来源");
     let local_id = local["id"].as_str().unwrap();
     a.register(&service, "isolated_alice", &service.url);
+    a.sync(); // Import confirmation is offered only after first activation.
     let alice_profile = a.profile();
     let alice_device = a.state()["profile"]["device_id"]
         .as_str()

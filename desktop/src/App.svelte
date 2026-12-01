@@ -520,25 +520,46 @@
       }
     }, 120);
   }
-  $: syncLabel = state
-    ? {
-        local: t('localOnly'),
-        pending: t('pending', { count: state.sync.pending }),
-        syncing: t('syncing'),
-        synced: t('synced'),
-        offline: t('offline'),
-        auth_required: t('authRequired'),
-        recovery_required: t('recoveryRequired'),
-        error: t('syncFailed'),
-      }[state.sync.state]
-    : t('opening');
-  $: syncSummaryLabel = state
-    ? ['pending', 'syncing', 'synced'].includes(state.sync.state)
-      ? t('cloudStatus')
-      : state.sync.state === 'local'
-        ? t('localOnly')
-        : syncLabel
-    : t('opening');
+  $: bootstrapInfo = state?.sync.bootstrap;
+  $: bootstrapLabel = bootstrapInfo
+    ? bootstrapInfo.mode === 'legacy_pull' && bootstrapInfo.phase === 'catching_up'
+      ? t('bootstrapLegacy')
+      : t(
+          (
+            {
+              preparing: 'bootstrapPreparing',
+              downloading: 'bootstrapDownloading',
+              catching_up: 'bootstrapCatchingUp',
+              retry_wait: 'bootstrapRetryWait',
+              paused: 'bootstrapPaused',
+              failed: 'bootstrapFailed',
+            } as const
+          )[bootstrapInfo.phase],
+        )
+    : '';
+  $: syncLabel = bootstrapInfo
+    ? t('bootstrapTitle')
+    : state
+      ? {
+          local: t('localOnly'),
+          pending: t('pending', { count: state.sync.pending }),
+          syncing: t('syncing'),
+          synced: t('synced'),
+          offline: t('offline'),
+          auth_required: t('authRequired'),
+          recovery_required: t('recoveryRequired'),
+          error: t('syncFailed'),
+        }[state.sync.state]
+      : t('opening');
+  $: syncSummaryLabel = bootstrapInfo
+    ? t('bootstrapTitle')
+    : state
+      ? ['pending', 'syncing', 'synced'].includes(state.sync.state)
+        ? t('cloudStatus')
+        : state.sync.state === 'local'
+          ? t('localOnly')
+          : syncLabel
+      : t('opening');
   $: readOnly =
     (busy && !editor.composing) ||
     editor.inputLocked ||
@@ -630,6 +651,10 @@
     if (!state) return;
     const profileId = state.profile.id;
     const request = ++requestCounter;
+    if (state.sync.bootstrap) {
+      notes = [];
+      return;
+    }
     const next = await call<Note[]>({
       action: 'list',
       profile_id: profileId,
@@ -675,6 +700,8 @@
     }
     const changed =
       force || !state || next.profile.id !== state.profile.id || next.event_seq !== state.event_seq;
+    const bootstrapCompleted =
+      state?.profile.id === next.profile.id && !!state.sync.bootstrap && !next.sync.bootstrap;
     if (state?.profile.id !== next.profile.id) {
       invalidateDevices();
       clearListActions();
@@ -717,7 +744,15 @@
         }
       }
     }
-    if (changed) await refreshNotes();
+    if (changed || bootstrapCompleted) await refreshNotes();
+    if (
+      bootstrapCompleted &&
+      state?.profile.id === next.profile.id &&
+      next.local_import_count > 0
+    ) {
+      settings = false;
+      showImport = true;
+    }
   }
   async function selectNote(note: Note): Promise<void> {
     pendingRedirect = null;
@@ -729,6 +764,7 @@
     notice = null;
   }
   async function newNote(): Promise<void> {
+    if (state?.sync.bootstrap) return;
     clearListActions();
     if (state?.profile.read_only) throw new LocalizedError('recoveryReadOnlyError');
     await editor.open(null);
@@ -855,8 +891,27 @@
     await refreshState(true);
     notify(result.remote_revoked ? 'loggedOut' : 'loggedOutOffline');
   }
+  async function bootstrapControl(cancel: boolean): Promise<void> {
+    if (!state?.sync.bootstrap) return;
+    const profileId = state.profile.id;
+    if (cancel) {
+      const result = await call<{ canceled: boolean }>({
+        action: 'cancel_bootstrap',
+        profile_id: profileId,
+      });
+      if (result.canceled) await switchProfile('local');
+      else await refreshState(true);
+    } else {
+      await call({ action: 'resume_bootstrap', profile_id: profileId });
+      await refreshState(true);
+    }
+  }
   async function synchronize(): Promise<void> {
     await editor.flush();
+    if (state?.sync.bootstrap) {
+      await bootstrapControl(false);
+      return;
+    }
     await call({ action: 'sync' });
     await refreshState(true);
   }
@@ -1458,7 +1513,7 @@
       class="rail-button primary-icon"
       aria-label={t('newNote')}
       title={t('newNote') + ' · Ctrl N'}
-      disabled={busy || booting || !!state?.profile.read_only || activeMismatch}
+      disabled={busy || booting || !!state?.profile.read_only || activeMismatch || !!bootstrapInfo}
       on:click={() => run(newNote)}><Icon name="plus" size={24} /></button
     >
     <div class="rail-group">
@@ -1571,13 +1626,13 @@
               >
             {/if}
           {:else}
-            <span class="list-record-count"
-              >{t(query ? 'matches' : 'records', { count: notes.length })}</span
-            >
+            {#if !bootstrapInfo}<span class="list-record-count"
+                >{t(query ? 'matches' : 'records', { count: notes.length })}</span
+              >{/if}
             <button
               class="icon-button list-select-button"
               title={t('selectNotes')}
-              disabled={busy || !state || state.profile.read_only}
+              disabled={busy || !state || state.profile.read_only || !!bootstrapInfo}
               aria-label={t('selectNotes')}
               bind:this={selectNotesButton}
               on:click={async () => {
@@ -1607,7 +1662,7 @@
               >
               <div class="menu-panel">
                 <button
-                  disabled={!state || busy || state.profile.read_only}
+                  disabled={!state || busy || state.profile.read_only || !!bootstrapInfo}
                   on:click={(event) => menuAction(event, importMarkdown)}
                   ><Icon name="file-input" />{t('importNote')}</button
                 >
@@ -1617,7 +1672,7 @@
                     }}><Icon name="x" />{t('cancel')} · {t('importNote')}</button
                   >{/if}
                 <button
-                  disabled={!state || busy}
+                  disabled={!state || busy || !!bootstrapInfo}
                   on:click={(event) => menuAction(event, exportNotes)}
                   ><Icon name="file-output" />{t(
                     trash ? 'exportTrashZip' : 'exportNoteSetZip',
@@ -1642,43 +1697,47 @@
       >
     </header>
     <div class="notes-scroll">
-      {#each notes as note (note.id)}
-        <button
-          class="note-card"
-          class:selected={selecting ? selection.has(note.id) : editor.note?.id === note.id}
-          aria-pressed={selecting ? selection.has(note.id) : undefined}
-          on:click={() => (selecting ? toggleSelection(note.id) : run(() => selectNote(note)))}
-          disabled={busy}
-        >
-          {#if selecting}<span
-              class="selection-check note-check"
-              class:checked={selection.has(note.id)}
-              aria-hidden="true"
-              >{#if selection.has(note.id)}<Icon name="check" size={13} />{/if}</span
-            >{/if}
-          <div class="note-card-body">
-            <div class="note-card-title">{note.content.trim() ? note.title : t('untitled')}</div>
-            {#if note.purge_state === 'pending'}<p>
-                {t('purgePending')}
-              </p>{:else if note.purge_state === 'rejected'}<p>{t('purgeRejected')}</p>{/if}
-            {#if excerpt(note)}<p>{excerpt(note)}</p>{/if}
-            <div class="note-meta">
-              <time>{time(note.updated_at, language, preferences.timeZone)}</time>
-              {#if note.conflict}<span class="conflict-chip">{t('conflictCopy')}</span
-                >{:else if note.sync_state === 'pending'}<span
-                  class="pending-dot"
-                  title={t('pendingShort')}
-                ></span>{/if}
-            </div>
-          </div>
-        </button>
+      {#if bootstrapInfo}
+        <div class="list-empty" role="status">{t('bootstrapTitle')}</div>
       {:else}
-        <div class="list-empty">
-          <Icon name={query ? 'search' : trash ? 'trash-2' : 'file-text'} size={24} /><strong
-            >{t(query ? 'noSearchResults' : trash ? 'emptyTrash' : 'noNotesYet')}</strong
+        {#each notes as note (note.id)}
+          <button
+            class="note-card"
+            class:selected={selecting ? selection.has(note.id) : editor.note?.id === note.id}
+            aria-pressed={selecting ? selection.has(note.id) : undefined}
+            on:click={() => (selecting ? toggleSelection(note.id) : run(() => selectNote(note)))}
+            disabled={busy}
           >
-        </div>
-      {/each}
+            {#if selecting}<span
+                class="selection-check note-check"
+                class:checked={selection.has(note.id)}
+                aria-hidden="true"
+                >{#if selection.has(note.id)}<Icon name="check" size={13} />{/if}</span
+              >{/if}
+            <div class="note-card-body">
+              <div class="note-card-title">{note.content.trim() ? note.title : t('untitled')}</div>
+              {#if note.purge_state === 'pending'}<p>
+                  {t('purgePending')}
+                </p>{:else if note.purge_state === 'rejected'}<p>{t('purgeRejected')}</p>{/if}
+              {#if excerpt(note)}<p>{excerpt(note)}</p>{/if}
+              <div class="note-meta">
+                <time>{time(note.updated_at, language, preferences.timeZone)}</time>
+                {#if note.conflict}<span class="conflict-chip">{t('conflictCopy')}</span
+                  >{:else if note.sync_state === 'pending'}<span
+                    class="pending-dot"
+                    title={t('pendingShort')}
+                  ></span>{/if}
+              </div>
+            </div>
+          </button>
+        {:else}
+          <div class="list-empty">
+            <Icon name={query ? 'search' : trash ? 'trash-2' : 'file-text'} size={24} /><strong
+              >{t(query ? 'noSearchResults' : trash ? 'emptyTrash' : 'noNotesYet')}</strong
+            >
+          </div>
+        {/each}
+      {/if}
     </div>
   </section>
   <section class="workspace" aria-label={t('noteEditor')}>
@@ -1900,6 +1959,27 @@
       >
         {t('openFailed')}<button on:click={() => run(() => refreshState(true))}>{t('retry')}</button
         >
+      </div>{:else if bootstrapInfo}<div class="welcome">
+        <div class="welcome-panel">
+          <h2>{t('bootstrapTitle')}</h2>
+          <p role="status">{bootstrapLabel}</p>
+          {#if state.sync.error}<p>{coreErrorText(state.sync.error, language)}</p>{/if}
+          <div class="welcome-actions">
+            {#if ['paused', 'failed', 'retry_wait'].includes(bootstrapInfo.phase)}
+              <button
+                class="welcome-action"
+                disabled={busy}
+                on:click={() => run(() => bootstrapControl(false))}>{t('retry')}</button
+              >
+            {/if}
+            <button
+              class="welcome-action"
+              disabled={busy}
+              on:click={() => run(() => bootstrapControl(true))}>{t('bootstrapCancel')}</button
+            >
+            <button class="welcome-action" on:click={openGlobalSearch}>{t('searchNotes')}</button>
+          </div>
+        </div>
       </div>{:else if editorPage === 'welcome'}<div
         class="welcome"
         role="region"
@@ -2474,7 +2554,7 @@
           <button
             aria-describedby="export-help-text"
             class="secondary-button"
-            disabled={busy}
+            disabled={busy || !!bootstrapInfo}
             on:click={() => run(exportNotes)}
             ><Icon name="file-output" size={18} />{t(
               trash ? 'exportDeleted' : 'exportActive',
@@ -2500,10 +2580,10 @@
             </p>
             <button
               class="secondary-button"
-              disabled={busy}
+              disabled={busy || !!bootstrapInfo}
               aria-describedby="copy-help-text"
               on:click={() => run(() => importNotes(importSource))}
-              >{t('copyToAccount')}{importSource === 'local'
+              >{t('copyToAccount')}{importSource === 'local' && !bootstrapInfo
                 ? t('noteCountSuffix', { count: state.local_import_count })
                 : ''}</button
             >{:else}<div class="settings-empty">{t('copyNeedAccount')}</div>{/if}

@@ -9,6 +9,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_search.sql"),
     include_str!("../migrations/0003_permanent_deletion.sql"),
     include_str!("../migrations/0004_search_trigger.sql"),
+    include_str!("../migrations/0005_bootstrap.sql"),
 ];
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -252,11 +253,23 @@ pub(crate) fn apply_page(
     fail_before_commit: bool,
 ) -> Result<()> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    apply_notes(&tx, notes)?;
+    set_state(&tx, "cursor", cursor)?;
+    set_state(&tx, "until", until)?;
+    if fail_before_commit {
+        return Err(AppError::new("LOCAL_STORAGE_FAILED", "注入的事务失败"));
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+// Also used for activation of a validated, entirely unsent first-sync space.
+pub(crate) fn apply_notes(tx: &Connection, notes: &[WireNote]) -> Result<()> {
     for wire in notes {
         if !valid_id(&wire.id) || wire.content.len() > MAX_CONTENT || counter(&wire.rev)? < 1 {
             return Err(AppError::new("INVALID_REQUEST", "服务器返回无效笔记"));
         }
-        if let Some(previous) = shadow(&tx, &wire.id)? {
+        if let Some(previous) = shadow(tx, &wire.id)? {
             let known_revision = counter(&previous.rev)?;
             let incoming_revision = counter(&wire.rev)?;
             if known_revision > incoming_revision {
@@ -277,11 +290,11 @@ pub(crate) fn apply_page(
             }
         }
         if wire.purged {
-            crate::purge::install(&tx, wire)?;
+            crate::purge::install(tx, wire)?;
             continue;
         }
-        set_shadow(&tx, wire)?;
-        match note(&tx, &wire.id) {
+        set_shadow(tx, wire)?;
+        match note(tx, &wire.id) {
             Ok(mut n) => {
                 let has_frozen: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM outbox WHERE note_id=?)",
@@ -321,16 +334,16 @@ pub(crate) fn apply_page(
                             .optional()?
                             .flatten();
                         if expected.is_some_and(|v| v != revision) {
-                            crate::purge::reject(&tx, &n.id)?;
+                            crate::purge::reject(tx, &n.id)?;
                             n.purge_state = "rejected".into();
                         }
                     }
-                    put(&tx, &n)?;
+                    put(tx, &n)?;
                 }
             }
             Err(e) if e.code == "NOT_FOUND" => {
                 put(
-                    &tx,
+                    tx,
                     &LocalNote {
                         purge_state: "none".into(),
                         id: wire.id.clone(),
@@ -348,12 +361,6 @@ pub(crate) fn apply_page(
             Err(e) => return Err(e),
         }
     }
-    set_state(&tx, "cursor", cursor)?;
-    set_state(&tx, "until", until)?;
-    if fail_before_commit {
-        return Err(AppError::new("LOCAL_STORAGE_FAILED", "注入的事务失败"));
-    }
-    tx.commit()?;
     Ok(())
 }
 

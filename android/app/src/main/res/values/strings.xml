@@ -73,6 +73,16 @@
     <string name="register_title">Register with an invite</string>
     <string name="login_title">Sign in</string>
     <string name="https_required">Production servers must use HTTPS.</string>
+    <string name="bootstrap_title">Setting up cloud notes</string>
+    <string name="bootstrap_preparing">Preparing…</string>
+    <string name="bootstrap_downloading">Downloading current notes…</string>
+    <string name="bootstrap_catching_up">Catching up on changes…</string>
+    <string name="bootstrap_legacy">Using compatibility sync. Notes will appear when ready.</string>
+    <string name="bootstrap_retry_wait">Waiting to retry.</string>
+    <string name="bootstrap_paused">Setup paused.</string>
+    <string name="bootstrap_failed">Setup did not finish. Retry or sign in again.</string>
+    <string name="bootstrap_retry">Retry setup</string>
+    <string name="bootstrap_cancel">Pause and return to local notes</string>
     <string name="debug_http">This debug build permits HTTP for local testing.</string>
     <string name="server_address">Server address</string>
     <string name="username">Username</string>

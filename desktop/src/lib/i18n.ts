@@ -119,6 +119,21 @@ export const messages = {
   localStatus: { 'zh-CN': '本地保存', en: 'Local save' },
   cloudStatus: { 'zh-CN': '云端同步', en: 'Cloud sync' },
   syncNow: { 'zh-CN': '立即同步', en: 'Sync now' },
+  bootstrapTitle: { 'zh-CN': '正在初始化云笔记', en: 'Setting up cloud notes' },
+  bootstrapPreparing: { 'zh-CN': '正在准备…', en: 'Preparing…' },
+  bootstrapDownloading: { 'zh-CN': '正在下载当前笔记…', en: 'Downloading current notes…' },
+  bootstrapCatchingUp: { 'zh-CN': '正在接收下载期间的变更…', en: 'Catching up on changes…' },
+  bootstrapLegacy: {
+    'zh-CN': '正在以兼容方式加载；完成后统一显示。',
+    en: 'Using compatibility sync. Notes will appear when ready.',
+  },
+  bootstrapRetryWait: { 'zh-CN': '等待网络或服务器重试。', en: 'Waiting to retry.' },
+  bootstrapPaused: { 'zh-CN': '初始化已暂停。', en: 'Setup paused.' },
+  bootstrapFailed: {
+    'zh-CN': '初始化未完成，请重试或重新登录。',
+    en: 'Setup did not finish. Retry or sign in again.',
+  },
+  bootstrapCancel: { 'zh-CN': '暂停并返回本机笔记', en: 'Pause and return to local notes' },
   desktopDevice: { 'zh-CN': '{platform} 桌面', en: '{platform} Desktop' },
   localOnly: {
     'zh-CN': '仅本机',
