@@ -601,12 +601,14 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         onOutlineTargetConsumed = model::consumeOutlineTarget
                     )
                     if (preview || readOnly) {
-                        val native = model.imageGateway?.takeIf { profile?.optString("id") == "local" && !model.updateLocked }
+                        val native = model.imageGateway?.takeIf { !model.updateLocked }
                         val saved = model.selected?.takeIf { it.optString("content") == model.content }
                         val images = rememberPreviewImages(
                             native,
+                            profile?.optString("id"),
                             saved?.nullableString("id"),
-                            saved?.nullableString("generation")
+                            saved?.nullableString("generation"),
+                            model.state.optJSONObject("attachments")?.optString("revision")
                         )
                         MarkdownPreview(
                             model.content,
@@ -636,6 +638,15 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                 )
             }
         }
+    }
+    model.imageCopyConfirmation?.let { confirmation ->
+        MemoAlertDialog(
+            onDismissRequest = { model.finishImageCopy(false) },
+            title = { Text(stringResource(R.string.image_copy_incomplete)) },
+            text = { Text(stringResource(R.string.image_copy_help, confirmation.ids.length(), confirmation.missing)) },
+            confirmButton = { TextButton(onClick = { model.finishImageCopy(true) }) { Text(stringResource(R.string.image_copy_text)) } },
+            dismissButton = { TextButton(onClick = { model.finishImageCopy(false) }) { Text(stringResource(R.string.skip_import)) } }
+        )
     }
     model.imageExportConfirmation?.let { confirmation ->
         MemoAlertDialog(
@@ -1302,6 +1313,15 @@ private fun StatusDetails(model: MemoModel, onSpace: () -> Unit, onClose: () -> 
                         stringResource(R.string.last_sync, formattedTime(sync?.optString("last_success"))),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    model.state.optJSONObject("attachments")?.let { images ->
+                        Text(stringResource(R.string.attachment_queue, images.optInt("uploads"),
+                            images.optInt("downloads"), images.optInt("stalled")))
+                        if (images.optBoolean("insert") && images.optInt("downloads") > 0) {
+                            TextButton(onClick = model::retryAttachmentDownloads, enabled = !model.busy) {
+                                Text(stringResource(R.string.attachment_retry_downloads))
+                            }
+                        }
+                    }
                 }
                 sync?.optJSONObject("error")?.let {
                     Text(stringResource(errorResource(it.optString("code"))), color = MaterialTheme.colorScheme.error)

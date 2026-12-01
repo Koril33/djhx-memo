@@ -32,7 +32,22 @@ func (s *Server) attachmentHTTP(w http.ResponseWriter, r *http.Request, owner id
 	if !a.enabled(owner) {
 		return apiError("NOT_FOUND")
 	}
-	if len(r.Header.Values("Authorization")) != 1 || r.URL.EscapedPath() != r.URL.Path || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if r.URL.EscapedPath() != r.URL.Path || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		return apiError("INVALID_REQUEST")
+	}
+	if err := s.validateAttachmentHeaders(r); err != nil {
+		return err
+	}
+	if !a.slot(owner.UserID) {
+		w.Header().Set("Retry-After", "1")
+		return apiError("RATE_LIMITED")
+	}
+	defer a.releaseSlot(owner.UserID)
+	return s.routeAttachment(w, r, owner)
+}
+
+func (s *Server) validateAttachmentHeaders(r *http.Request) error {
+	if len(r.Header.Values("Authorization")) != 1 {
 		return apiError("INVALID_REQUEST")
 	}
 	if values := r.Header.Values("X-Memo-Protocol"); len(values) != 1 || values[0] != "2" {
@@ -45,11 +60,11 @@ func (s *Server) attachmentHTTP(w http.ResponseWriter, r *http.Request, owner id
 	if epoch[0] != s.cfg.Epoch {
 		return apiError("SYNC_EPOCH_MISMATCH")
 	}
-	if !a.slot(owner.UserID) {
-		w.Header().Set("Retry-After", "1")
-		return apiError("RATE_LIMITED")
-	}
-	defer a.releaseSlot(owner.UserID)
+	return nil
+}
+
+func (s *Server) routeAttachment(w http.ResponseWriter, r *http.Request, owner identity) error {
+	a := s.attachments
 	ctl := http.NewResponseController(w)
 	if err := ctl.SetWriteDeadline(time.Now().Add(75 * time.Second)); err != nil {
 		return apiError("SERVER_BUSY")

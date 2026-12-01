@@ -1,5 +1,7 @@
 # 图片附件一致性与验收场景
 
+Rust Core 与 Go 共同执行 [Markdown 引用夹具](attachment-references.json)，覆盖 CRLF、中文、实体和转义、引用式图片、共享普通链接定义及不得识别的上下文。候选的请求边界和实测结果见[合并验证](../../docs/releases/0.2.10-validation.md)。
+
 状态：0.2.10 草案，待实现和验收；以 `v0.2.9` 数据及性能基线对照。本页只描述预期结果，各平台实际结果见对应版本验证报告。产品行为、接口和存储语义分别以[附件规范](../attachments.md)、[附件 API](../attachment-api.md)和[附件生命周期](../attachment-lifecycle.md)为准。已有笔记同步及首次引导场景继续执行，见[同步一致性场景](scenarios.md)。
 
 ## 1. 验证层与共享样例

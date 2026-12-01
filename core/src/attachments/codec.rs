@@ -124,6 +124,25 @@ pub fn prepare_image(
     Err(ImageError::OutputTooLarge)
 }
 
+pub(super) fn validate_received_image(
+    input: &[u8],
+    mime: &str,
+    dimensions: (u32, u32),
+) -> Result<(), ImageError> {
+    if input.is_empty() || input.len() > MAX_OUTPUT || dimensions.0.max(dimensions.1) > 2048 {
+        return Err(ImageError::DecodeBudgetExceeded);
+    }
+    let (pixels, orientation, _) = match mime {
+        "image/png" if input.starts_with(PNG_SIG) => decode_png(input, 144 * MIB)?,
+        "image/jpeg" if input.starts_with(b"\xff\xd8") => decode_jpeg(input, 144 * MIB)?,
+        _ => return Err(ImageError::UnsupportedFormat),
+    };
+    if orientation != Orientation::NoTransforms || (pixels.width(), pixels.height()) != dimensions {
+        return Err(ImageError::DecodeFailed);
+    }
+    Ok(())
+}
+
 fn check_budget(
     width: u32,
     height: u32,

@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="image_copy_incomplete">Some notes could not be copied</string>
+    <string name="image_copy_help">%1$d notes could not be copied in full. %2$d images were identified as unavailable. Retry later or copy the Markdown only.</string>
+    <string name="image_copy_text">Copy text only</string>
+    <string name="attachment_queue">Images: %1$d to upload, %2$d to download, %3$d awaiting retry or attention</string>
+    <string name="attachment_retry_downloads">Retry image downloads</string>
     <string name="back">Back</string>
     <string name="settings">Account / Settings</string>
     <string name="settings_title">Account and settings</string>

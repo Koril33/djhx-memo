@@ -1,6 +1,6 @@
 # 图片附件 HTTP 契约
 
-状态：0.2.10 草案，未发布。部分路由已在[仅供 Go 测试启动的隔离服务](../docs/image-attachments-server-lab-validation.md)验证，正式命令不开放、不给真实账号广告附件能力。基线为 `v0.2.9`、core 0.2.4、服务端 0.1.5、同步协议 2。本文定义目标账号附件接口。客户端存储、引用索引与清理的一致性见 [附件规范](attachments.md)。[OpenAPI](openapi.yaml) 在实现时随服务端一起更新，当前不包含附件路由。
+状态：0.2.10 候选契约。附件默认关闭，启动入口见[运维说明](../docs/image-attachments-offline-operations.md)。基线为 `v0.2.9`、core 0.2.4、服务端 0.1.5、同步协议 2。本文定义目标账号附件接口。客户端存储、引用索引与清理的一致性见 [附件规范](attachments.md)。机器可读接口见 [OpenAPI](openapi.yaml)。
 
 ## 1. 能力与认证
 
@@ -152,7 +152,7 @@ GET 和 HEAD 使用相同账号范围与存在性定义，只返回当前已发�
 
 `GET /v1/export` 保留现有 `include_deleted`，增加显式参数 `attachments=complete` 或 `attachments=text`，仅可出现一次。显式模式需要附件能力、Bearer、`X-Memo-Protocol: 2` 和 `X-Memo-Epoch`。应用端调用支持附件的云导出时默认显式请求 `complete`，用户可主动选择 `text`。省略参数保留现有文字 ZIP 契约。暂停上传时仍可导出已存在的图片。
 
-`complete` 在发送 200 前从一致的正文视图取得已验证的引用集合及对象代次的逻辑读租约，核实可读性，不同时打开全部对象。发现已知缺失或损坏的对象返回 `409 ATTACHMENT_EXPORT_INCOMPLETE`，`retryable=false`，错误信封不包含笔记或路径。暂时读失败使用 `503 SERVER_BUSY`。索引不可用时不得把部分识别结果当作完整图文包。`text` 按用户明确选择只提供正文，在 manifest 区分已知缺失与主动省略。成功 ZIP 遵循 [附件导出规则](attachments.md#导出)。正文快照和文件租约固定后释放数据库事务再输出。响应中断、ZIP 不完整或校验失败时客户端丢弃临时导出并显示失败。
+`complete` 在发送 200 前从一致的正文视图取得已验证的引用集合及对象代次的逻辑读租约，核实可读性，不同时打开全部对象。发现已知缺失或损坏的对象返回 `409 ATTACHMENT_EXPORT_INCOMPLETE`，`retryable=false`，错误信封不包含笔记或路径。暂时读失败使用 `503 SERVER_BUSY`。索引不可用时不得把部分识别结果当作完整图文包。`text` 按用户明确选择只提供正文，在 manifest 区分已知缺失与主动省略。成功 ZIP 遵循 [附件导出规则](attachments.md#导出)。显式模式每次最多 32 MiB 原文、25,000 篇笔记、25,000 个不同摘要。完整模式最多 128 MiB 图片，超出返回 413。正文快照和文件租约固定后释放数据库事务再输出。响应中断、ZIP 不完整或校验失败时客户端丢弃临时导出并显示失败。
 
 ## 8. 部署与验收边界
 

@@ -72,6 +72,9 @@ func (s *Store) purge(ctx context.Context, a identity, p PurgeRequest) (Note, bo
 		if _, e = tx.ExecContext(ctx, "UPDATE notes SET content='',deleted=1,purged=1,conflict=NULL,rev=?,seq=?,updated_at=? WHERE user_id=? AND id=?", n.Rev, n.Seq, n.UpdatedAt, a.UserID, n.ID); e != nil {
 			return n, false, e
 		}
+		if e = replaceAttachmentReferences(ctx, tx, a.UserID, n, attachmentReferences{}); e != nil {
+			return n, false, e
+		}
 		if s.failpoint != nil {
 			if e = s.failpoint("after_note"); e != nil {
 				return n, false, e

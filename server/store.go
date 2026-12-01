@@ -27,6 +27,7 @@ var migrationNames = [...]string{
 	"migrations/002_permanent_deletion.sql",
 	"migrations/003_attachments.sql",
 	"migrations/004_note_sharing.sql",
+	"migrations/005_attachment_references.sql",
 }
 
 const attachmentSchemaVersion = 3
@@ -42,6 +43,12 @@ type Store struct {
 // Open initializes or validates versioned migrations. Existing migration hashes must match.
 func Open(path string) (*Store, error) {
 	return openStore(path, false)
+}
+
+// OpenAttachmentStore opens a database for a Linux listener with a paired
+// private object root. The directory is checked and bound by New.
+func OpenAttachmentStore(path string) (*Store, error) {
+	return openStore(path, true)
 }
 
 // Enabling a file store requires a separate opt-in from creating its tables.
@@ -232,6 +239,7 @@ func (s *Store) push(ctx context.Context, a identity, o Operation) (Result, bool
 	result := Result{OpID: &id}
 	raw, _ := json.Marshal(o)
 	fingerprint := hash(string(raw))
+	refs := parseAttachmentReferences(o.Content)
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return result, false, e
@@ -326,6 +334,9 @@ func (s *Store) push(ctx context.Context, a identity, o Operation) (Result, bool
 			conflict = string(v)
 		}
 		if _, e = tx.ExecContext(ctx, `INSERT INTO notes(user_id,id,content,deleted,rev,seq,created_at,updated_at,conflict) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET content=excluded.content,deleted=excluded.deleted,rev=excluded.rev,seq=excluded.seq,updated_at=excluded.updated_at,conflict=excluded.conflict`, a.UserID, n.ID, n.Content, n.Deleted, n.Rev, n.Seq, n.CreatedAt, n.UpdatedAt, conflict); e != nil {
+			return result, false, e
+		}
+		if e = replaceAttachmentReferences(ctx, tx, a.UserID, n, refs); e != nil {
 			return result, false, e
 		}
 		if s.failpoint != nil {

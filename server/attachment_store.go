@@ -26,10 +26,11 @@ const (
 var errAttachmentUnavailable = errors.New("attachment generation unavailable")
 
 type attachmentLabConfig struct {
-	dir    string
-	users  []string
-	paused bool
-	quota  int64 // Test override. Zero uses the contract default.
+	dir             string
+	users           []string
+	paused          bool
+	quota           int64 // Test override. Zero uses the contract default.
+	enabledByConfig bool
 }
 
 type attachmentLab struct {
@@ -45,6 +46,7 @@ type attachmentLab struct {
 	total     int
 	files     int
 	bytes     int64 // Reserved, installed, and retained bytes, not the published quota.
+	capacity  int64
 }
 
 func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, error) {
@@ -52,9 +54,8 @@ func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, erro
 		return nil, nil
 	}
 	// Linux-only while using a directory fsync and hard-link publication.
-	// Nothing selects this config through the production command line.
-	if runtime.GOOS != "linux" || !s.cfg.DevHTTP || !s.store.attachmentLab || !filepath.IsAbs(cfg.dir) || len(cfg.users) == 0 {
-		return nil, errors.New("attachment lab requires an isolated Linux dev store and explicit users")
+	if runtime.GOOS != "linux" || (!cfg.enabledByConfig && !s.cfg.DevHTTP) || !s.store.attachmentLab || !filepath.IsAbs(cfg.dir) || len(cfg.users) == 0 {
+		return nil, errors.New("attachment storage requires Linux, an absolute private directory and explicit accounts")
 	}
 	users := make(map[string]struct{}, len(cfg.users))
 	for _, u := range cfg.users {
@@ -74,7 +75,11 @@ func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, erro
 	if quota <= 0 || quota > attachmentAccountQuota {
 		quota = attachmentAccountQuota
 	}
-	a := &attachmentLab{root: root, rootLock: rootLock, users: users, paused: cfg.paused, quota: quota, active: make(map[string]int)}
+	capacity := int64(attachmentLabCapacity)
+	if cfg.enabledByConfig {
+		capacity += attachmentGlobalQuota
+	}
+	a := &attachmentLab{root: root, rootLock: rootLock, users: users, paused: cfg.paused, quota: quota, active: make(map[string]int), capacity: capacity}
 	if err = a.bind(s.store); err != nil {
 		a.close()
 		return nil, err
@@ -168,7 +173,7 @@ func (a *attachmentLab) bind(s *Store) error {
 				return errors.New("unbound file in attachment lab directory")
 			}
 			a.bytes += info.Size()
-			if a.bytes > attachmentLabCapacity {
+			if a.bytes > a.capacity {
 				return errors.New("attachment lab directory exceeds physical budget")
 			}
 		}
@@ -237,7 +242,12 @@ func (a *attachmentLab) releaseSlot(user string) {
 func (a *attachmentLab) reserve(n int64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if n > attachmentLabCapacity-a.bytes || a.files+2 > attachmentFileBudget {
+	if n > a.capacity-a.bytes || a.files+2 > attachmentFileBudget {
+		return false
+	}
+	var free syscall.Statfs_t
+	if err := syscall.Fstatfs(int(a.rootLock.Fd()), &free); err != nil ||
+		free.Bsize <= 0 || uint64((64<<20)+n)/uint64(free.Bsize)+1 > uint64(free.Bavail) {
 		return false
 	}
 	a.bytes += n

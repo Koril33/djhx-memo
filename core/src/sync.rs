@@ -486,7 +486,11 @@ impl Engine {
         } else {
             lock(&self.auto_blocked)?.remove(&profile.id);
         }
+        let wake_attachments = result.is_ok() && registry.selected == profile.id;
         drop(registry);
+        if wake_attachments {
+            self.wake_attachments();
+        }
         result
     }
     fn sync_round(&self, profile: &Profile) -> Result<()> {
@@ -536,6 +540,12 @@ impl Engine {
             ));
         }
         self.observe_sharing(profile, &token, &epoch, selection, &status)?;
+        if !epoch.is_empty() {
+            // Account attachments are optional. Their local state cannot turn
+            // a valid note sync into an attachment-dependent operation.
+            let _ = self
+                .observe_attachment_capability(&db, profile, &token, &epoch, selection, &status);
+        }
         lock(&self.statuses)?.insert(profile.id.clone(), SyncInfo::new("syncing"));
         self.event.fetch_add(1, Ordering::SeqCst);
         if awaiting && self.bootstrap_round(profile, &mut db, &token, &epoch, &status, selection)? {

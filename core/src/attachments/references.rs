@@ -244,6 +244,25 @@ mod tests {
     use super::*;
 
     const DIGEST: &str = "abcd0000abcd0000abcd0000abcd0000abcd0000abcd0000abcd0000abcd0000";
+    #[test]
+    fn shared_server_and_core_reference_locations() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../spec/conformance/attachment-references.json"
+        ))
+        .unwrap();
+        let digest = fixture["digest"].as_str().unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let source = case["markdown"].as_str().unwrap().replace("%s", digest);
+            let refs = image_references(&source).unwrap();
+            assert_eq!(
+                refs.len() as u64,
+                case["occurrences"].as_u64().unwrap(),
+                "{}",
+                case["id"]
+            );
+            assert!(refs.iter().all(|r| r.digest == digest));
+        }
+    }
 
     #[test]
     fn markdown_offsets_distinguish_identical_nodes_and_reference_blocks() {

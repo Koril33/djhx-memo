@@ -33,4 +33,7 @@ test -f "$RECOVERY/restored-001/restore.ready"
 
 ## 正式启用前的门槛
 
-按[附件生命周期](../spec/attachment-lifecycle.md)完成 schema 2→3 正式迁移入口、接受正文写入时的权威引用维护、独立鉴权/同步/迁移评审、反向代理及 HTTP 限制、成套异地备份部署和停写窗口演练。确认 schema 2 备份可恢复，同时保留第一套可验证 schema 3 归档。只有维护者明确放行后才做实际切换与单独的上传放量；GC 保持关闭。不能用旧二进制打开 schema 3 来回滚。
+按[附件生命周期](../spec/attachment-lifecycle.md)验证服务端 schema 2→3→4→5 和成套归档。独立鉴权、同步、迁移评审，生产反代时限与限额，实际异地恢复和停写窗口需分别验收。维护者放行后才切换并单独对指定账号放量。GC 关闭。
+
+- 停服并留存 schema 2 备份后，运行 `memo-server attachments-index --db <库> --epoch-file <epoch>` 追加迁移并补建现有笔记索引。核对 `incomplete=0`。
+- Linux 使用 `serve --attachments-dir <绝对私有目录> --attachments-users <逗号分隔账号UUID>` 开放名单内读取。添加 `--attachments-uploads` 才开放上传。正式监听保持回环并经受信代理提供 HTTPS。暂停上传或关闭能力时，保留配对库、对象文件与成套归档。

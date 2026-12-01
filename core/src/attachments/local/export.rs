@@ -97,7 +97,7 @@ impl LocalExportJob {
 
 #[uniffi::export]
 impl MemoApp {
-    /// Prepare a copy of the editor buffer with the selected local profile's
+    /// Prepare a copy of the editor buffer with the selected profile's
     /// verified objects. Existing notes must carry their saved generation;
     /// the buffer itself need not be saved. No path is taken from this payload.
     pub fn prepare_local_note_export(
@@ -106,9 +106,24 @@ impl MemoApp {
     ) -> std::result::Result<LocalExport, LocalExportError> {
         self.inner.prepare_note_export(&request)
     }
+
+    /// Prepare the selected space's note set or trash as a native ZIP job.
+    pub fn prepare_note_set_export(
+        &self,
+        request: String,
+    ) -> std::result::Result<LocalExport, LocalExportError> {
+        self.inner.prepare_note_set_export(&request)
+    }
 }
 
 type ExportResult<T> = std::result::Result<T, LocalExportError>;
+
+struct ExportNote {
+    file: String,
+    content: String,
+    metadata: Value,
+    refs: Vec<ImageReference>,
+}
 
 impl Engine {
     fn prepare_note_export(&self, request: &str) -> ExportResult<LocalExport> {
@@ -145,11 +160,13 @@ impl Engine {
         let mut deleted = false;
         let mut conflict_record = None;
         let note_id;
+        let source_kind;
         {
-            let _selection = self
-                .check_local_selection(profile, selection)
+            let (_selection, source_profile) = self
+                .check_image_selection(profile, selection)
                 .map_err(|_| Invalid)?;
-            let db = db::open(&self.path(&Profile::local())).map_err(|_| Failed)?;
+            source_kind = source_profile.kind.clone();
+            let db = db::open(&self.path(&source_profile)).map_err(|_| Failed)?;
             let tx = db.unchecked_transaction().map_err(|_| Failed)?;
             if let Some((note, generation)) = requested_note {
                 let n = db::note(&tx, note).map_err(|_| Invalid)?;
@@ -169,28 +186,131 @@ impl Engine {
                 .map(|r| r.digest.as_str())
                 .collect::<BTreeSet<_>>()
             {
-                planned.insert(digest, object(&tx, digest).map_err(|_| Failed)?);
+                planned.insert(digest.to_owned(), object(&tx, digest).map_err(|_| Failed)?);
             }
             // Exact file-generation leases are logical: this branch never
             // deletes or rewrites a published generation. Revisit before GC.
             tx.commit().map_err(|_| Failed)?;
         }
-        let mut outcome = LocalExport {
-            filename: if refs.is_empty() {
-                crate::markdown_export_filename(source.to_owned())
-            } else {
-                "djhx-memo-note.zip".into()
-            },
-            zip: !refs.is_empty(),
-            missing: Vec::new(),
-            omitted: Vec::new(),
-            over_budget: false,
-            job: None,
+        let zip = !refs.is_empty();
+        let filename = if zip {
+            "djhx-memo-note.zip".into()
+        } else {
+            markdown_export_filename(source.into())
         };
+        let note = ExportNote {
+            file: "note.md".into(),
+            content: source.into(),
+            metadata: json!({"id":note_id,"file":"note.md","title":title(source),"deleted":deleted,"conflict":conflict_record}),
+            refs,
+        };
+        self.write_export(
+            profile,
+            selection,
+            &source_kind,
+            vec![note],
+            planned,
+            text_only,
+            LocalExport {
+                filename,
+                zip,
+                missing: Vec::new(),
+                omitted: Vec::new(),
+                over_budget: false,
+                job: None,
+            },
+            slot,
+        )
+    }
+
+    fn prepare_note_set_export(&self, request: &str) -> ExportResult<LocalExport> {
+        use LocalExportError::{Busy, Failed, Invalid};
+        let _active = self.activity.enter().map_err(|_| Busy)?;
+        if request.len() > 4096 {
+            return Err(Invalid);
+        }
+        let request: Value = serde_json::from_str(request).map_err(|_| Invalid)?;
+        let profile = request["profile_id"].as_str().ok_or(Invalid)?;
+        let selection = request["selection_revision"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .ok_or(Invalid)?;
+        let text_only = request["text_only"].as_bool().ok_or(Invalid)?;
+        let include_deleted = request["include_deleted"].as_bool().ok_or(Invalid)?;
+        let deleted_only = request["deleted_only"].as_bool().ok_or(Invalid)?;
+        self.image_export_work
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| Busy)?;
+        let slot = ExportSlot(self.image_export_work.clone());
+        let (guard, source_profile) = self
+            .check_image_selection(profile, selection)
+            .map_err(|_| Invalid)?;
+        drop(guard);
+        let db = db::open(&self.path(&source_profile)).map_err(|_| Failed)?;
+        let tx = db.unchecked_transaction().map_err(|_| Failed)?;
+        let mut rows = export_note_rows(&tx, include_deleted, deleted_only).map_err(|_| Failed)?;
+        let mut planned = BTreeMap::new();
+        let mut notes = Vec::new();
+        for note in rows.drain(..) {
+            let file = format!("{}.md", note.id);
+            let refs = image_references(&note.content).map_err(|_| Invalid)?;
+            for r in &refs {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    planned.entry(r.digest.clone())
+                {
+                    entry.insert(object(&tx, &r.digest).map_err(|_| Failed)?);
+                }
+            }
+            let metadata = json!({"id":note.id,"file":file,"title":title(&note.content),"deleted":note.deleted,"conflict":note.conflict});
+            notes.push(ExportNote {
+                file,
+                content: note.content,
+                metadata,
+                refs,
+            });
+        }
+        tx.commit().map_err(|_| Failed)?;
+        let filename = format!(
+            "djhx-memo-{}.zip",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S")
+        );
+        self.write_export(
+            profile,
+            selection,
+            &source_profile.kind,
+            notes,
+            planned,
+            text_only,
+            LocalExport {
+                filename,
+                zip: true,
+                missing: Vec::new(),
+                omitted: Vec::new(),
+                over_budget: false,
+                job: None,
+            },
+            slot,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_export(
+        &self,
+        profile: &str,
+        selection: u64,
+        source_kind: &str,
+        notes: Vec<ExportNote>,
+        planned: BTreeMap<String, Option<Object>>,
+        text_only: bool,
+        mut outcome: LocalExport,
+        slot: ExportSlot,
+    ) -> ExportResult<LocalExport> {
+        use LocalExportError::{Failed, Invalid};
         let file = tempfile::tempfile_in(&self.root).map_err(|_| Failed)?;
-        let mut file = if refs.is_empty() {
+        let mut file = if !outcome.zip {
             let mut file = file;
-            file.write_all(source.as_bytes()).map_err(|_| Failed)?;
+            file.write_all(notes[0].content.as_bytes())
+                .map_err(|_| Failed)?;
             file
         } else {
             let total = planned
@@ -208,7 +328,8 @@ impl Engine {
             let mut included = BTreeMap::new();
             let mut entries = Vec::new();
             let mut remaining = PAYLOAD_LIMIT;
-            for (digest, storage) in planned {
+            let has_refs = !planned.is_empty();
+            for (digest, storage) in &planned {
                 let Some(storage) = storage else {
                     outcome.missing.push(format!("sha256:{digest}"));
                     continue;
@@ -225,7 +346,7 @@ impl Engine {
                     continue;
                 }
                 remaining -= u64::from(storage.size);
-                let Ok(bytes) = storage.read(&self.root, digest) else {
+                let Ok(bytes) = storage.read(&self.root, profile, digest) else {
                     outcome.missing.push(format!("sha256:{digest}"));
                     continue;
                 };
@@ -237,23 +358,37 @@ impl Engine {
                 archive.start_file(&path, options).map_err(|_| Failed)?;
                 archive.write_all(&bytes).map_err(|_| Failed)?;
                 entries.push(json!({"digest":format!("sha256:{digest}"),"file":path,"mime":storage.mime,"size":storage.size}));
-                included.insert(digest, path);
+                included.insert(digest.as_str(), path);
             }
             if !text_only && !outcome.missing.is_empty() {
                 return Ok(outcome);
             }
-            let markdown = rewrite(source, &refs, &included)?;
+            let mut metadata = Vec::with_capacity(notes.len());
+            let mut origins: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+            for note in &notes {
+                let markdown = rewrite(&note.content, &note.refs, &included)?;
+                archive
+                    .start_file(&note.file, options)
+                    .map_err(|_| Failed)?;
+                archive.write_all(markdown.as_bytes()).map_err(|_| Failed)?;
+                for r in &note.refs {
+                    origins.entry(&r.digest).or_default().insert(&note.file);
+                }
+                metadata.push(&note.metadata);
+            }
             let report = |digests: &[String]| {
                 digests
                     .iter()
-                    .map(|d| json!({"digest":d,"note_files":["note.md"]}))
+                    .map(|d| json!({"digest":d,"note_files":origins[d.trim_start_matches("sha256:")]}))
                     .collect::<Vec<_>>()
             };
-            let manifest = json!({"format_version":2,"exported_at":now(),"source_kind":"local",
-                "notes":[{"id":note_id,"file":"note.md","title":title(source),"deleted":deleted,"conflict":conflict_record}],
-                "attachments":entries,"missing_attachments":report(&outcome.missing),"omitted_attachments":report(&outcome.omitted)});
-            archive.start_file("note.md", options).map_err(|_| Failed)?;
-            archive.write_all(markdown.as_bytes()).map_err(|_| Failed)?;
+            let mut manifest = json!({"format_version":1,"exported_at":now(),"source_kind":source_kind,"notes":metadata});
+            if has_refs {
+                manifest["format_version"] = 2.into();
+                manifest["attachments"] = entries.into();
+                manifest["missing_attachments"] = report(&outcome.missing).into();
+                manifest["omitted_attachments"] = report(&outcome.omitted).into();
+            }
             archive
                 .start_file("manifest.json", options)
                 .map_err(|_| Failed)?;
@@ -262,7 +397,7 @@ impl Engine {
         };
         file.rewind().map_err(|_| Failed)?;
         let _selected = self
-            .check_local_selection(profile, selection)
+            .check_image_selection(profile, selection)
             .map_err(|_| Invalid)?;
         outcome.job = Some(Arc::new(LocalExportJob {
             reader: Mutex::new(Some((file, slot))),

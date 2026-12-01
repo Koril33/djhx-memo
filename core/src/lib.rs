@@ -82,6 +82,8 @@ impl MemoApp {
         Engine::start(&engine);
         *lock(&engine.backfill_worker).map_err(|_| CoreError::Storage)? =
             Some(db::backfill::start(&engine));
+        *lock(&engine.attachment_worker).map_err(|_| CoreError::Storage)? =
+            Some(attachments::worker(&engine));
         Ok(Arc::new(Self { inner: engine }))
     }
 
@@ -99,6 +101,13 @@ impl MemoApp {
 
 impl Drop for MemoApp {
     fn drop(&mut self) {
+        let worker = self
+            .inner
+            .attachment_worker
+            .lock()
+            .ok()
+            .and_then(|mut w| w.take());
+        drop(worker);
         // A retiring projection worker must not hold the data-directory lock
         // when the platform immediately opens the app again.
         let retiring = self
@@ -114,6 +123,9 @@ impl Drop for MemoApp {
 pub(crate) struct Engine {
     activity: Arc<update_barrier::ActivityGate>,
     backfill_worker: Mutex<Option<db::backfill::Worker>>,
+    attachment_worker: Mutex<Option<attachments::TransferWorker>>,
+    attachment_wake: AtomicBool,
+    attachment_revision: AtomicU64,
     attachment_work: Mutex<()>,
     image_export_work: Arc<AtomicBool>,
     root: PathBuf,
@@ -194,6 +206,9 @@ impl Engine {
         let this = Self {
             activity: Arc::default(),
             backfill_worker: Mutex::new(None),
+            attachment_worker: Mutex::new(None),
+            attachment_wake: AtomicBool::new(false),
+            attachment_revision: AtomicU64::new(0),
             attachment_work: Mutex::new(()),
             image_export_work: Arc::default(),
             root,
@@ -473,6 +488,7 @@ impl Engine {
             self.foreground.store(active, Ordering::SeqCst);
             let profile = self.profile(&json!({}))?;
             if active {
+                self.wake_attachments();
                 self.changed(&profile);
             }
             return Ok(json!({"active":active}));
@@ -489,6 +505,9 @@ impl Engine {
         }
         if action == "local_image_receipt" {
             return self.local_image_receipt(request);
+        }
+        if action == "attachment_retry_downloads" {
+            return self.retry_attachment_downloads(request);
         }
         if matches!(action.as_str(), "share_get" | "share_list" | "share_write") {
             return self.share_dispatch(&profile, &action, request);
@@ -744,7 +763,7 @@ impl Engine {
         let redirects = db::redirects(&db)?;
         lock(&self.redirects_seen)?.insert(profile.id.clone(), redirects.clone());
         Ok(
-            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":self.sync_info(profile)?,"share_session":self.share_availability(profile)?,"credential_persistent":lock(&self.persistent)?.get(&profile.id).copied().unwrap_or(false),"local_import_count":import_count,"redirects":redirects}),
+            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":self.sync_info(profile)?,"share_session":self.share_availability(profile)?,"attachments":self.attachment_state(profile)?,"credential_persistent":lock(&self.persistent)?.get(&profile.id).copied().unwrap_or(false),"local_import_count":import_count,"redirects":redirects}),
         )
     }
     fn import_count(
@@ -762,58 +781,6 @@ impl Engine {
         }
         Ok(count)
     }
-    fn import(&self, request: &Value, target: &Profile) -> Result<Value> {
-        if target.kind != "account" {
-            return Err(AppError::new("INVALID_REQUEST", "请选择要导入的账号空间"));
-        }
-        let source_id = request["source_profile_id"].as_str().unwrap_or("local");
-        let source = self.fixed_profile(source_id)?;
-        if source.kind != "local"
-            && !(source.kind == "recovery"
-                && source.user_id == target.user_id
-                && source.server_url == target.server_url)
-        {
-            return Err(AppError::new(
-                "INVALID_REQUEST",
-                "不允许在账号间自动复制笔记",
-            ));
-        }
-        let _guard = self.writable(target)?;
-        let source_db = db::open(&self.path(&source))?;
-        let mut target_db = db::open(&self.path(target))?;
-        let ids: Option<HashSet<&str>> = request
-            .get("ids")
-            .and_then(Value::as_array)
-            .map(|v| v.iter().filter_map(Value::as_str).collect());
-        let mut imported = 0;
-        for n in db::list(&source_db, "", false)? {
-            if ids.as_ref().is_some_and(|ids| !ids.contains(n.id.as_str())) {
-                continue;
-            }
-            let tx =
-                target_db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM imports WHERE source_profile_id=?1 AND source_note_id=?2 AND source_generation=?3)",params![source.id,n.id,n.generation],|r|r.get(0))?;
-            if !exists {
-                let mut copy = n.clone();
-                copy.id = id();
-                copy.generation = 1;
-                copy.acknowledged = 0;
-                copy.base_rev = 0;
-                copy.created_at = now();
-                copy.updated_at = copy.created_at.clone();
-                copy.conflict = None;
-                db::put(&tx, &copy)?;
-                tx.execute(
-                    "INSERT INTO imports VALUES(?1,?2,?3,?4)",
-                    params![source.id, n.id, n.generation, copy.id],
-                )?;
-                imported += 1;
-            }
-            tx.commit()?;
-        }
-        self.changed(target);
-        Ok(json!({"imported":imported}))
-    }
 }
 
 fn export(
@@ -823,26 +790,12 @@ fn export(
     deleted_only: bool,
 ) -> Result<Value> {
     let tx = db.unchecked_transaction()?;
-    let mut notes = if deleted_only {
-        Vec::new()
-    } else {
-        db::list(&tx, "", false)?
-    };
-    if include_deleted || deleted_only {
-        notes.extend(db::list(&tx, "", true)?);
-    }
-    notes.sort_by(|a, b| a.id.cmp(&b.id));
+    let notes = export_note_rows(&tx, include_deleted, deleted_only)?;
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut manifest = Vec::new();
     for n in notes {
-        if matches!(n.purge_state.as_str(), "pending" | "purged") {
-            continue;
-        }
-        if !valid_id(&n.id) {
-            return Err(AppError::new("EXPORT_FAILED", "笔记标识无效，导出已停止"));
-        }
         let file = format!("{}.md", n.id);
         archive
             .start_file(&file, options)
@@ -864,6 +817,27 @@ fn export(
     Ok(
         json!({"filename":format!("djhx-memo-{}.zip",chrono::Utc::now().format("%Y%m%d-%H%M%S")),"bytes_base64":base64::engine::general_purpose::STANDARD.encode(bytes)}),
     )
+}
+
+fn export_note_rows(
+    db: &Connection,
+    include_deleted: bool,
+    deleted_only: bool,
+) -> Result<Vec<LocalNote>> {
+    let mut notes = if deleted_only {
+        Vec::new()
+    } else {
+        db::list(db, "", false)?
+    };
+    if include_deleted || deleted_only {
+        notes.extend(db::list(db, "", true)?);
+    }
+    notes.retain(|n| !matches!(n.purge_state.as_str(), "pending" | "purged"));
+    if notes.iter().any(|n| !valid_id(&n.id)) {
+        return Err(AppError::new("EXPORT_FAILED", "笔记标识无效，导出已停止"));
+    }
+    notes.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(notes)
 }
 
 fn toggle_task(source: &str, line: usize) -> Result<String> {

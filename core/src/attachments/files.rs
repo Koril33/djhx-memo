@@ -4,7 +4,12 @@ use std::path::Path;
 
 pub(super) use platform::{Directory, open_input};
 
-const BLOB_DIR: &str = "local.blobs";
+fn directory_name(profile: &str) -> io::Result<String> {
+    if profile != "local" && !crate::model::valid_id(profile) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    Ok(format!("{profile}.blobs"))
+}
 
 pub(super) fn read_full(mut reader: impl Read, maximum: usize) -> io::Result<Vec<u8>> {
     let mut result = Vec::new();
@@ -30,9 +35,14 @@ pub(super) struct Staged {
 }
 
 impl Staged {
-    pub(super) fn prepare(root: &Path, generation: &str, bytes: &[u8]) -> io::Result<Self> {
+    pub(super) fn prepare(
+        root: &Path,
+        profile: &str,
+        generation: &str,
+        bytes: &[u8],
+    ) -> io::Result<Self> {
         let mut install = Self {
-            dir: Directory::open(root, true)?,
+            dir: Directory::open(root, profile, true)?,
             stage: format!("stage-{generation}"),
             final_name: format!("blob-{generation}"),
             staged: false,
@@ -74,7 +84,6 @@ impl Drop for Staged {
 
 #[cfg(unix)]
 mod platform {
-    use super::BLOB_DIR;
     use rustix::fs::{self, AtFlags, Mode, OFlags};
     use std::fs::File;
     use std::io;
@@ -95,17 +104,18 @@ mod platform {
     }
 
     impl Directory {
-        pub(crate) fn open(root: &Path, create: bool) -> io::Result<Self> {
+        pub(crate) fn open(root: &Path, profile: &str, create: bool) -> io::Result<Self> {
+            let name = super::directory_name(profile)?;
             let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC;
             let r = fs::open(root, flags, Mode::empty())?;
             if create {
-                match fs::mkdirat(&r, BLOB_DIR, Mode::from_raw_mode(0o700)) {
+                match fs::mkdirat(&r, name.as_str(), Mode::from_raw_mode(0o700)) {
                     Ok(()) => {}
                     Err(rustix::io::Errno::EXIST) => {}
                     Err(e) => return Err(e.into()),
                 }
             }
-            let d = fs::openat(&r, BLOB_DIR, flags, Mode::empty())?;
+            let d = fs::openat(&r, name.as_str(), flags, Mode::empty())?;
             if fs::fstat(&d)?.st_mode & 0o777 != 0o700 {
                 return Err(io::Error::from(io::ErrorKind::PermissionDenied));
             }
@@ -163,7 +173,6 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::BLOB_DIR;
     use std::fs::{self, File, OpenOptions};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
@@ -208,9 +217,9 @@ mod platform {
     }
 
     impl Directory {
-        pub(crate) fn open(root: &Path, create: bool) -> io::Result<Self> {
+        pub(crate) fn open(root: &Path, profile: &str, create: bool) -> io::Result<Self> {
             let root_handle = checked_dir(root)?;
-            let path = root.join(BLOB_DIR);
+            let path = root.join(super::directory_name(profile)?);
             if create {
                 match fs::create_dir(&path) {
                     Ok(()) => {}

@@ -373,8 +373,9 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
 
     private var imageEdit: ImageEdit? = null
     internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
-    private val localEditor: Boolean get() = editorOpen && editorProfileId == "local" && currentProfileId() == "local"
-    internal val canInsertImage: Boolean get() = gateway is CoreGateway && localEditor && selected?.optBoolean("deleted") != true
+    private val currentEditor: Boolean get() = editorOpen && editorProfileId == currentProfileId()
+    internal val canInsertImage: Boolean get() = gateway is CoreGateway && currentEditor &&
+        state.optJSONObject("attachments")?.optBoolean("insert") == true && selected?.optBoolean("deleted") != true
 
     private fun imageEditorMatches(captured: Long): Boolean = canInsertImage && !compositionActive && revision == captured
 
@@ -386,6 +387,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         }
         // A missing view selection is only safe for a still-empty draft.
         val range = selection ?: if (content.isEmpty()) ImageSelection(0, 0) else return@action
+        val profileId = currentProfileId()
         val source = content
         val captured = revision
         val start = imageByteOffset(source, range.start)
@@ -394,10 +396,10 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
             reportText(R.string.image_position_failed)
             return@action
         }
-        if (!flush() || !imageEditorMatches(captured)) return@action
-        val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to "local")
+        if (!flush() || !imageEditorMatches(captured) || profileId != currentProfileId()) return@action
+        val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
         if (!imageEditorMatches(captured)) return@action
-        val request = anchor.put("profile_id", "local").put("request_id", UUID.randomUUID().toString())
+        val request = anchor.put("profile_id", profileId).put("request_id", UUID.randomUUID().toString())
             .put("source", source).put("start", start).put("end", end)
             .put("id", selected?.optString("id") ?: JSONObject.NULL)
             .put("expected_generation", selected?.optString("generation") ?: JSONObject.NULL)
@@ -418,7 +420,8 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         action {
             val native = gateway as? CoreGateway ?: return@action
             val request = operation.request
-            if (!imageEditorMatches(operation.revision) || pending || !operation.matchesSavedNote(selected)) {
+            if (!imageEditorMatches(operation.revision) || currentProfileId() != request.optString("profile_id") ||
+                pending || !operation.matchesSavedNote(selected)) {
                 reportText(R.string.image_position_failed)
                 return@action
             }
@@ -427,7 +430,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
             } catch (error: CoreFailure) {
                 val receipt = gateway.obj(
                     "local_image_receipt",
-                    "profile_id" to "local",
+                    "profile_id" to request.getString("profile_id"),
                     "selection_revision" to request.getString("selection_revision"),
                     "request_id" to operation.token
                 )
@@ -461,26 +464,31 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
             return
         }
         val native = imageGateway
-        if (currentProfileId() != "local" || native == null || !content.contains("![")) {
+        if (native == null || !content.contains("![")) {
             beginNoteExport()
             return
         }
         val source = content
         val saved = selected
         val captured = revision
+        val profileId = currentProfileId()
         action {
-            val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to "local")
-            if (revision != captured || !localEditor || compositionActive) return@action
-            val request = anchor.put("profile_id", "local").put("content", source)
+            val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
+            if (revision != captured || !currentEditor || compositionActive || profileId != currentProfileId()) return@action
+            val request = anchor.put("profile_id", profileId).put("content", source)
                 .put("id", saved?.optString("id") ?: JSONObject.NULL)
                 .put("expected_generation", saved?.optString("generation") ?: JSONObject.NULL).put("text_only", false)
-            val result = native.prepareImageExport(request)
-            val job = result.job
-            if (job == null) {
-                imageExportConfirmation = ImageExportConfirmation(request, result.missing.size, result.overBudget)
-            } else {
-                noteExport.session.beginNative(result.filename, result.zip, job)
-            }
+            prepareNativeExport(native, request)
+        }
+    }
+
+    private suspend fun prepareNativeExport(native: CoreGateway, request: JSONObject) {
+        val result = native.prepareImageExport(request)
+        val job = result.job
+        if (job == null) {
+            imageExportConfirmation = ImageExportConfirmation(request, result.missing.size, result.overBudget)
+        } else {
+            noteExport.session.beginNative(result.filename, result.zip, job)
         }
     }
 
@@ -1046,7 +1054,22 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         accounts.authenticate(register, server, username, password, invite, device, onSuccess)
     }
 
-    fun importLocal(sourceProfileId: String = "local") = action { accounts.importLocal(sourceProfileId) }
+    internal var imageCopyConfirmation by mutableStateOf<ImageCopyConfirmation?>(null)
+        private set
+    fun importLocal(sourceProfileId: String = "local") = action {
+        imageCopyConfirmation = accounts.importLocal(sourceProfileId)
+    }
+
+    internal fun finishImageCopy(continueWithText: Boolean) {
+        val pending = imageCopyConfirmation ?: return
+        imageCopyConfirmation = null
+        if (continueWithText) action { accounts.importLocal(pending.source, pending) }
+    }
+
+    internal fun retryAttachmentDownloads() = action {
+        gateway.call("attachment_retry_downloads", "profile_id" to currentProfileId())
+        refreshAll()
+    }
 
     fun logout() = action { accounts.logout() }
 
@@ -1126,17 +1149,22 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     suspend fun export(): JSONObject? {
-        if (busy) return null
+        if (busy || updateLocked || exportActive) return null
         busy = true
         return try {
             if (flush()) {
-                gateway.obj(
-                    "export",
-                    "profile_id" to currentProfileId(),
-                    "include_deleted" to trash,
-                    "deleted_only" to trash
-                )
-                    .also { pendingExport = it }
+                val profileId = currentProfileId()
+                val native = imageGateway
+                if (native == null) {
+                    gateway.obj("export", "profile_id" to profileId,
+                        "include_deleted" to trash, "deleted_only" to trash).also { pendingExport = it }
+                } else {
+                    val request = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
+                        .put("profile_id", profileId).put("note_set", true).put("include_deleted", trash)
+                        .put("deleted_only", trash).put("text_only", false)
+                    prepareNativeExport(native, request)
+                    null
+                }
             } else {
                 null
             }

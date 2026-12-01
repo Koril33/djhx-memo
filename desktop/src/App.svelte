@@ -464,6 +464,7 @@
   let revokeError: unknown = null;
   let showImport = false;
   let importSource = 'local';
+  let imageCopy: { source: string; profile: string; anchor: string; ids: string[]; missing: number } | null = null;
   let documentKey = 0;
   let activeMismatch = false;
   let latestState: AppState | null = null;
@@ -501,20 +502,20 @@
   let imageSerial = 0;
   let imageInFlight = false;
 
-  async function updateImageFrame(key: string, noteId: string | undefined, generation: string | undefined) {
+  async function updateImageFrame(key: string, profileId: string | undefined, noteId: string | undefined, generation: string | undefined) {
     if (imageFrameKey === key) return;
     imageFrameKey = key;
     imageFrame = null;
     const clearing = ++imageSerial;
     // Invalidate the resource namespace even if the next preparation fails.
     await native('prepare_local_images', { serial: clearing, requestJson: null }).catch(() => {});
-    if (!key || key !== imageFrameKey || !noteId || !generation) return;
+    if (!key || key !== imageFrameKey || !profileId || !noteId || !generation) return;
     try {
-      const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id: 'local' });
+      const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id: profileId });
       if (key !== imageFrameKey) return;
       const nodes = await native<ImageNode[]>('prepare_local_images', {
         serial: ++imageSerial,
-        requestJson: JSON.stringify({ profile_id: 'local', selection_revision, id: noteId, expected_generation: generation }),
+        requestJson: JSON.stringify({ profile_id: profileId, selection_revision, id: noteId, expected_generation: generation }),
       });
       if (key === imageFrameKey) imageFrame = { key, nodes };
     } catch {
@@ -529,10 +530,10 @@
     documentKey,
     noteId: editor.note?.id ?? null,
   });
-  $: imageKey = effectiveMode !== 'source' && state?.profile.kind === 'local' && editor.note &&
+  $: imageKey = effectiveMode !== 'source' && state && editor.note &&
     editor.note.content === editor.content && editor.content.includes('![')
-    ? `${previewSnapshot.version}:${editor.note.generation}` : '';
-  $: void updateImageFrame(imageKey, editor.note?.id, editor.note?.generation);
+    ? `${previewSnapshot.version}:${state.profile.id}:${editor.note.generation}:${state.attachments?.revision ?? '0'}` : '';
+  $: void updateImageFrame(imageKey, state?.profile.id, editor.note?.id, editor.note?.generation);
   $: outline = locateHeadings(previewSnapshot.source);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
@@ -918,12 +919,30 @@
   }
   async function importNotes(source = 'local'): Promise<void> {
     await editor.flush();
-    const result = await call<{ imported: number }>({
+    const profile = state!.profile.id;
+    const { selection_revision } = await call<{ selection_revision: string }>({
+      action: 'attachment_editor_anchor', profile_id: profile,
+    });
+    const result = await call<{ imported: number; blocked: Array<{id: string; digests: string[]}> }>({
       action: 'import',
-      profile_id: state!.profile.id,
+      profile_id: profile,
+      selection_revision,
       source_profile_id: source,
     });
     showImport = false;
+    await refreshState(true);
+    notify('imported', { count: result.imported });
+    if (result.blocked.length && state?.profile.id === profile) {
+      imageCopy = { source, profile, anchor: selection_revision, ids: result.blocked.map((note) => note.id),
+        missing: new Set(result.blocked.flatMap((note) => note.digests)).size };
+    }
+  }
+  async function copyBlockedText(): Promise<void> {
+    const pending = imageCopy;
+    if (!pending) return;
+    const result = await call<{ imported: number }>({ action: 'import', profile_id: pending.profile,
+      selection_revision: pending.anchor, source_profile_id: pending.source, ids: pending.ids, attachments: 'text' });
+    imageCopy = null;
     await refreshState(true);
     notify('imported', { count: result.imported });
   }
@@ -1038,7 +1057,8 @@
     if (path) notify('exported', { path });
   }
   async function insertImage(): Promise<void> {
-    if (editorPage === 'welcome' || state?.profile.kind !== 'local' || editor.note?.deleted) return;
+    if (editorPage === 'welcome' || !state?.attachments?.insert || editor.note?.deleted) return;
+    const profile_id = state.profile.id;
     if (editor.composing) throw new LocalizedError('finishComposition');
     // Keep an already-visible split view; otherwise focus the source selection.
     if (effectiveMode === 'preview') setEditorMode('source', false);
@@ -1050,7 +1070,7 @@
     const key = documentKey;
     const writing = editor;
     const sameDocument = () => editor === writing && documentKey === key &&
-      state?.profile.id === 'local' && sourceView === view;
+      state?.profile.id === profile_id && sourceView === view;
     const encoder = new TextEncoder();
     const byteOffset = (offset: number) => {
       const before = source.charCodeAt(offset - 1);
@@ -1065,7 +1085,6 @@
       await writing.finishLifecycle(async () => {
         if (!sameDocument() || writing.content !== source) throw new LocalizedError('profileChanged');
         const request_id = crypto.randomUUID();
-        const profile_id = 'local';
         const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id });
         if (!sameDocument() || writing.content !== source) throw new LocalizedError('profileChanged');
         const request = { profile_id, selection_revision, request_id, source,
@@ -1105,7 +1124,7 @@
     const profile_id = state?.profile.id;
     const snapshot = editor.note;
     const key = documentKey;
-    const path = profile_id === 'local'
+    const path = profile_id && content.includes('![')
       ? await (async () => {
           const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id });
           if (key !== documentKey || state?.profile.id !== profile_id) throw new LocalizedError('profileChanged');
@@ -1955,7 +1974,7 @@
                   on:click={(event) => menuAction(event, () => setDeleted(false))}
                   ><Icon name="rotate-ccw" />{t('restoreNote')}</button
                 >{/if}
-              {#if state?.profile.kind === 'local' && !editor.note?.deleted}
+              {#if state?.attachments?.insert && !editor.note?.deleted}
                 <button disabled={busy || lifecyclePending || activeMismatch} on:click={(event) => menuAction(event, insertImage)}
                   ><Icon name="file-input" />{t('attachmentInsert')}</button>
               {/if}
@@ -2735,6 +2754,18 @@
           <dl class="status-details">
             <dt>{t('currentStatus')}</dt>
             <dd>{syncLabel}</dd>
+            {#if state?.profile.kind === 'account' && state.attachments?.uploads !== undefined}
+              <dt>{t('attachmentTransfers')}</dt>
+              <dd>{t('attachmentQueue', { uploads: state.attachments.uploads,
+                downloads: state.attachments.downloads ?? 0, stalled: state.attachments.stalled ?? 0 })}
+                {#if state.attachments.insert && state.attachments.downloads}
+                  <button class="secondary-button" disabled={busy}
+                    on:click={() => run(async () => { await call({ action: 'attachment_retry_downloads', profile_id: state!.profile.id }); await refreshState(true); })}>
+                    {t('attachmentRetry')}
+                  </button>
+                {/if}
+              </dd>
+            {/if}
             <dt>{t('lastSync')}</dt>
             <dd>{time(state?.sync.last_success ?? null, language, preferences.timeZone)}</dd>
             <dt>{t('closeBehavior')}</dt>
@@ -2782,6 +2813,21 @@
         ><button class="primary-button" disabled={busy} on:click={() => run(() => importNotes())}
           >{t('importSubmit', { count: state.local_import_count })}</button
         >
+      </div>
+      {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
+    </div>
+  </div>
+{/if}
+
+{#if imageCopy}
+  <div class="modal-backdrop" role="presentation">
+    <div class="import-dialog" use:modal={() => { imageCopy = null; }} role="dialog" aria-modal="true"
+      aria-labelledby="image-copy-heading" tabindex="-1">
+      <h2 id="image-copy-heading">{t('imageCopyIncomplete')}</h2>
+      <p>{t('imageCopyHelp', { notes: imageCopy.ids.length, images: imageCopy.missing })}</p>
+      <div class="dialog-actions">
+        <button class="secondary-button" disabled={busy} on:click={() => { imageCopy = null; }}>{t('importLater')}</button>
+        <button class="primary-button" disabled={busy} on:click={() => run(copyBlockedText)}>{t('imageCopyText')}</button>
       </div>
       {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
     </div>

@@ -77,12 +77,14 @@ internal class AttachmentRendering(
 internal val LocalAttachmentRendering = compositionLocalOf<AttachmentRendering?> { null }
 
 @Composable
-internal fun rememberPreviewImages(native: CoreGateway?, id: String?, generation: String?): List<LocalPreviewNode> {
-    var images by remember(native, id, generation) { mutableStateOf(emptyList<LocalPreviewNode>()) }
-    LaunchedEffect(native, id, generation) {
-        if (native != null && id != null && generation != null) {
+internal fun rememberPreviewImages(
+    native: CoreGateway?, profileId: String?, id: String?, generation: String?, objectRevision: String?
+): List<LocalPreviewNode> {
+    var images by remember(native, profileId, id, generation, objectRevision) { mutableStateOf(emptyList<LocalPreviewNode>()) }
+    LaunchedEffect(native, profileId, id, generation, objectRevision) {
+        if (native != null && profileId != null && id != null && generation != null) {
             try {
-                images = native.previewImages(id, generation)
+                images = native.previewImages(profileId, id, generation)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

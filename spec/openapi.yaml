@@ -670,46 +670,276 @@
           "200": {
             "description": "ZIP：<note-id>.md 与 manifest.json；一致快照",
             "headers": {
-              "Content-Disposition": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "attachment; filename=\"djhx-memo-export.zip\""
-              }
+              "Content-Disposition": {"schema": {"type": "string"}, "description": "attachment; filename=\"djhx-memo-export.zip\""}
             },
-            "content": {
-              "application/zip": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
+            "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}
           },
-          "default": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
+          "default": {"$ref": "#/components/responses/ErrorResponse"},
+          "409": {"$ref": "#/components/responses/ErrorResponse"}
         },
         "parameters": [
           {
             "name": "include_deleted",
             "in": "query",
             "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false
-            }
+            "schema": {"type": "boolean", "default": false}
+          },
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {
+            "name": "attachments",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["complete", "text"]}
           },
           {
-            "name": "X-Memo-Protocol",
+            "name": "X-Memo-Epoch",
             "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "const": "2"
-            }
+            "required": false,
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "提供 attachments 参数时必填"
           }
         ]
+      }
+    },
+    "/v1/attachments/sha256/{digest}": {
+      "parameters": [
+        {
+          "name": "digest",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      ],
+      "put": {
+        "operationId": "attachmentPut",
+        "summary": "发布或补齐账号私有图片",
+        "parameters": [
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {"name": "X-Memo-Epoch", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "已有经过验证的对象",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["digest", "mime", "size", "width", "height"],
+                  "properties": {
+                    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "mime": {"type": "string", "enum": ["image/png", "image/jpeg"]},
+                    "size": {"type": "integer", "minimum": 1, "maximum": 3145728},
+                    "width": {"type": "integer", "minimum": 1, "maximum": 2048},
+                    "height": {"type": "integer", "minimum": 1, "maximum": 2048}
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "对象已发布",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["digest", "mime", "size", "width", "height"],
+                  "properties": {
+                    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "mime": {"type": "string", "enum": ["image/png", "image/jpeg"]},
+                    "size": {"type": "integer", "minimum": 1, "maximum": 3145728},
+                    "width": {"type": "integer", "minimum": 1, "maximum": 2048},
+                    "height": {"type": "integer", "minimum": 1, "maximum": 2048}
+                  }
+                }
+              }
+            }
+          },
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {"schema": {"type": "string", "format": "binary"}},
+            "image/jpeg": {"schema": {"type": "string", "format": "binary"}}
+          }
+        }
+      },
+      "get": {
+        "operationId": "attachmentGet",
+        "summary": "读取完整账号私有图片",
+        "parameters": [
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {"name": "X-Memo-Epoch", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "经验证的完整图片",
+            "headers": {
+              "X-Memo-Epoch": {"schema": {"type": "string", "format": "uuid"}},
+              "X-Attachment-Width": {"schema": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}},
+              "X-Attachment-Height": {"schema": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}},
+              "Content-Length": {"schema": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}},
+              "Content-Type": {"schema": {"type": "string", "enum": ["image/png", "image/jpeg"]}}
+            },
+            "content": {
+              "image/png": {"schema": {"type": "string", "format": "binary"}},
+              "image/jpeg": {"schema": {"type": "string", "format": "binary"}}
+            }
+          },
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        }
+      },
+      "head": {
+        "operationId": "attachmentHead",
+        "summary": "核对账号内经过验证的对象",
+        "parameters": [
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {"name": "X-Memo-Epoch", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "图片元数据，无响应体",
+            "headers": {
+              "X-Memo-Epoch": {"schema": {"type": "string", "format": "uuid"}},
+              "X-Attachment-Width": {"schema": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}},
+              "X-Attachment-Height": {"schema": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}},
+              "Content-Length": {"schema": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}},
+              "Content-Type": {"schema": {"type": "string", "enum": ["image/png", "image/jpeg"]}}
+            }
+          },
+          "404": {
+            "description": "不可读取的对象或账号能力未启用",
+            "headers": {
+              "X-Memo-Error-Code": {"schema": {"type": "string", "const": "NOT_FOUND"}},
+              "X-Memo-Error-Retryable": {"schema": {"type": "string", "enum": ["false"]}}
+            }
+          },
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        }
+      }
+    },
+    "/v1/attachments/limits": {
+      "get": {
+        "operationId": "attachmentLimits",
+        "summary": "读取本账号限额、已用量和开关",
+        "parameters": [
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {"name": "X-Memo-Epoch", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "有效限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "uploads_enabled",
+                    "gc_enabled",
+                    "max_file_bytes",
+                    "quota_bytes",
+                    "stored_bytes",
+                    "max_long_edge",
+                    "max_pixels",
+                    "grace_seconds",
+                    "allowed_mime"
+                  ],
+                  "properties": {
+                    "uploads_enabled": {"type": "boolean"},
+                    "gc_enabled": {"type": "boolean"},
+                    "max_file_bytes": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                    "quota_bytes": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                    "stored_bytes": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                    "max_long_edge": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                    "max_pixels": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                    "grace_seconds": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                    "allowed_mime": {"type": "array", "items": {"type": "string", "enum": ["image/png", "image/jpeg"]}}
+                  }
+                }
+              }
+            }
+          },
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        }
+      }
+    },
+    "/v1/attachments/exists": {
+      "post": {
+        "operationId": "attachmentExists",
+        "summary": "读取当前账号内可用摘要子集",
+        "parameters": [
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {"name": "X-Memo-Epoch", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "输入顺序的子集",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["exists"],
+                  "properties": {
+                    "exists": {
+                      "type": "array",
+                      "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                      "maxItems": 500,
+                      "uniqueItems": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["digests"],
+                "properties": {
+                  "digests": {
+                    "type": "array",
+                    "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "maxItems": 500,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/attachments/gc": {
+      "post": {
+        "operationId": "attachmentGc",
+        "summary": "附件清理入口在候选版本中保持关闭",
+        "parameters": [
+          {"name": "X-Memo-Protocol", "in": "header", "required": true, "schema": {"type": "string", "const": "2"}},
+          {"name": "X-Memo-Epoch", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "503": {"$ref": "#/components/responses/ErrorResponse"},
+          "default": {"$ref": "#/components/responses/ErrorResponse"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["dry_run", "ignore_grace"],
+                "properties": {"dry_run": {"type": "boolean"}, "ignore_grace": {"type": "boolean"}},
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/v1/notes/purge": {

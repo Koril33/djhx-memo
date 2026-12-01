@@ -21,7 +21,7 @@ import (
 	memo "git.djhx.site/koril/djhx-memo/server"
 )
 
-var version = "0.1.5-dev"
+var version = "0.1.6-dev"
 var commit = "unknown"
 
 func main() {
@@ -33,7 +33,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-backup|attachments-verify|attachments-restore|share-count|share-revoke|share-clean [flags]")
+		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-index|attachments-backup|attachments-verify|attachments-restore|share-count|share-revoke|share-clean [flags]")
 	}
 	command := args[0]
 	if command == "version" {
@@ -60,7 +60,9 @@ func run(args []string) error {
 	username := flags.String("username", "", "account for interactive password-reset")
 	output := flags.String("output", "", "new backup or restore destination")
 	archive := flags.String("archive", "", "paired attachment archive for offline verify or restore")
-	attachmentRoot := flags.String("attachments-dir", "", "existing private attachment directory for offline backup")
+	attachmentRoot := flags.String("attachments-dir", "", "absolute private attachment directory for serve or offline backup")
+	attachmentUsers := flags.String("attachments-users", "", "comma-separated account UUIDs allowed to use attachments")
+	attachmentUploads := flags.Bool("attachments-uploads", false, "enable new attachment uploads for allowed accounts")
 	ttl := flags.Duration("ttl", 7*24*time.Hour, "invitation lifetime")
 	if e := flags.Parse(args[1:]); e != nil {
 		return e
@@ -69,6 +71,11 @@ func run(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	ctx := context.Background()
+	attachmentServing := command == "serve" && *attachmentRoot != ""
+	if (attachmentServing || *attachmentUsers != "" || *attachmentUploads) &&
+		(!attachmentServing || !filepath.IsAbs(*attachmentRoot) || *attachmentUsers == "") {
+		return errors.New("attachment serving requires an absolute private directory and explicit account UUIDs")
+	}
 	switch command {
 	case "attachments-backup", "attachments-verify", "attachments-restore":
 		adminCtx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
@@ -81,8 +88,33 @@ func run(args []string) error {
 		}
 		return memo.RestoreAttachmentsOffline(adminCtx, *archive, *output)
 	}
-	if *archive != "" || *attachmentRoot != "" {
+	if *archive != "" || (*attachmentRoot != "" && command != "serve") {
 		return errors.New("attachment archive paths are only accepted by offline attachment commands")
+	}
+	if command == "attachments-index" {
+		lock, err := memo.LockEpoch(*epochFile)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if _, err = os.Stat(*database); err != nil {
+			return err
+		}
+		if _, err = memo.LoadEpoch(*epochFile, true); err != nil {
+			return err
+		}
+		store, err := memo.Open(*database)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		adminCtx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+		defer cancel()
+		indexed, incomplete, err := store.RebuildAttachmentReferences(adminCtx)
+		if err == nil {
+			fmt.Printf("attachments-index indexed=%d incomplete=%d\n", indexed, incomplete)
+		}
+		return err
 	}
 	if command == "epoch-rotate" {
 		lock, e := memo.LockEpoch(*epochFile)
@@ -150,7 +182,11 @@ func run(args []string) error {
 	if e := os.MkdirAll(filepath.Dir(*database), 0700); e != nil {
 		return e
 	}
-	store, e := memo.Open(*database)
+	openStore := memo.Open
+	if attachmentServing {
+		openStore = memo.OpenAttachmentStore
+	}
+	store, e := openStore(*database)
 	if e != nil {
 		return e
 	}
@@ -169,10 +205,16 @@ func run(args []string) error {
 		if *shareUsers != "" {
 			sharePilot = strings.Split(*shareUsers, ",")
 		}
+		var attachmentPilot []string
+		if attachmentServing {
+			attachmentPilot = strings.Split(*attachmentUsers, ",")
+		}
 		api, e := memo.New(store, memo.Config{
 			Epoch: epoch, DevHTTP: *devHTTP, TrustedProxies: trusted, RegistrationDisabled: *registrationDisabled,
 			LoginFailures: *loginFailures, RegisterAttempts: *registerAttempts, BootstrapDir: *bootstrapDir,
 			BootstrapUsers: pilot, ShareOrigin: *shareOrigin, ShareUsers: sharePilot,
+			AttachmentsDir: *attachmentRoot, AttachmentsUsers: attachmentPilot,
+			AttachmentsUploadsEnabled: *attachmentUploads,
 		})
 		if e != nil {
 			return e

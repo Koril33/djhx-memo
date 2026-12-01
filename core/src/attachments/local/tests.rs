@@ -38,6 +38,100 @@ fn image_lookup(note: &Value) -> Value {
 }
 
 #[test]
+fn cross_space_copy_and_trash_export_keep_private_generations() {
+    let (root, engine, bytes) = fixture();
+    let source = insert(&engine, &draft("local image", 11, 11), &bytes).unwrap();
+    let source = &source["note"];
+    let digest = image_lookup(source)["digest"].as_str().unwrap().to_owned();
+    let missing = "1".repeat(64);
+    let missing_note = engine
+        .dispatch(&json!({"action":"create","request_id":id(),
+        "content":format!("![missing]({PREFIX}{missing})")}))
+        .unwrap();
+    let profile = Profile {
+        id: id(),
+        kind: "account".into(),
+        label: "Fixture".into(),
+        server_url: Some("http://127.0.0.1:80".into()),
+        user_id: Some(id()),
+        username: Some("fixture".into()),
+        device_id: Some(id()),
+        read_only: false,
+    };
+    {
+        let mut registry = engine.registry.lock().unwrap();
+        registry.selected = profile.id.clone();
+        registry.profiles.push(profile.clone());
+    }
+    let target_db = db::open(&engine.path(&profile)).unwrap();
+    let epoch = id();
+    db::set_state(&target_db, "epoch", &epoch).unwrap();
+    db::set_state(&target_db, "attachment_epoch", &epoch).unwrap();
+    db::set_state(&target_db, "attachment_enabled", "1").unwrap();
+    let request = json!({"action":"import","profile_id":profile.id,"source_profile_id":"local"});
+    let first = engine.dispatch(&request).unwrap();
+    assert_eq!(first["imported"], 1);
+    assert_eq!(first["blocked"][0]["id"], missing_note["id"]);
+    assert_eq!(first["blocked"][0]["digests"], json!([missing]));
+    assert_eq!(engine.dispatch(&request).unwrap()["imported"], 0);
+    let copy = db::list(&target_db, "", false).unwrap().remove(0);
+    assert_ne!(copy.id, source["id"]);
+    let local_db = db::open(&engine.path(&Profile::local())).unwrap();
+    let local_object = object(&local_db, &digest).unwrap().unwrap();
+    let target_object = object(&target_db, &digest).unwrap().unwrap();
+    assert_ne!(local_object.generation, target_object.generation);
+    assert_eq!(
+        target_object.read(&root, &profile.id, &digest).unwrap(),
+        local_object.read(&root, "local", &digest).unwrap()
+    );
+    assert_eq!(engine.attachment_state(&profile).unwrap()["uploads"], 1);
+    engine
+        .dispatch(
+            &json!({"action":"set_deleted","profile_id":profile.id,"id":copy.id,
+        "deleted":true,"expected_generation":copy.generation.to_string()}),
+        )
+        .unwrap();
+    let app = MemoApp {
+        inner: Arc::new(engine),
+    };
+    let result = app
+        .prepare_note_set_export(
+            json!({"profile_id":profile.id,"selection_revision":"0",
+        "include_deleted":true,"deleted_only":true,"text_only":false})
+            .to_string(),
+        )
+        .unwrap();
+    let job = result.job.unwrap();
+    let mut raw = Vec::new();
+    loop {
+        let chunk = job.read_chunk().unwrap();
+        if chunk.is_empty() {
+            break;
+        }
+        raw.extend(chunk);
+    }
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(raw)).unwrap();
+    let manifest: Value =
+        serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
+    assert_eq!(manifest["format_version"], 2);
+    assert_eq!(manifest["source_kind"], "account");
+    assert_eq!(manifest["notes"][0]["deleted"], true);
+    assert_eq!(manifest["notes"][0]["id"], copy.id);
+    assert_eq!(archive.len(), 3);
+    let text = app
+        .inner
+        .dispatch(&json!({"action":"import","profile_id":profile.id,
+        "source_profile_id":"local","attachments":"text","ids":[missing_note["id"]]}))
+        .unwrap();
+    assert_eq!(text["omitted_attachments"], json!([missing]));
+    assert_eq!(text["imported"], 1);
+    drop(target_db);
+    drop(local_db);
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn export_verified_local_snapshot_rewrites_images_and_reports_missing_separately() {
     let (root, app, bytes) = fixture();
     let saved = insert(&app, &draft("", 0, 0), &bytes).unwrap();
@@ -372,10 +466,10 @@ fn native_preview_grants_use_utf16_occurrences_and_exact_file_generation() {
 fn generation_publication_never_replaces_an_existing_name() {
     let (root, app, _) = fixture();
     let generation = id();
-    let mut first = Staged::prepare(&root, &generation, b"old").unwrap();
+    let mut first = Staged::prepare(&root, "local", &generation, b"old").unwrap();
     first.keep_on_commit_attempt();
     drop(first);
-    assert!(Staged::prepare(&root, &generation, b"new").is_err());
+    assert!(Staged::prepare(&root, "local", &generation, b"new").is_err());
     let final_path = root.join("local.blobs").join(format!("blob-{generation}"));
     assert_eq!(std::fs::read(final_path).unwrap(), b"old");
     assert_eq!(

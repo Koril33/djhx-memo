@@ -27,8 +27,12 @@ type Config struct {
 	// Empty directory and allowlist leave the capability off.
 	BootstrapDir   string
 	BootstrapUsers []string
-	// Incomplete attachment storage may only be bound by isolated tests.
-	attachmentLab *attachmentLabConfig
+	// AttachmentsDir and AttachmentsUsers select an exclusive Linux object root
+	// and an explicit allowlist. Writes have a separate opt-in.
+	AttachmentsDir            string
+	AttachmentsUsers          []string
+	AttachmentsUploadsEnabled bool
+	attachmentLab             *attachmentLabConfig
 	// ShareOrigin is the public HTTPS origin. Empty disables sharing.
 	ShareOrigin string
 	// ShareUsers scopes an enabled origin to a pilot. Empty permits all accounts.
@@ -82,6 +86,14 @@ func New(store *Store, cfg Config) (*Server, error) {
 		s.proxy = append(s.proxy, block)
 	}
 	var err error
+	if cfg.AttachmentsDir != "" || len(cfg.AttachmentsUsers) != 0 || cfg.AttachmentsUploadsEnabled {
+		if cfg.attachmentLab != nil {
+			return nil, errors.New("attachment validation configuration supplied twice")
+		}
+		cfg.attachmentLab = &attachmentLabConfig{
+			dir: cfg.AttachmentsDir, users: cfg.AttachmentsUsers, paused: !cfg.AttachmentsUploadsEnabled, enabledByConfig: true,
+		}
+	}
 	s.shares, err = newShareService(cfg.ShareOrigin, cfg.ShareUsers)
 	if err != nil {
 		return nil, err
@@ -150,6 +162,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 func httpStatus(code string) int {
 	switch code {
+	case "ATTACHMENT_EXPORT_INCOMPLETE":
+		return 409
 	case "INVALID_REQUEST":
 		return 400
 	case "PAYLOAD_TOO_LARGE", "ATTACHMENT_TOO_LARGE":

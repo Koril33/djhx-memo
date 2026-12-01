@@ -1,5 +1,6 @@
 use super::files::{Directory, Staged, read_full};
 use super::references::{PREFIX, valid_digest};
+use super::transfer::{check_pending_budget, enabled, enqueue_download, enqueue_upload};
 use super::{ImageError, ImageMime, PreparedImage, image_references, prepare_image};
 use crate::*;
 use rusqlite::TransactionBehavior::Immediate;
@@ -102,7 +103,10 @@ impl Insertion {
     }
 
     fn with_image(&self, prepared: &PreparedImage) -> Result<String> {
-        let node = format!("![]({PREFIX}{})", prepared.digest);
+        let node = format!(
+            "![]({PREFIX}{}?h={}&w={})",
+            prepared.digest, prepared.height, prepared.width
+        );
         let start = self.start + if self.start == 0 { 0 } else { 2 };
         let end = start + node.len();
         let before = &self.source[..self.start];
@@ -156,10 +160,10 @@ impl Receipt {
         ).optional()?)
     }
 
-    fn current_note(&self, db: &Connection) -> Result<Option<Value>> {
+    fn current_note(&self, db: &Connection, account: bool) -> Result<Option<Value>> {
         match db::note(db, &self.note_id) {
             Ok(n) if n.generation == self.generation && !n.deleted && n.purge_state == "none" => {
-                Ok(Some(n.view(false, false)))
+                Ok(Some(n.view(account, db::blocked(db, &n.id))))
             }
             Ok(_) => Ok(None),
             Err(e) if e.code == "NOT_FOUND" => Ok(None),
@@ -169,15 +173,15 @@ impl Receipt {
 }
 
 #[derive(Debug)]
-struct Object {
-    generation: String,
-    mime: String,
-    size: u32,
-    width: u32,
-    height: u32,
+pub(super) struct Object {
+    pub(super) generation: String,
+    pub(super) mime: String,
+    pub(super) size: u32,
+    pub(super) width: u32,
+    pub(super) height: u32,
 }
 
-fn object(db: &Connection, digest: &str) -> Result<Option<Object>> {
+pub(super) fn object(db: &Connection, digest: &str) -> Result<Option<Object>> {
     Ok(db
         .query_row(
             "SELECT generation,mime,size,width,height FROM attachment_objects WHERE digest=?",
@@ -196,12 +200,34 @@ fn object(db: &Connection, digest: &str) -> Result<Option<Object>> {
 }
 
 impl Object {
-    fn read(&self, root: &std::path::Path, digest: &str) -> Result<Vec<u8>> {
+    pub(super) fn publish(&self, db: &Connection, digest: &str) -> Result<()> {
+        db.execute(
+            "INSERT INTO attachment_objects VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(digest) DO UPDATE SET generation=excluded.generation,mime=excluded.mime,
+                  size=excluded.size,width=excluded.width,height=excluded.height",
+            params![
+                digest,
+                self.generation,
+                self.mime,
+                self.size,
+                self.width,
+                self.height
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn read(
+        &self,
+        root: &std::path::Path,
+        profile: &str,
+        digest: &str,
+    ) -> Result<Vec<u8>> {
         let size = self.size as usize;
         if !valid_id(&self.generation) || !(1..=MAX_OUTPUT).contains(&size) {
             return Err(missing());
         }
-        let dir = Directory::open(root, false).map_err(|_| missing())?;
+        let dir = Directory::open(root, profile, false).map_err(|_| missing())?;
         let file = dir
             .read(&format!("blob-{}", self.generation))
             .map_err(|_| missing())?;
@@ -244,11 +270,12 @@ pub struct LocalPreviewNode {
 /// own active window and preview revision, never serializing it to Markdown.
 #[derive(Clone, uniffi::Object)]
 pub struct LocalPreviewObject {
+    profile: String,
     selection: u64,
     note_id: String,
     note_generation: i64,
     digest: String,
-    file_generation: String,
+    file_generation: Option<String>,
     width: u32,
     height: u32,
 }
@@ -400,10 +427,10 @@ impl MemoApp {
         &self,
         grant: &LocalPreviewObject,
     ) -> std::result::Result<LocalImage, AttachmentPreviewError> {
-        let request = json!({"profile_id":"local", "selection_revision":grant.selection.to_string(), "id":grant.note_id,
+        let request = json!({"profile_id":grant.profile, "selection_revision":grant.selection.to_string(), "id":grant.note_id,
             "expected_generation":grant.note_generation.to_string(), "digest":grant.digest});
         self.inner
-            .read_local_image_at_generation(&request, Some(&grant.file_generation))
+            .read_local_image_at_generation(&request, grant.file_generation.as_deref())
             .map_err(preview_error)
     }
 }
@@ -419,7 +446,7 @@ impl Engine {
     pub(crate) fn attachment_editor_anchor(&self, request: &Value) -> Result<Value> {
         let profile = text(request, "profile_id")?;
         let selection = self.selection_revision.load(Ordering::SeqCst);
-        let _guard = self.check_local_selection(&profile, selection)?;
+        let _guard = self.check_image_selection(&profile, selection)?;
         Ok(json!({"selection_revision":selection.to_string()}))
     }
 
@@ -428,15 +455,15 @@ impl Engine {
         let selection = text(request, "selection_revision")?
             .parse()
             .map_err(|_| invalid())?;
-        let _selection = self.check_local_selection(&profile, selection)?;
+        let (_selection, profile) = self.check_image_selection(&profile, selection)?;
         let request_id = text(request, "request_id")?;
         if !valid_id(&request_id) {
             return Err(invalid());
         }
-        let db = db::open(&self.path(&Profile::local()))?;
+        let db = db::open(&self.path(&profile))?;
         let tx = db.unchecked_transaction()?;
         let out = if let Some(receipt) = Receipt::find(&tx, &request_id)? {
-            json!({"committed":true,"note":receipt.current_note(&tx)?,"note_id":receipt.note_id,"generation":receipt.generation.to_string(),"may_shift_color":receipt.may_shift_color})
+            json!({"committed":true,"note":receipt.current_note(&tx, profile.kind=="account")?,"note_id":receipt.note_id,"generation":receipt.generation.to_string(),"may_shift_color":receipt.may_shift_color})
         } else {
             json!({"committed":false})
         };
@@ -444,29 +471,45 @@ impl Engine {
         Ok(out)
     }
 
-    fn check_local_selection(
+    pub(crate) fn retry_attachment_downloads(&self, request: &Value) -> Result<Value> {
+        let profile = text(request, "profile_id")?;
+        let selection = self.selection_revision.load(Ordering::Acquire);
+        let (_guard, profile) = self.check_image_selection(&profile, selection)?;
+        let db = db::open(&self.path(&profile))?;
+        if profile.kind != "account" || !enabled(&db)? {
+            return Err(AppError::new(
+                "ATTACHMENTS_NOT_AVAILABLE",
+                "当前空间未启用图片传输",
+            ));
+        }
+        db.execute("UPDATE attachment_transfers SET demand=demand+1, attempts=0, retry_at=0, blocked=0
+             WHERE direction='download' AND blocked=1 AND attempts>=5
+             AND EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=attachment_transfers.digest)", [])?;
+        self.wake_attachments();
+        Ok(json!({"scheduled":true}))
+    }
+
+    fn check_image_selection(
         &self,
         profile: &str,
         selection: u64,
-    ) -> Result<MutexGuard<'_, Registry>> {
+    ) -> Result<(MutexGuard<'_, Registry>, Profile)> {
         let registry = lock(&self.registry)?;
         if registry.selected != profile
             || self.selection_revision.load(Ordering::SeqCst) != selection
         {
             return Err(AppError::new("PROFILE_CHANGED", "空间已切换，未修改笔记"));
         }
-        if profile != "local"
-            || !registry
-                .profiles
-                .iter()
-                .any(|p| p.id == profile && p.kind == "local" && !p.read_only)
-        {
-            return Err(AppError::new(
-                "ATTACHMENTS_NOT_AVAILABLE",
-                "当前空间不能使用此图片入口",
-            ));
+        let selected = registry
+            .profiles
+            .iter()
+            .find(|p| p.id == profile)
+            .cloned()
+            .ok_or_else(invalid)?;
+        if selected.kind == "account" && bootstrap::pending(&db::open(&self.path(&selected))?)? {
+            return Err(bootstrap::not_ready());
         }
-        Ok(registry)
+        Ok((registry, selected))
     }
 
     fn insert_image(&self, request: &str, reader: impl Read) -> Result<Value> {
@@ -476,7 +519,11 @@ impl Engine {
             return Err(invalid());
         }
         let edit = Insertion::parse(&serde_json::from_str(request)?)?;
-        drop(self.check_local_selection(&edit.profile, edit.selection)?);
+        let profile = {
+            let (_guard, profile) = self.check_image_selection(&edit.profile, edit.selection)?;
+            self.require_image_write(&profile, &db::open(&self.path(&profile))?)?;
+            profile
+        };
         let _slot = self
             .attachment_work
             .try_lock()
@@ -503,10 +550,33 @@ impl Engine {
             ]))?)
         );
 
-        let guard = self.check_local_selection(&edit.profile, edit.selection)?;
-        let profile = Profile::local();
         let mut db = db::open(&self.path(&profile))?;
+        let current = object(&db, &prepared.digest)?;
+        let mut staged =
+            if current.is_some_and(|o| o.read(&self.root, &profile.id, &prepared.digest).is_ok()) {
+                None
+            } else {
+                let generation = id();
+                let stage = Staged::prepare(&self.root, &profile.id, &generation, &prepared.bytes)?;
+                let mime = match prepared.mime {
+                    ImageMime::Jpeg => "image/jpeg",
+                    ImageMime::Png => "image/png",
+                };
+                Some((
+                    stage,
+                    Object {
+                        generation,
+                        mime: mime.into(),
+                        size: prepared.bytes.len() as u32,
+                        width: prepared.width,
+                        height: prepared.height,
+                    },
+                ))
+            };
+        let (guard, profile) = self.check_image_selection(&edit.profile, edit.selection)?;
         let tx = db.transaction_with_behavior(Immediate)?;
+        self.require_image_write(&profile, &tx)?;
+        let account = profile.kind == "account";
         if let Some(receipt) = Receipt::find(&tx, &edit.request)? {
             if receipt.fingerprint != fingerprint {
                 return Err(AppError::new(
@@ -514,7 +584,7 @@ impl Engine {
                     "图片操作标识已用于另一项编辑",
                 ));
             }
-            let saved = receipt.current_note(&tx)?.ok_or_else(conflict)?;
+            let saved = receipt.current_note(&tx, account)?.ok_or_else(conflict)?;
             return Ok(json!({"note":saved,"may_shift_color":receipt.may_shift_color}));
         }
         let note = if let Some((note_id, expected)) = &edit.note {
@@ -522,34 +592,31 @@ impl Engine {
             if n.generation != *expected || n.deleted || n.purge_state != "none" {
                 return Err(conflict());
             }
+            if n.generation == n.acknowledged
+                && let Some(shadow) = db::shadow(&tx, &n.id)?
+            {
+                n.base_rev = counter(&shadow.rev)?;
+            }
             n.generation += 1;
-            n.acknowledged = n.generation;
+            if !account {
+                n.acknowledged = n.generation;
+            }
             n.updated_at = now();
             n.content = new_content;
             db::put(&tx, &n)?;
             n
         } else {
             // Disjoint operation ID namespace from the ordinary draft create.
-            db::create(&tx, new_content, &id(), false)?
+            db::create(&tx, new_content, &id(), account)?
         };
 
-        let mut staged = if object(&tx, &prepared.digest)?
-            .is_some_and(|o| o.read(&self.root, &prepared.digest).is_ok())
-        {
-            None
-        } else {
-            let generation = id();
-            let publication = Staged::prepare(&self.root, &generation, &prepared.bytes)?;
-            let mime = match prepared.mime {
-                ImageMime::Jpeg => "image/jpeg",
-                ImageMime::Png => "image/png",
-            };
-            tx.execute(
-                "INSERT INTO attachment_objects VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(digest) DO UPDATE SET generation=excluded.generation,mime=excluded.mime,size=excluded.size,width=excluded.width,height=excluded.height",
-                params![prepared.digest, generation, mime, prepared.bytes.len() as u32, prepared.width, prepared.height],
-            )?;
-            Some(publication)
-        };
+        if let Some((_, meta)) = &staged {
+            meta.publish(&tx, &prepared.digest)?;
+        }
+        if account {
+            check_pending_budget(&tx, &prepared.digest, prepared.bytes.len() as i64)?;
+            enqueue_upload(&tx, &prepared.digest)?;
+        }
         tx.execute(
             "INSERT INTO attachment_insert_receipts VALUES(?1,?2,?3,?4,?5)",
             params![
@@ -560,7 +627,7 @@ impl Engine {
                 prepared.may_shift_color
             ],
         )?;
-        if let Some(stage) = &mut staged {
+        if let Some((stage, _)) = &mut staged {
             // A commit I/O error may have an ambiguous outcome, so only
             // remove a file if commit has definitely not been attempted.
             stage.keep_on_commit_attempt();
@@ -568,7 +635,20 @@ impl Engine {
         tx.commit()?;
         drop(guard);
         self.changed(&profile);
-        Ok(json!({"note":note.view(false, false),"may_shift_color":prepared.may_shift_color}))
+        Ok(json!({"note":note.view(account, false),"may_shift_color":prepared.may_shift_color}))
+    }
+
+    fn require_image_write(&self, profile: &Profile, db: &Connection) -> Result<()> {
+        if profile.read_only
+            || profile.kind == "recovery"
+            || profile.kind == "account" && !enabled(db)?
+        {
+            return Err(AppError::new(
+                "ATTACHMENTS_NOT_AVAILABLE",
+                "当前空间未启用图片写入",
+            ));
+        }
+        Ok(())
     }
 
     fn prepare_local_preview(&self, request: &Value) -> Result<Vec<LocalPreviewNode>> {
@@ -577,13 +657,13 @@ impl Engine {
         let selection = text(request, "selection_revision")?
             .parse()
             .map_err(|_| invalid())?;
-        let _active = self.check_local_selection(&profile, selection)?;
+        let (_active, profile) = self.check_image_selection(&profile, selection)?;
         let note_id = text(request, "id")?;
         let generation = counter(&text(request, "expected_generation")?)?;
         if !valid_id(&note_id) {
             return Err(invalid());
         }
-        let db = db::open(&self.path(&Profile::local()))?;
+        let db = db::open(&self.path(&profile))?;
         let tx = db.unchecked_transaction()?;
         let note = db::note(&tx, &note_id)?;
         if note.generation != generation || note.purge_state == "purged" {
@@ -602,17 +682,20 @@ impl Engine {
             let end = start + raw.encode_utf16().count();
             bytes = r.source.end;
             utf16 = end;
-            let object = object(&tx, &r.digest)?.map(|file| {
-                std::sync::Arc::new(LocalPreviewObject {
-                    selection,
-                    note_id: note_id.clone(),
-                    note_generation: generation,
-                    digest: r.digest,
-                    file_generation: file.generation,
-                    width: file.width,
-                    height: file.height,
-                })
-            });
+            let metadata = object(&tx, &r.digest)?;
+            let object =
+                (metadata.is_some() || profile.kind == "account" && enabled(&tx)?).then(|| {
+                    std::sync::Arc::new(LocalPreviewObject {
+                        profile: profile.id.clone(),
+                        selection,
+                        note_id: note_id.clone(),
+                        note_generation: generation,
+                        digest: r.digest,
+                        file_generation: metadata.as_ref().map(|file| file.generation.clone()),
+                        width: metadata.as_ref().map_or(0, |file| file.width),
+                        height: metadata.as_ref().map_or(0, |file| file.height),
+                    })
+                });
             nodes.push(LocalPreviewNode {
                 start: u32::try_from(start).map_err(|_| missing())?,
                 end: u32::try_from(end).map_err(|_| missing())?,
@@ -638,7 +721,7 @@ impl Engine {
         let selection = text(request, "selection_revision")?
             .parse()
             .map_err(|_| invalid())?;
-        let guard = self.check_local_selection(&profile, selection)?;
+        let (guard, profile) = self.check_image_selection(&profile, selection)?;
         let _slot = self
             .attachment_work
             .try_lock()
@@ -649,7 +732,7 @@ impl Engine {
         if !valid_id(&note) || !valid_digest(&digest) {
             return Err(invalid());
         }
-        let db = db::open(&self.path(&Profile::local()))?;
+        let db = db::open(&self.path(&profile))?;
         let n = db::note(&db, &note)?;
         if n.generation != expected || n.purge_state == "purged" {
             return Err(missing());
@@ -658,11 +741,31 @@ impl Engine {
         if !refs.iter().any(|r| r.digest == digest) {
             return Err(missing());
         }
-        let o = object(&db, &digest)?.ok_or_else(missing)?;
-        if file_generation.is_some_and(|expected| o.generation != expected) {
-            return Err(missing());
-        }
-        let bytes = o.read(&self.root, &digest)?;
+        let local = object(&db, &digest)?;
+        let (o, bytes) = match local {
+            Some(o) if file_generation.is_none_or(|expected| o.generation == expected) => {
+                match o.read(&self.root, &profile.id, &digest) {
+                    Ok(bytes) => (o, bytes),
+                    Err(e) => {
+                        if profile.kind == "account"
+                            && enabled(&db)?
+                            && enqueue_download(&db, &digest)?
+                        {
+                            self.event.fetch_add(1, Ordering::Release);
+                            self.wake_attachments();
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            _ => {
+                if profile.kind == "account" && enabled(&db)? && enqueue_download(&db, &digest)? {
+                    self.event.fetch_add(1, Ordering::Release);
+                    self.wake_attachments();
+                }
+                return Err(missing());
+            }
+        };
         drop(guard);
         Ok(LocalImage {
             bytes,
@@ -674,6 +777,7 @@ impl Engine {
 }
 
 mod export;
+mod import;
 pub use export::{LocalExport, LocalExportError, LocalExportJob};
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_search_trigger.sql"),
     include_str!("../migrations/0005_bootstrap.sql"),
     include_str!("../migrations/0006_attachments.sql"),
+    include_str!("../migrations/0007_attachment_transfers.sql"),
 ];
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -316,12 +317,14 @@ pub(crate) fn shadow(db: &Connection, id: &str) -> Result<Option<WireNote>> {
         .transpose()
 }
 pub(crate) fn set_shadow(db: &Connection, n: &WireNote) -> Result<()> {
-    if let Some(previous) = shadow(db, &n.id)?
+    let previous = shadow(db, &n.id)?;
+    if let Some(previous) = &previous
         && counter(&previous.rev)? > counter(&n.rev)?
     {
         return Ok(());
     }
     db.execute("INSERT INTO note_shadows VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",params![n.id,serde_json::to_string(n)?])?;
+    crate::attachments::observe_authoritative_refs(db, previous.as_ref(), n)?;
     Ok(())
 }
 pub(crate) fn blocked(db: &Connection, id: &str) -> bool {

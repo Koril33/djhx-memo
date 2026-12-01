@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="image_copy_incomplete">部分笔记未能复制</string>
+    <string name="image_copy_help">%1$d 篇笔记未能完整复制，已识别 %2$d 张无法随附的图片。可稍后重试或仅复制这些笔记的 Markdown。</string>
+    <string name="image_copy_text">仅复制文字</string>
+    <string name="attachment_queue">图片有 %1$d 项待上传，%2$d 项待下载，%3$d 项等待重试或处理</string>
+    <string name="attachment_retry_downloads">重试图片下载</string>
     <string name="back">返回</string>
     <string name="settings">账号 / 设置</string>
     <string name="settings_title">账号与设置</string>

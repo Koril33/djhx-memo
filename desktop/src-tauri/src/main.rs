@@ -364,13 +364,14 @@ async fn export_notes(
     deleted_only: bool,
 ) -> Result<Option<String>, String> {
     let core = state.core.clone();
+    let chinese = state.chinese.load(Ordering::Acquire);
     tauri::async_runtime::spawn_blocking(move || {
-        let response = core.invoke(json!({ "action": "export", "profile_id": profile_id, "include_deleted": include_deleted, "deleted_only": deleted_only }).to_string());
-        let response: Value = serde_json::from_str(&response).map_err(|_| "导出响应无效。")?;
-        if response["ok"] != true { return Err(response.pointer("/error/message").and_then(Value::as_str).unwrap_or("核心导出失败。").to_owned()); }
-        let bytes = BASE64_STANDARD.decode(response.pointer("/data/bytes_base64").and_then(Value::as_str).ok_or("导出内容缺失。")?).map_err(|_| "导出内容无效。")?;
-        choose_and_save(&app, "djhx-memo-export.zip", "zip", &bytes)
-    }).await.map_err(|_| "导出任务未完成。".to_string())?
+        let response = core.invoke(json!({ "action": "attachment_editor_anchor", "profile_id": profile_id }).to_string());
+        let anchor: Value = serde_json::from_str(&response).map_err(|_| "EXPORT_INVALID")?;
+        let request = json!({"profile_id":profile_id,"selection_revision":anchor["data"]["selection_revision"],
+            "include_deleted":include_deleted,"deleted_only":deleted_only});
+        export_attachment_job(&app, &core, request, chinese, true)
+    }).await.map_err(|_| "EXPORT_FAILED".to_string())?
 }
 
 /// Reads only a user-selected local file, with a raw bound before JSON/base64 allocation.
@@ -395,16 +396,23 @@ async fn rescue_text(app: tauri::AppHandle, content: String) -> Result<Option<St
     .map_err(|_| "救援导出未完成。".to_string())?
 }
 
-/// Packages one local editor snapshot. No byte payload enters the WebView.
+/// Packages one editor snapshot. No byte payload enters the WebView.
 #[tauri::command]
 async fn export_local_note(app: tauri::AppHandle, state: State<'_, Backend>, request_json: String) -> Result<Option<String>, String> {
     let core = state.core.clone();
     let chinese = state.chinese.load(Ordering::Acquire);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut request: Value = serde_json::from_str(&request_json).map_err(|_| "EXPORT_INVALID")?;
-        let request_object = request.as_object_mut().ok_or("EXPORT_INVALID")?;
-        request_object.insert("text_only".into(), false.into());
-        let prepare = |request: &Value| core.prepare_local_note_export(request.to_string()).map_err(|_| if chinese { "无法导出所选笔记。" } else { "The selected note could not be exported." });
+        let request: Value = serde_json::from_str(&request_json).map_err(|_| "EXPORT_INVALID")?;
+        export_attachment_job(&app, &core, request, chinese, false)
+    }).await.map_err(|_| "EXPORT_FAILED".to_string())?
+}
+
+fn export_attachment_job(app: &tauri::AppHandle, core: &MemoApp, mut request: Value, chinese: bool, note_set: bool) -> Result<Option<String>, String> {
+        request.as_object_mut().ok_or("EXPORT_INVALID")?.insert("text_only".into(), false.into());
+        let prepare = |request: &Value| {
+            if note_set { core.prepare_note_set_export(request.to_string()) } else { core.prepare_local_note_export(request.to_string()) }
+                .map_err(|_| if chinese { "无法导出所选笔记。" } else { "The selected notes could not be exported." })
+        };
         let mut result = prepare(&request)?;
         if result.job.is_none() {
             let count = result.missing.len();
@@ -420,7 +428,7 @@ async fn export_local_note(app: tauri::AppHandle, state: State<'_, Backend>, req
             result = prepare(&request)?;
         }
         let job = result.job.ok_or("EXPORT_FAILED")?;
-        let Some(path) = choose_export_path(&app, &result.filename, if result.zip { "zip" } else { "md" })? else { return Ok(None); };
+        let Some(path) = choose_export_path(app, &result.filename, if result.zip { "zip" } else { "md" })? else { return Ok(None); };
         publish_new_file_from(&path, |output| {
             loop {
                 let bytes = job.read_chunk().map_err(std::io::Error::other)?;
@@ -429,7 +437,6 @@ async fn export_local_note(app: tauri::AppHandle, state: State<'_, Backend>, req
             }
         })?;
         Ok(Some(path.to_string_lossy().into_owned()))
-    }).await.map_err(|_| "EXPORT_FAILED".to_string())?
 }
 
 /// Saves the captured Markdown bytes through the existing new-file safety boundary.

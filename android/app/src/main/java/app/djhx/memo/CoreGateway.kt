@@ -60,18 +60,21 @@ class CoreGateway(context: Context) : CoreBridge {
         }
     }
 
-    internal suspend fun previewImages(id: String, generation: String): List<LocalPreviewNode> = withContext(
+    internal suspend fun previewImages(profileId: String, id: String, generation: String): List<LocalPreviewNode> = withContext(
         Dispatchers.IO
     ) {
-        val anchor = obj("attachment_editor_anchor", "profile_id" to "local")
-            .put("profile_id", "local").put("id", id).put("expected_generation", generation)
+        val anchor = obj("attachment_editor_anchor", "profile_id" to profileId)
+            .put("profile_id", profileId).put("id", id).put("expected_generation", generation)
         core.localPreviewNodes(anchor.toString())
     }
 
     internal suspend fun prepareImageExport(request: JSONObject): uniffi.djhx_memo_core.LocalExport = withContext(
         Dispatchers.IO
     ) {
-        try { core.prepareLocalNoteExport(request.toString()) } catch (_: uniffi.djhx_memo_core.LocalExportException) {
+        try {
+            if (request.optBoolean("note_set")) core.prepareNoteSetExport(request.toString())
+            else core.prepareLocalNoteExport(request.toString())
+        } catch (_: uniffi.djhx_memo_core.LocalExportException) {
             throw CoreFailure("EXPORT_FAILED", "")
         }
     }
