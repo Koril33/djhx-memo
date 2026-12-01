@@ -9,6 +9,7 @@
   import { splitScroll } from './lib/split-scroll';
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
+  import ShareDialog from './ShareDialog.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
   import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
@@ -46,6 +47,7 @@
     Profile,
     RuntimeInfo,
     SearchHit,
+    ShareTarget,
   } from './lib/types';
 
   let preferences: Preferences = (() => {
@@ -63,6 +65,21 @@
     }
   })();
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
+  let shareTarget: ShareTarget | null = null;
+  $: if (shareTarget && state?.share_session !== shareTarget.session) shareTarget = null;
+  async function openShare(noteMode: boolean): Promise<void> {
+    const profile = state?.profile.id;
+    const session = state?.share_session;
+    const noteID = editor.note?.id;
+    if (!profile || !session) return;
+    if (noteMode) await editor.flush();
+    if (
+      state?.share_session !== session ||
+      (noteMode && (!editor.note || editor.note.id !== noteID || editor.note.deleted))
+    )
+      return;
+    shareTarget = { profile, session, ...(noteMode && editor.note ? { note: editor.note } : {}) };
+  }
   function setListVisible(visible: boolean): void {
     listVisible = visible;
     closeMenus();
@@ -1954,6 +1971,14 @@
                 on:click={(event) => menuAction(event, exportCurrentNote)}
                 ><Icon name="file-output" />{t('exportCurrentNote')}</button
               >
+              {#if state?.share_session && editor.note && !editor.note.deleted}
+                <button
+                  disabled={busy}
+                  on:click={(event) => menuAction(event, () => openShare(true))}
+                >
+                  {t('shareNote')}
+                </button>
+              {/if}
               <hr />
               {#if editor.note?.deleted && editor.note.purge_state !== 'purged'}<button
                   class="danger"
@@ -2396,6 +2421,11 @@
           </div>{/if}
         {#if settingsTab === 'account'}
           <h3>{t('currentSpace')}</h3>
+          {#if state?.share_session}
+            <button disabled={busy} on:click={() => run(() => openShare(false))}
+              >{t('shareManage')}</button
+            >
+          {/if}
           <div class="current-profile">
             <span class="avatar"
               ><Icon
@@ -2831,6 +2861,31 @@
         >
       </div>
       {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
+    </div>
+  </div>
+{/if}
+
+{#if shareTarget}
+  <div class="modal-backdrop" role="presentation">
+    <div
+      class="import-dialog"
+      use:modal={() => {
+        shareTarget = null;
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-heading"
+      tabindex="-1"
+    >
+      <ShareDialog
+        target={shareTarget}
+        {language}
+        timeZone={preferences.timeZone}
+        {notes}
+        onClose={() => {
+          shareTarget = null;
+        }}
+      />
     </div>
   </div>
 {/if}

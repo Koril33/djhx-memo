@@ -22,7 +22,14 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-var migrationNames = [...]string{"migrations/001_initial.sql", "migrations/002_permanent_deletion.sql", "migrations/003_attachments.sql"}
+var migrationNames = [...]string{
+	"migrations/001_initial.sql",
+	"migrations/002_permanent_deletion.sql",
+	"migrations/003_attachments.sql",
+	"migrations/004_note_sharing.sql",
+}
+
+const attachmentSchemaVersion = 3
 
 // Store owns one serialized SQLite connection with durable WAL commits.
 type Store struct {
@@ -37,8 +44,7 @@ func Open(path string) (*Store, error) {
 	return openStore(path, false)
 }
 
-// Until the attachment recovery and rollout gates are implemented, only an
-// isolated test can request schema 3. Ordinary serve/backup must not upgrade it.
+// Enabling a file store requires a separate opt-in from creating its tables.
 func openStore(path string, attachmentLab bool) (*Store, error) {
 	return openStoreMode(path, attachmentLab, false)
 }
@@ -87,20 +93,23 @@ func openStoreMode(path string, attachmentLab, existingAttachmentOnly bool) (*St
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	s := &Store{db: db, now: time.Now, attachmentLab: attachmentLab}
+	targetVersion := len(migrationNames)
 	if existingAttachmentOnly {
 		var version int
-		if e = db.QueryRow("PRAGMA user_version").Scan(&version); e != nil || version != len(migrationNames) || !attachmentLab {
+		if e = db.QueryRow("PRAGMA user_version").Scan(&version); e != nil ||
+			version < attachmentSchemaVersion || version > targetVersion || !attachmentLab {
 			_ = db.Close()
 			return nil, errors.New("offline attachment backup refuses initialization or migration")
 		}
+		targetVersion = version
 	}
-	if e = s.initialize(); e != nil {
+	if e = s.initialize(targetVersion); e != nil {
 		_ = db.Close()
 		return nil, e
 	}
 	return s, nil
 }
-func (s *Store) initialize() error {
+func (s *Store) initialize(targetVersion int) error {
 	for _, q := range []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL"} {
 		if _, e := s.db.Exec(q); e != nil {
 			return e
@@ -110,10 +119,7 @@ func (s *Store) initialize() error {
 	if e := s.db.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	names := migrationNames[:2]
-	if s.attachmentLab {
-		names = migrationNames[:]
-	}
+	names := migrationNames[:targetVersion]
 	if version > len(names) {
 		return errors.New("database schema is newer than this server")
 	}
@@ -407,7 +413,11 @@ func (s *Store) pull(ctx context.Context, user, epoch string, cursor, until int6
 // Backup creates a new consistent SQLite snapshot without stopping the writer.
 // Destination must not already exist; callers should encrypt and copy it off-host.
 func (s *Store) Backup(ctx context.Context, destination string) error {
-	if s.attachmentLab {
+	var paired bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM attachment_storage)").Scan(&paired); err != nil {
+		return err
+	}
+	if s.attachmentLab || paired {
 		return errors.New("attachment schema requires a paired backup; SQLite-only backup refused")
 	}
 	return s.backupSQLite(ctx, destination)

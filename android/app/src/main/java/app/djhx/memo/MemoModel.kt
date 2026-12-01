@@ -30,6 +30,18 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         return withContext(Dispatchers.Default) { CodeHighlights(result) }
     }
 
+    internal fun shareBinding(): ShareBinding? =
+        state.nullableString("share_session")?.let { ShareBinding(currentProfileId(), it) }
+
+    internal suspend fun shareNoteTarget(binding: ShareBinding): ShareTarget? {
+        val id = selected?.optString("id") ?: return null
+        if (compositionActive || !flush() || binding != shareBinding()) return null
+        val note = selected?.takeIf { it.optString("id") == id && !it.optBoolean("deleted") } ?: return null
+        return ShareTarget(binding, id, note.getString("generation"), note.optString("title"))
+    }
+
+    internal val shareGateway = ShareGateway(gateway)
+
     var state by mutableStateOf(JSONObject())
         private set
     var notes by mutableStateOf(emptyList<JSONObject>())

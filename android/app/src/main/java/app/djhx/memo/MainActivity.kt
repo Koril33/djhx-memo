@@ -161,6 +161,9 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val shareBinding = model.shareBinding()
+    var shareTarget by remember(shareBinding) { mutableStateOf<ShareTarget?>(null) }
+    shareTarget?.let { target -> ShareDialog(model, target) { shareTarget = null } }
     val context = LocalContext.current
     val menuConfiguration = LocalConfiguration.current
     val currentContext = rememberUpdatedState(context)
@@ -436,6 +439,16 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                         ) {
                                             more = false
                                             outlineSheet = true
+                                        }
+                                    }
+                                    if (shareBinding != null && model.editorOpen && model.selected?.optBoolean("deleted") == false) {
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_copy,
+                                            stringResource(R.string.share_note),
+                                            !model.busy && deviceHasInternetRoute
+                                        ) {
+                                            more = false
+                                            scope.launch { shareTarget = model.shareNoteTarget(shareBinding) }
                                         }
                                     }
                                     if (model.editorOpen && model.selected != null) {

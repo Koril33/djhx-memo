@@ -16,6 +16,113 @@ fn uid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// SHARE-01/04/05/07 via the real bridge and the Go share and sync endpoints.
+#[test]
+#[ignore = "requires isolated DJHX_SERVER_BIN or DJHX_SHARE_TEST_URL and DJHX_SHARE_TEST_INVITE"]
+fn share_lifecycle_through_core_and_go() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let service = std::env::var("DJHX_SHARE_TEST_URL").is_err().then(|| {
+        let mut service = Service::new();
+        service.stop();
+        service.start_with_options(None, true);
+        service
+    });
+    let server = service
+        .as_ref()
+        .map(|s| s.url.clone())
+        .unwrap_or_else(|| std::env::var("DJHX_SHARE_TEST_URL").unwrap());
+    let invite = service
+        .as_ref()
+        .map(Service::invitation)
+        .unwrap_or_else(|| std::env::var("DJHX_SHARE_TEST_INVITE").unwrap());
+    let username = format!("share_{}", &uid()[..8]);
+    let a = Client::new();
+    let b = Client::new();
+    call(
+        &a.app,
+        json!({"action":"register","server_url":server,"username":username,
+        "password":"integration fixture password","device_name":"A","invite_code":invite}),
+    );
+    assert!(call(&a.app, json!({"action":"state"}))["share_session"].is_null());
+    a.sync();
+    b.login(&username, &server);
+    b.sync();
+    let binding = call(&a.app, json!({"action":"state"}))["share_session"].clone();
+    assert!(binding.is_string());
+    let note = a.create("# Share fixture");
+    let id = note["id"].as_str().unwrap();
+    a.sync();
+    let read = || {
+        call(
+            &a.app,
+            json!({"action":"share_get","profile_id":a.profile(),
+        "share_session":binding,"note_id":id,"expected_generation":a.get(id)["generation"]}),
+        )
+    };
+    let create = |state: &Value| {
+        json!({"action":"share_write","profile_id":a.profile(),
+        "share_session":binding,"note_id":id,"operation":"create","request_id":uid(),
+        "expected_version":state["version"],"expected_note_rev":state["note_rev"],
+        "expected_generation":a.get(id)["generation"],"expires_in":86400})
+    };
+    let op = create(&read());
+    let before = call(&a.app, json!({"action":"state"}))["sync"]["pending"].clone();
+    let first = call(&a.app, op.clone());
+    assert_eq!(first, call(&a.app, op.clone()));
+    assert_eq!(
+        before,
+        call(&a.app, json!({"action":"state"}))["sync"]["pending"]
+    );
+    let initial = reqwest::Url::parse(first["share"]["url"].as_str().unwrap()).unwrap();
+    let visitor = reqwest::blocking::Client::new();
+    let read_page = |url: &reqwest::Url| {
+        visitor
+            .get(format!("{server}{}", url.path()))
+            .send()
+            .unwrap()
+    };
+    assert!(
+        read_page(&initial)
+            .text()
+            .unwrap()
+            .contains("<h1>Share fixture</h1>")
+    );
+    b.sync();
+    b.save(id, "# Updated on another device");
+    b.sync();
+    assert!(
+        read_page(&initial)
+            .text()
+            .unwrap()
+            .contains("<h1>Updated on another device</h1>")
+    );
+    a.sync();
+    let status = read();
+    let mut rotate = create(&status);
+    rotate["operation"] = json!("rotate");
+    let current = call(&a.app, rotate);
+    let replacement = reqwest::Url::parse(current["share"]["url"].as_str().unwrap()).unwrap();
+    assert_eq!(read_page(&initial).status().as_u16(), 404);
+    assert_eq!(read_page(&replacement).status().as_u16(), 200);
+    call(
+        &a.app,
+        json!({"action":"set_deleted","id":id,"expected_generation":a.get(id)["generation"],"deleted":true}),
+    );
+    a.sync();
+    assert_eq!(read_page(&replacement).status().as_u16(), 404);
+    call(
+        &a.app,
+        json!({"action":"set_deleted","id":id,"expected_generation":a.get(id)["generation"],"deleted":false}),
+    );
+    a.sync();
+    assert!(read()["share"].is_null());
+    assert_eq!(read_page(&replacement).status().as_u16(), 404);
+    let profile = a.profile();
+    call(&a.app, json!({"action":"switch","profile_id":"local"}));
+    call(&a.app, json!({"action":"switch","profile_id":profile}));
+    assert_eq!(envelope(&a.app, op)["error"]["code"], "SESSION_CHANGED");
+}
+
 /// File import, per-note partial trash and restore across two actual HTTP clients.
 #[test]
 #[ignore = "requires isolated DJHX_SERVER_BIN"]
@@ -371,6 +478,9 @@ impl Service {
         self.start_with_bootstrap(None);
     }
     fn start_with_bootstrap(&mut self, pilot_user: Option<&str>) {
+        self.start_with_options(pilot_user, false);
+    }
+    fn start_with_options(&mut self, pilot_user: Option<&str>, sharing: bool) {
         let mut command = Command::new(&self.binary);
         let child = command
             .arg("serve")
@@ -389,6 +499,9 @@ impl Service {
                 .arg("--bootstrap-dir")
                 .arg(self.root.0.join("jobs"))
                 .args(["--bootstrap-users", user]);
+        }
+        if sharing {
+            child.args(["--share-origin", "https://shares.example.test"]);
         }
         let child = child.spawn().unwrap();
         self.child = Some(child);

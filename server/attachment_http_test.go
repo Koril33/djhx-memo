@@ -101,7 +101,7 @@ func labStore(t *testing.T) (*Store, Config, Session, Session, Session, string, 
 	b := before.account(t, "image-pilot-b")
 	c := before.account(t, "image-pilot-c")
 	id := uuid()
-	before.push(t, a, Operation{OpID: uuid(), NoteID: id, BaseRev: "0", Content: "before schema 3"})
+	before.push(t, a, Operation{OpID: uuid(), NoteID: id, BaseRev: "0", Content: "before binding object root"})
 	before.http.Close()
 	if err = base.Close(); err != nil {
 		t.Fatal(err)
@@ -126,9 +126,13 @@ func TestAttachmentLabHTTPAndSchemaIsolation(t *testing.T) {
 		_ = duplicate.Shutdown(context.Background())
 		t.Fatal("a second listener took a live root")
 	}
-	if old, err := Open(dbPath); err == nil {
-		old.Close()
-		t.Fatal("standard production path opened experimental schema")
+	plainStore, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plainStore.Close()
+	if err := plainStore.Backup(context.Background(), filepath.Join(t.TempDir(), "db-only-plain.sqlite")); err == nil {
+		t.Fatal("ordinary backup ignored the paired object root")
 	}
 	if err := s.Backup(context.Background(), filepath.Join(t.TempDir(), "db-only.sqlite")); err == nil {
 		t.Fatal("backup claimed success without attachment files")

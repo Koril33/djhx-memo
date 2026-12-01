@@ -97,6 +97,18 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 - `prepare_local_note_export(request)` 使用 `profile_id,selection_revision,id,expected_generation,content,text_only` 捕获本机单篇缓冲。草稿省略 `id/expected_generation`，已有笔记仍复核其保存代次，不要求缓冲已提交。返回 `{filename,zip,missing,omitted,over_budget,job}`；缺图或超预算的完整导出没有作业，只有用户显式确认才能用 `text_only` 重试。有作业时仅原生持有，`read_chunk()` 每次至多 64 KiB，空块为结束；取消可 `discard()` 或释放句柄。无附件时仍导出 Markdown；图片 ZIP 使用 manifest v2，不跨桥接传整包或文件路径。
 - 写入归入既有更新屏障。搜索收到 `SEARCH_INDEX_NOT_READY` 时不得回退到原文目录筛选或全文搜索；正常打开和编辑笔记不受影响。
 
+## 笔记分享（默认关闭，待试点）
+
+`state.share_session` 为当前已发布账号空间的临时绑定字符串，空值表示当前不可用。调用方绑定发出请求时的 `profile_id` 和 `share_session`，界面关闭、切空间、退出或换会话后丢弃旧结果。绑定只在进程内有效。
+
+| action | 额外输入 | 返回 |
+| --- | --- | --- |
+| `share_get` | `note_id`，可选 `expected_generation` | `ShareState`。带代次时必须匹配已确认的本地版本与权威 rev。 |
+| `share_list` | 无 | `{shares: ShareState[]}`，当前账号的有效分享。 |
+| `share_write` | `note_id`、`operation`、`request_id`、`expected_version`。创建或重置另需 `expected_generation`、`expected_note_rev`、`expires_in`。 | `ShareState`，同 [HTTP 契约](share.md#4-认证-http-接口)。 |
+
+状态中仅包含分享 URL，无设备凭据。UI 保留 URL 仅供本次交互显示及显式复制。分享调用使用独立退避，取消本地等待后以公开状态或再次查询的结果为准。
+
 ## 原生更新接口（0.1.5）
 
 更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(root,target,version,version_code,application_id)` 使用编译时公钥，公开 `snapshot/check/download/cancel/preferences/defer`；平台 UI 只能提交固定意图。`prepare_install` 返回路径/包身份仅供可信原生安装适配器，不作为 WebView 可调用动作。返回的更新状态与固定错误码见 [自动更新](automatic-updates.md)。

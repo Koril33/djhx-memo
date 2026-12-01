@@ -58,6 +58,10 @@ const errorKeys: Record<string, MessageKey> = {
   LOCAL_GENERATION_CONFLICT: 'errorGeneration',
   PROFILE_CHANGED: 'errorSession',
   SESSION_CHANGED: 'errorSession',
+  SHARE_STATE_CHANGED: 'shareChanged',
+  SHARE_NOTE_UNAVAILABLE: 'shareUnavailable',
+  SHARE_SYNC_PENDING: 'sharePending',
+  SHARE_LIMIT_REACHED: 'shareLimit',
   EXPORT_FAILED: 'errorExport',
 };
 // Native commands expose fixed safe messages. Translate the known surface and never display

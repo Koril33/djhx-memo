@@ -3,7 +3,7 @@
   "info": {
     "title": "djhx-memo v1 API",
     "version": "0.1.4",
-    "description": "0.1.4 实现基线，protocol_version=2。首次引导增量已定稿但未发布；新增端点和能力字段标为 x-djhx-status: not-released，见 sync-bootstrap.md。"
+    "description": "0.1.4 实现基线，protocol_version=2。首次引导增量已定稿但未发布；新增端点和能力字段标为 x-djhx-status: not-released，见 sync-bootstrap.md。 笔记分享开发分支默认关闭，见 share.md。"
   },
   "security": [
     {
@@ -11,6 +11,198 @@
     }
   ],
   "paths": {
+    "/v1/notes/{note_id}/share": {
+      "parameters": [
+        {
+          "name": "note_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "name": "X-Memo-Epoch",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "name": "X-Memo-Protocol",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "const": "2"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readNoteShare",
+        "summary": "读取笔记分享",
+        "x-djhx-status": "not-released",
+        "responses": {
+          "200": {
+            "description": "当前授权状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareState"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "writeNoteShare",
+        "summary": "创建、重置或撤销笔记分享",
+        "x-djhx-status": "not-released",
+        "responses": {
+          "200": {
+            "description": "当前授权状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareState"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/shares": {
+      "parameters": [
+        {
+          "name": "X-Memo-Epoch",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "name": "X-Memo-Protocol",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "const": "2"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listNoteShares",
+        "summary": "列出当前账号的有效授权",
+        "x-djhx-status": "not-released",
+        "responses": {
+          "200": {
+            "description": "当前授权状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "shares"
+                  ],
+                  "properties": {
+                    "shares": {
+                      "type": "array",
+                      "maxItems": 1000,
+                      "items": {
+                        "$ref": "#/components/schemas/ShareState"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/s/{token}": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[0-9A-Za-z]{12}$"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readPublicNoteShare",
+        "summary": "按持有者链接读取公开笔记",
+        "x-djhx-status": "not-released",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "有效的公开分享",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "链接无法访问"
+          },
+          "429": {
+            "description": "访问频率超限"
+          },
+          "503": {
+            "description": "暂时繁忙"
+          }
+        }
+      },
+      "head": {
+        "operationId": "checkPublicNoteShare",
+        "summary": "按持有者链接读取公开笔记",
+        "x-djhx-status": "not-released",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "有效的公开分享"
+          },
+          "404": {
+            "description": "链接无法访问"
+          },
+          "429": {
+            "description": "访问频率超限"
+          },
+          "503": {
+            "description": "暂时繁忙"
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "health",
@@ -572,6 +764,151 @@
       }
     },
     "schemas": {
+      "ShareState": {
+        "type": "object",
+        "required": [
+          "note_id",
+          "note_rev",
+          "version",
+          "share"
+        ],
+        "properties": {
+          "note_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "note_rev": {
+            "$ref": "#/components/schemas/Counter"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Counter"
+          },
+          "share": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShareGrant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ShareGrant": {
+        "type": "object",
+        "required": [
+          "url",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://[^/]+/s/[0-9A-Za-z]{12}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ShareWrite": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "create"
+              },
+              "request_id": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "expected_version": {
+                "$ref": "#/components/schemas/Counter"
+              },
+              "expected_note_rev": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "expires_in": {
+                "type": "integer",
+                "enum": [
+                  86400,
+                  604800,
+                  2592000
+                ],
+                "default": 604800
+              }
+            },
+            "required": [
+              "action",
+              "request_id",
+              "expected_version",
+              "expected_note_rev"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "rotate"
+              },
+              "request_id": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "expected_version": {
+                "$ref": "#/components/schemas/Counter"
+              },
+              "expected_note_rev": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "expires_in": {
+                "type": "integer",
+                "enum": [
+                  86400,
+                  604800,
+                  2592000
+                ],
+                "default": 604800
+              }
+            },
+            "required": [
+              "action",
+              "request_id",
+              "expected_version",
+              "expected_note_rev"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "revoke"
+              },
+              "request_id": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "expected_version": {
+                "$ref": "#/components/schemas/Counter"
+              }
+            },
+            "required": [
+              "action",
+              "request_id",
+              "expected_version"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Id": {
         "type": "string",
         "description": "小写 UUID v4",
@@ -824,7 +1161,7 @@
           },
           "capabilities": {
             "x-djhx-status": "not-released",
-            "description": "可选能力名；bootstrap_snapshot_v1 仅对符合部署启用范围的调用方出现。未知值忽略。",
+            "description": "可选能力名。仅对符合启用范围的调用方广告 bootstrap_snapshot_v1、attachments_v1 或 note_share_v1。未知值忽略。",
             "type": "array",
             "uniqueItems": true,
             "items": {"type": "string"}

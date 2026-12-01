@@ -2,6 +2,46 @@
 export type Language = 'zh-CN' | 'en';
 export const messages = {
   editorSettings: { 'zh-CN': '编辑器', en: 'Editor' },
+  shareNote: { 'zh-CN': '分享笔记', en: 'Share note' },
+  shareManage: { 'zh-CN': '管理分享链接', en: 'Manage share links' },
+  shareCreate: { 'zh-CN': '创建链接', en: 'Create link' },
+  shareRotate: { 'zh-CN': '重置链接', en: 'Reset link' },
+  shareRevoke: { 'zh-CN': '停止分享', en: 'Stop sharing' },
+  shareCopy: { 'zh-CN': '复制链接', en: 'Copy link' },
+  shareCopied: { 'zh-CN': '链接已复制', en: 'Link copied' },
+  shareEmpty: { 'zh-CN': '没有有效的分享链接。', en: 'No active share links.' },
+  shareConfirm: {
+    'zh-CN': '持有链接的人可以查看当前云端版本，也能看到之后同步的修改，并可保存或转发内容。',
+    en: 'Anyone with the link can view the current cloud version and future synced edits, and can save or forward the content.',
+  },
+  shareResetConfirm: {
+    'zh-CN': '重置后，旧链接将失效。',
+    en: 'The old link will stop working after the reset.',
+  },
+  shareExpires: { 'zh-CN': '有效期', en: 'Expires after' },
+  shareDays: { 'zh-CN': '{days} 天', en: '{days} days' },
+  shareUntil: { 'zh-CN': '到期时间 {time}', en: 'Expires {time}' },
+  shareRefresh: { 'zh-CN': '刷新', en: 'Refresh' },
+  shareUnknown: {
+    'zh-CN': '分享现状尚未确认，请刷新。',
+    en: 'Share status is unconfirmed. Refresh to check.',
+  },
+  shareChanged: {
+    'zh-CN': '云端版本或授权已变化，请刷新后重新确认。',
+    en: 'The cloud version or share changed. Refresh and confirm again.',
+  },
+  shareUnavailable: {
+    'zh-CN': '这条笔记当前无法分享。',
+    en: 'This note is unavailable for sharing.',
+  },
+  sharePending: {
+    'zh-CN': '笔记尚未同步到云端，请同步后重试。',
+    en: 'The note is still syncing. Try again after it has synced.',
+  },
+  shareLimit: {
+    'zh-CN': '此账号已达到分享数量上限。',
+    en: 'This account has reached its share limit.',
+  },
   markdownLint: { 'zh-CN': 'Markdown 格式检查', en: 'Markdown style checks' },
   splitScrollSync: { 'zh-CN': '对照同步滚动', en: 'Sync split scrolling' },
   lintHelp: {

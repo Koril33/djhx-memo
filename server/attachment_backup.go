@@ -178,13 +178,14 @@ func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, er
 	}
 	defer db.Close()
 	var version, latest int
-	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != len(migrationNames) {
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil ||
+		version < attachmentSchemaVersion || version > len(migrationNames) {
 		return out, errors.New("unsupported attachment archive schema")
 	}
 	if err = db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&latest); err != nil || latest != version {
 		return out, errors.New("attachment archive migration history is inconsistent")
 	}
-	for i, name := range migrationNames {
+	for i, name := range migrationNames[:version] {
 		migration, readErr := migrations.ReadFile(name)
 		var checksum string
 		if readErr != nil || db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE version=?", i+1).Scan(&checksum) != nil || checksum != hash(string(migration)) {

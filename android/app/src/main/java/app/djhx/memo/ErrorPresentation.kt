@@ -20,7 +20,13 @@ private val attachmentErrors = mapOf(
     "ATTACHMENT_BUSY" to R.string.image_busy,
     "SEARCH_INDEX_NOT_READY" to R.string.search_index_building
 )
-internal fun errorResource(code: String?): Int = importErrors[code] ?: attachmentErrors[code] ?: coreErrorResource(code)
+private val shareErrors = mapOf(
+    "SHARE_STATE_CHANGED" to R.string.share_changed,
+    "SHARE_NOTE_UNAVAILABLE" to R.string.share_unavailable,
+    "SHARE_SYNC_PENDING" to R.string.share_pending,
+    "SHARE_LIMIT_REACHED" to R.string.share_limit
+)
+internal fun errorResource(code: String?): Int = importErrors[code] ?: attachmentErrors[code] ?: shareErrors[code] ?: coreErrorResource(code)
 private fun coreErrorResource(code: String?): Int = when (code) {
     "NOTE_PURGED" -> R.string.note_purged
     "PURGE_PENDING" -> R.string.purge_pending

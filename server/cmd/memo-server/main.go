@@ -33,7 +33,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-backup|attachments-verify|attachments-restore [flags]")
+		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-backup|attachments-verify|attachments-restore|share-count|share-revoke|share-clean [flags]")
 	}
 	command := args[0]
 	if command == "version" {
@@ -51,6 +51,11 @@ func run(args []string) error {
 	registerAttempts := flags.Int("register-attempts", 5, "registration attempts per IP per hour")
 	bootstrapDir := flags.String("bootstrap-dir", "", "exclusive private runtime directory for temporary snapshot pages")
 	bootstrapUsers := flags.String("bootstrap-users", "", "comma-separated user IDs allowed to use snapshot bootstrap (default off)")
+	shareOrigin := flags.String("share-origin", "", "public HTTPS origin for read-only note sharing (empty disables)")
+	shareUsers := flags.String("share-users", "", "comma-separated user IDs allowed to share (empty allows all when enabled)")
+	shareUser := flags.String("share-user", "", "account UUID for local sharing administration")
+	shareNote := flags.String("share-note", "", "note UUID for local sharing administration")
+	shareAll := flags.Bool("share-all", false, "select all accounts for sharing revocation")
 	id := flags.String("id", "", "invitation ID for invite-revoke")
 	username := flags.String("username", "", "account for interactive password-reset")
 	output := flags.String("output", "", "new backup or restore destination")
@@ -121,7 +126,7 @@ func run(args []string) error {
 	}
 	if command != "serve" {
 		switch command {
-		case "invite-create", "invite-revoke", "password-reset", "backup", "check":
+		case "invite-create", "invite-revoke", "password-reset", "backup", "check", "share-count", "share-revoke", "share-clean":
 		default:
 			return errors.New("unknown command")
 		}
@@ -160,7 +165,15 @@ func run(args []string) error {
 		if *bootstrapUsers != "" {
 			pilot = strings.Split(*bootstrapUsers, ",")
 		}
-		api, e := memo.New(store, memo.Config{Epoch: epoch, DevHTTP: *devHTTP, TrustedProxies: trusted, RegistrationDisabled: *registrationDisabled, LoginFailures: *loginFailures, RegisterAttempts: *registerAttempts, BootstrapDir: *bootstrapDir, BootstrapUsers: pilot})
+		var sharePilot []string
+		if *shareUsers != "" {
+			sharePilot = strings.Split(*shareUsers, ",")
+		}
+		api, e := memo.New(store, memo.Config{
+			Epoch: epoch, DevHTTP: *devHTTP, TrustedProxies: trusted, RegistrationDisabled: *registrationDisabled,
+			LoginFailures: *loginFailures, RegisterAttempts: *registerAttempts, BootstrapDir: *bootstrapDir,
+			BootstrapUsers: pilot, ShareOrigin: *shareOrigin, ShareUsers: sharePilot,
+		})
 		if e != nil {
 			return e
 		}
@@ -208,6 +221,24 @@ func run(args []string) error {
 		return store.Backup(ctx, *output)
 	case "check":
 		return store.IntegrityCheck(ctx)
+	case "share-count", "share-revoke", "share-clean":
+		if command == "share-revoke" && (*shareAll == (*shareUser != "")) {
+			return errors.New("select --share-user or --share-all to revoke shares")
+		}
+		activeEpoch, err := memo.LoadEpoch(*epochFile, true)
+		if err != nil {
+			return err
+		}
+		var count int64
+		if command == "share-clean" {
+			count, err = store.CleanShares(ctx, activeEpoch)
+		} else {
+			count, err = store.AdminShares(ctx, activeEpoch, *shareUser, *shareNote, command == "share-revoke")
+		}
+		if err == nil {
+			fmt.Printf("%s count=%d\n", command, count)
+		}
+		return err
 	default:
 		return errors.New("unknown command")
 	}

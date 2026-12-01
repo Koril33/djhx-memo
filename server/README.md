@@ -33,6 +33,12 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 仅在隔离实例重启 `serve` 时同时提供 `--bootstrap-dir "$RUN_DIR/bootstrap" --bootstrap-users "$USER_UUIDS"`。`RUN_DIR` 为存在的私有绝对运行目录；其 `bootstrap` 专用于该实例，权限 `0700`，不得与其他实例共享，须排除备份/导出及代理缓存。`USER_UUIDS` 是逗号分隔的合成账号 `user_id`，不是用户名或 token。只为允许列表广告能力。关闭时优雅停止再移除两参数启动，不能复用旧作业；异常退出后在同一实例私有目录启用时会清除残留，常态交由独占临时运行目录的服务管理器清理。诊断不记录快照响应和完整取页 URL。正式启用前遵循[验收与发布闸门](../docs/sync-snapshot-bootstrap-validation.md#3-性能与发布闸门)。
 
+### 笔记分享（开发分支，默认关闭）
+
+在隔离实例中为 `serve` 指定 `--share-origin https://shares.example.test` 才启用。可选 `--share-users` 接收逗号分隔的试点账号 UUID。TLS 代理应按[部署样例](deploy/nginx.conf)独立转发 `/s/`，验证安全头、禁用缓存和敏感 URI 日志，再对用户开放。服务端 schema 追加至 3，旧二进制不得直接打开迁移后的数据库。协议和恢复规则见[分享规范](../spec/share.md)。
+
+`share-count` 可用 `--share-user`、`--share-note` 缩小范围，只输出计数。 `share-revoke` 必须指定 `--share-user` 或 `--share-all`，停用范围的链接也可撤销。 `share-clean` 每次清除最多 256 条无效凭据，不清除当前状态版本、签发摘要或任何笔记。命令均使用与服务相同的 `--db` 和 `--epoch-file`。
+
 ## 管理入口
 
 所有命令均显式使用同一 `--db`、`--epoch-file`（默认分别为 `./data/memo.db`、`./runtime/epoch`），从部署账号执行：
