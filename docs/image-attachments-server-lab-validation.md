@@ -23,6 +23,8 @@ go build -mod=vendor -trimpath ./cmd/memo-server
 
 三项隔离 HTTP/恢复测试全通过；最终全量 Go 竞态回归通过，普通 CLI 成功编译并返回 `0.1.5-dev`（未注入发行来源 ID，不是发布产物）。`gofmt`、文档和 Git 差异检查另行运行。未运行 Windows/Android 的新 UI 或跨设备图片同步；本轮没有客户端源码变化，前一阶段三端底层用例不折算成本轮应用实测。
 
+后续补齐的三个离线 CLI 与隔离加密恢复结果见[配对离线运维演练](image-attachments-offline-operations.md)。实验 HTTP 仍不对常规 `serve` 开放。
+
 ## 生产与发布前尚缺
 
 - 客户端本机附件持久化及三端选图、预览、更新屏障、搜索/导出与实际安装测试；客户端独立网络队列、两种首次引导提交界限、对账和故障恢复。

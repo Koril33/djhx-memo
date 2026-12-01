@@ -33,7 +33,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate [flags]")
+		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-backup|attachments-verify|attachments-restore [flags]")
 	}
 	command := args[0]
 	if command == "version" {
@@ -53,7 +53,9 @@ func run(args []string) error {
 	bootstrapUsers := flags.String("bootstrap-users", "", "comma-separated user IDs allowed to use snapshot bootstrap (default off)")
 	id := flags.String("id", "", "invitation ID for invite-revoke")
 	username := flags.String("username", "", "account for interactive password-reset")
-	output := flags.String("output", "", "new backup destination")
+	output := flags.String("output", "", "new backup or restore destination")
+	archive := flags.String("archive", "", "paired attachment archive for offline verify or restore")
+	attachmentRoot := flags.String("attachments-dir", "", "existing private attachment directory for offline backup")
 	ttl := flags.Duration("ttl", 7*24*time.Hour, "invitation lifetime")
 	if e := flags.Parse(args[1:]); e != nil {
 		return e
@@ -62,6 +64,21 @@ func run(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	ctx := context.Background()
+	switch command {
+	case "attachments-backup", "attachments-verify", "attachments-restore":
+		adminCtx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+		defer cancel()
+		if command == "attachments-backup" {
+			return memo.BackupAttachmentsOffline(adminCtx, *database, *epochFile, *attachmentRoot, *output)
+		}
+		if command == "attachments-verify" {
+			return memo.VerifyAttachmentBackup(adminCtx, *archive)
+		}
+		return memo.RestoreAttachmentsOffline(adminCtx, *archive, *output)
+	}
+	if *archive != "" || *attachmentRoot != "" {
+		return errors.New("attachment archive paths are only accepted by offline attachment commands")
+	}
 	if command == "epoch-rotate" {
 		lock, e := memo.LockEpoch(*epochFile)
 		if e != nil {

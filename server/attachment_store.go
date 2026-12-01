@@ -66,26 +66,9 @@ func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, erro
 	if err := os.Mkdir(cfg.dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, errors.New("cannot create attachment lab directory")
 	}
-	st, err := os.Lstat(cfg.dir)
-	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 {
-		return nil, errors.New("attachment lab directory must be a private directory, not a link")
-	}
-	root, err := os.OpenRoot(cfg.dir)
+	root, rootLock, err := lockAttachmentFiles(cfg.dir)
 	if err != nil {
-		return nil, errors.New("cannot open attachment lab directory")
-	}
-	// Lock the configured private root for the lifetime of the lab. The
-	// separate compose/restore operations require this same exclusive root.
-	rootLock, err := root.OpenFile(".attachment-lab.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-	if err == nil {
-		err = syscall.Flock(int(rootLock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	}
-	if err != nil {
-		if rootLock != nil {
-			_ = rootLock.Close()
-		}
-		_ = root.Close()
-		return nil, errors.New("attachment root is locked or unsafe")
+		return nil, err
 	}
 	quota := cfg.quota
 	if quota <= 0 || quota > attachmentAccountQuota {
@@ -97,6 +80,35 @@ func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, erro
 		return nil, err
 	}
 	return a, nil
+}
+
+func lockAttachmentFiles(dir string) (*os.Root, *os.File, error) {
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 {
+		return nil, nil, errors.New("attachment files must be in an existing private directory, not a link")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, errors.New("cannot open attachment directory")
+	}
+	// Exclusive for both the HTTP listener and offline administration.
+	rootLock, err := root.OpenFile(".attachment-lab.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err == nil {
+		info, statErr := rootLock.Stat()
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			err = errors.New("invalid attachment lock file")
+		} else {
+			err = syscall.Flock(int(rootLock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		}
+	}
+	if err != nil {
+		if rootLock != nil {
+			_ = rootLock.Close()
+		}
+		_ = root.Close()
+		return nil, nil, errors.New("attachment root is locked or unsafe")
+	}
+	return root, rootLock, nil
 }
 
 func (a *attachmentLab) close() {

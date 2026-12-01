@@ -22,6 +22,8 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+var migrationNames = [...]string{"migrations/001_initial.sql", "migrations/002_permanent_deletion.sql", "migrations/003_attachments.sql"}
+
 // Store owns one serialized SQLite connection with durable WAL commits.
 type Store struct {
 	db            *sql.DB
@@ -38,28 +40,44 @@ func Open(path string) (*Store, error) {
 // Until the attachment recovery and rollout gates are implemented, only an
 // isolated test can request schema 3. Ordinary serve/backup must not upgrade it.
 func openStore(path string, attachmentLab bool) (*Store, error) {
+	return openStoreMode(path, attachmentLab, false)
+}
+
+func openStoreMode(path string, attachmentLab, existingAttachmentOnly bool) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("database path required")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	// Pre-create with private permissions; SQLite-created WAL/SHM inherit database mode.
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if e != nil {
-		return nil, e
-	}
-	if e = f.Close(); e != nil {
-		return nil, e
-	}
-	if e = os.Chmod(path, 0600); e != nil {
-		return nil, e
+	if existingAttachmentOnly {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			return nil, errors.New("offline attachment backup requires an existing private database")
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return nil, err
+		}
+		// Pre-create with private permissions; SQLite-created WAL/SHM inherit database mode.
+		f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+		if e != nil {
+			return nil, e
+		}
+		if e = f.Close(); e != nil {
+			return nil, e
+		}
+		if e = os.Chmod(path, 0600); e != nil {
+			return nil, e
+		}
 	}
 	abs, e := filepath.Abs(path)
 	if e != nil {
 		return nil, e
 	}
-	query := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "journal_mode(WAL)", "synchronous(FULL)"}}
+	query := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "synchronous(FULL)"}}
+	if existingAttachmentOnly {
+		query.Set("mode", "rw")
+	} else {
+		query.Add("_pragma", "journal_mode(WAL)")
+	}
 	// A slash before a Windows drive keeps it a file URI path, rather than an authority.
 	dsn := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(abs), "/"), RawQuery: query.Encode()}).String()
 	db, e := sql.Open("sqlite", dsn)
@@ -69,6 +87,13 @@ func openStore(path string, attachmentLab bool) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	s := &Store{db: db, now: time.Now, attachmentLab: attachmentLab}
+	if existingAttachmentOnly {
+		var version int
+		if e = db.QueryRow("PRAGMA user_version").Scan(&version); e != nil || version != len(migrationNames) || !attachmentLab {
+			_ = db.Close()
+			return nil, errors.New("offline attachment backup refuses initialization or migration")
+		}
+	}
 	if e = s.initialize(); e != nil {
 		_ = db.Close()
 		return nil, e
@@ -85,9 +110,9 @@ func (s *Store) initialize() error {
 	if e := s.db.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	names := []string{"migrations/001_initial.sql", "migrations/002_permanent_deletion.sql"}
+	names := migrationNames[:2]
 	if s.attachmentLab {
-		names = append(names, "migrations/003_attachments.sql")
+		names = migrationNames[:]
 	}
 	if version > len(names) {
 		return errors.New("database schema is newer than this server")

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -34,9 +35,8 @@ type attachmentArchive struct {
 	Objects        []archivedAttachment `json:"objects"`
 }
 
-// backupAttachmentLab is only used with an isolated listener already drained
-// and every other DB/blob writer stopped. No CLI wires this into production.
-// A failed or interrupted backup must not replace the last complete set.
+// backupAttachmentLab assumes the caller has exclusive access to the database
+// and file root. A failed backup must not replace the last complete set.
 func backupAttachmentLab(ctx context.Context, store *Store, a *attachmentLab, destination string) (err error) {
 	if !store.attachmentLab || a == nil {
 		return errors.New("paired attachment backup requires the isolated store")
@@ -85,6 +85,9 @@ func backupAttachmentLab(ctx context.Context, store *Store, a *attachmentLab, de
 	}
 	b := filepath.Join(abs, archiveBlobs)
 	if err = os.Mkdir(b, 0700); err != nil {
+		return err
+	}
+	if err = verifyRootID(a.root, snap.RootID); err != nil {
 		return err
 	}
 	if err = durableArchiveFile(filepath.Join(b, ".attachment-root"), []byte(snap.RootID)); err != nil {
@@ -149,13 +152,18 @@ func syncArchivePath(name string) error {
 func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, error) {
 	var out attachmentArchive
 	path := filepath.Join(dir, archiveDB)
-	f, err := os.Open(path)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return out, err
+	}
+	defer root.Close()
+	f, err := privateArchiveInput(root, archiveDB)
 	if err != nil {
 		return out, err
 	}
 	h := sha256.New()
-	_, err = io.Copy(h, f)
-	f.Close()
+	_, err = io.Copy(h, archiveContextReader{ctx, f})
+	_ = f.Close()
 	if err != nil {
 		return out, err
 	}
@@ -169,9 +177,27 @@ func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, er
 		return out, err
 	}
 	defer db.Close()
+	var version, latest int
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != len(migrationNames) {
+		return out, errors.New("unsupported attachment archive schema")
+	}
+	if err = db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&latest); err != nil || latest != version {
+		return out, errors.New("attachment archive migration history is inconsistent")
+	}
+	for i, name := range migrationNames {
+		migration, readErr := migrations.ReadFile(name)
+		var checksum string
+		if readErr != nil || db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE version=?", i+1).Scan(&checksum) != nil || checksum != hash(string(migration)) {
+			return out, errors.New("attachment archive migration checksum mismatch")
+		}
+	}
 	var integrity string
 	if err = db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 		return out, errors.New("attachment backup database integrity failed")
+	}
+	var foreignKeyViolation bool
+	if err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&foreignKeyViolation); err != nil || foreignKeyViolation {
+		return out, errors.New("attachment backup database foreign key check failed")
 	}
 	if err = db.QueryRowContext(ctx, "SELECT root_id FROM attachment_storage WHERE singleton=1").Scan(&out.RootID); err != nil || !uuidPattern.MatchString(out.RootID) {
 		return out, errors.New("attachment backup has no valid root binding")
@@ -195,51 +221,112 @@ func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, er
 	return out, rows.Err()
 }
 
+func privateArchiveInput(root *os.Root, name string) (*os.File, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errors.New("archive file is not readable")
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		_ = f.Close()
+		return nil, errors.New("archive input must be a private regular file")
+	}
+	return f, nil
+}
+
+type archiveContextReader struct {
+	ctx   context.Context
+	input io.Reader
+}
+
+func (r archiveContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.input.Read(p)
+}
+
 func verifyAttachmentLabBackup(ctx context.Context, dir string) error {
+	_, err := inspectAttachmentArchive(ctx, dir)
+	return err
+}
+
+func openPrivateArchiveDir(path string) (*os.Root, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return nil, errors.New("archive directory must be private and not a symbolic link")
+	}
+	return os.OpenRoot(path)
+}
+
+func inspectAttachmentArchive(ctx context.Context, dir string) (attachmentArchive, error) {
+	var recorded attachmentArchive
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return err
+		return recorded, err
 	}
-	marker, err := os.Open(filepath.Join(dir, archiveManifest))
+	archive, err := openPrivateArchiveDir(dir)
 	if err != nil {
-		return err
+		return recorded, err
+	}
+	defer archive.Close()
+	marker, err := privateArchiveInput(archive, archiveManifest)
+	if err != nil {
+		return recorded, err
 	}
 	const maxManifest = 8 << 20
 	raw, err := io.ReadAll(io.LimitReader(marker, maxManifest+1))
 	marker.Close()
-	var recorded attachmentArchive
 	if err != nil || len(raw) > maxManifest || decode(raw, &recorded) != nil || recorded.Format != 1 {
-		return errors.New("invalid attachment backup completion marker")
+		return recorded, errors.New("invalid attachment backup completion marker")
 	}
 	actual, err := attachmentArchiveDB(ctx, dir)
 	if err != nil {
-		return err
+		return recorded, err
 	}
 	if recorded.DatabaseDigest != actual.DatabaseDigest || recorded.RootID != actual.RootID || !slices.Equal(recorded.Objects, actual.Objects) {
-		return errors.New("attachment backup manifest differs from database")
+		return recorded, errors.New("attachment backup manifest differs from database")
 	}
-	root, err := os.OpenRoot(filepath.Join(dir, archiveBlobs))
+	root, err := openPrivateArchiveDir(filepath.Join(dir, archiveBlobs))
 	if err != nil {
-		return err
+		return recorded, err
 	}
 	defer root.Close()
-	f, err := root.Open(".attachment-root")
+	if err = verifyRootID(root, actual.RootID); err != nil {
+		return recorded, err
+	}
+	a := &attachmentLab{root: root}
+	for _, obj := range actual.Objects {
+		if err := ctx.Err(); err != nil {
+			return recorded, err
+		}
+		if _, err := a.check(attachmentObject{Digest: obj.Digest, Size: obj.Size, gen: obj.Generation}); err != nil {
+			return recorded, errors.New("attachment backup file verification failed")
+		}
+	}
+	// Every required generation has been verified. Reject extra material,
+	// including partial files, by bounding the directory walk by the manifest.
+	dirFile, err := root.Open(".")
+	if err != nil {
+		return recorded, err
+	}
+	defer dirFile.Close()
+	names, err := dirFile.Readdirnames(len(actual.Objects) + 2)
+	if (err != nil && !errors.Is(err, io.EOF)) || len(names) != len(actual.Objects)+1 {
+		return recorded, errors.New("attachment backup does not contain the exact published file set")
+	}
+	return actual, nil
+}
+
+func verifyRootID(root *os.Root, expected string) error {
+	f, err := privateArchiveInput(root, ".attachment-root")
 	if err != nil {
 		return err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 37))
 	f.Close()
-	if err != nil || string(data) != actual.RootID {
+	if err != nil || string(data) != expected {
 		return errors.New("attachment backup root marker mismatch")
-	}
-	a := &attachmentLab{root: root}
-	for _, obj := range actual.Objects {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, err := a.check(attachmentObject{Digest: obj.Digest, Size: obj.Size, gen: obj.Generation}); err != nil {
-			return errors.New("attachment backup file verification failed")
-		}
 	}
 	return nil
 }
