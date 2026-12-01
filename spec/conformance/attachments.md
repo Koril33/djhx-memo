@@ -14,6 +14,8 @@
 | 真联调 | 真实 Go 二进制、两个独立 core 数据目录、受控代理或测试服务。记录正文先后顺序、下载补齐、重试、撤销设备及 epoch 切换。 |
 | 平台 | Windows WebView2、Linux GTK/WebKitGTK、Android arm64 真机分别记录版本、设备或环境、场景编号及结果。单测和模拟器可以补证据，三端运行结果分别验收。 |
 
+[编码输出样例](attachment-images.json)由 `cargo run --locked --manifest-path core/Cargo.toml --example generate_attachment_image_fixtures` 从合成像素生成，Go 用它校验格式包络、宽高和样例摘要。它不替代跨平台语义及真机测试。
+
 对有明确上限的输入，固定集至少包含阈值下、恰好等于和高于阈值的样例。自动测试报告只保留测试标识、错误码、计数及摘要等必要数据。真实笔记、附件原件、凭据和绝对路径不进入公开测试数据或日志。
 
 ## 2. Markdown 解析与图片显示

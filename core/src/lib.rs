@@ -2,6 +2,7 @@
 //! The behavioral contract is in spec/core-api.md and spec/sync-protocol.md.
 #![warn(missing_docs)]
 
+pub mod attachments;
 mod bootstrap;
 mod db;
 mod highlight;

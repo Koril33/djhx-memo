@@ -23,4 +23,10 @@
 | 私有文件与 SQLite 元数据（选用） | 图片字节不进入正文库 WAL，长流可在事务外，代价是代次与文件协调。停写备份减少跨进程协调成本，但有明确停机成本；若实测窗口不可接受，先延期云端开放，再评估在线方案。 |
 | 保留任意历史进度／启动时重解析整个库 | 迁移时只重建未发布引导暂存，比兼容旧派生数据简单；可能多一次拉取，代价限制在尚未完成的首次引导。正式游标及业务数据保留；派生索引按有界回填处理，不用全库解析锁住启动或首屏发布。 |
 
-图像编解码、元数据校验和 Go Markdown 提取器的具体依赖须经 Windows、Linux、Android 及 Go 构建验证后另记，包含准确版本、许可证、维护情况和内存样本。发布门槛包括 [附件验收场景](../../spec/conformance/attachments.md)。
+## 编解码初版选择
+
+- 共用 Rust 处理，而不是三端分别调用系统编解码器。锁定 [`image` 0.25.10](https://github.com/image-rs/image/releases/tag/v0.25.10)（MIT OR Apache-2.0），只开 JPEG／PNG 特性，用于像素变换与重编码。直用其同版本锁定的 [`png` 0.18.1](https://docs.rs/png/0.18.1/png/struct.Decoder.html)（MIT OR Apache-2.0）以跳过原文本与 ICC 解压；直用 [`zune-jpeg` 0.5.15](https://docs.rs/zune-jpeg/0.5.15/zune_jpeg/) / `zune-core` 0.5.3（MIT OR Apache-2.0 OR Zlib）以从同一借用缓冲区启用严格 JPEG 解码，不再复制整个原文件。锁文件、上游维护来源与许可原文随 [core 通知](../../core/THIRD_PARTY_NOTICES.txt)、[桌面通知](../../desktop/THIRD_PARTY_RUST_NOTICES.txt) 维护。
+- 初版不做 ICC 转换。解码可用时去除描述并返回可能色偏的标志，拒绝不支持的颜色模式；输出 PNG 保持 PNG（包括透明度），不做可选的 PNG→JPEG 试编码。JPEG 渐进输入可解码，输出由编码器产生 8 位 baseline。Go 只走标准库验证包络、元数据边界和尺寸，不承担解码成本，也不把结构通过当作像素有效。
+- 输入字节数、头部维度/面积与保守的每作业内存估算先于像素分配；平台仍须有总预留和后台任务限制。估算不能替代真机 RSS/PSS 测量。Go Markdown 提取器、实际平台预算与编码性能须另行选型/实测。
+
+见[基础实现与验证记录](../image-attachments-foundation-validation.md)。发布门槛仍以[附件验收场景](../../spec/conformance/attachments.md)为准。
