@@ -562,7 +562,26 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
         .to_string();
         let nodes = reader.app.prepare_local_preview(&request).unwrap();
         let grant = nodes[0].object.as_ref().unwrap();
+        let original_token = reader.token();
+        if snapshot {
+            proxy
+                .control
+                .bare_attachment_401
+                .store(true, Ordering::SeqCst);
+        } else {
+            proxy
+                .control
+                .absent_attachment_once
+                .store(true, Ordering::SeqCst);
+        }
         assert!(reader.app.read_preview_object(grant).is_err());
+        until(&mut || reader.state()["attachments"]["stalled"] == 1);
+        assert_eq!(reader.token(), original_token);
+        assert_eq!(count("attachment_objects"), 0);
+        assert_eq!(
+            count("attachment_observations"),
+            if snapshot { 0 } else { 1 }
+        );
         until(&mut || count("attachment_objects") == 1);
         let nodes = reader.app.prepare_local_preview(&request).unwrap();
         let bytes = reader
@@ -577,7 +596,95 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes)),
             digest
         );
-        assert_eq!(proxy.control.attachment_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(proxy.control.attachment_requests.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            db.query_row(
+                "SELECT present FROM attachment_observations WHERE digest=?1",
+                [&digest],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+
+        if snapshot {
+            writer.sync();
+            let binding = writer.state()["share_session"].clone();
+            let revision = writer.get(&note)["generation"].clone();
+            let state = call(
+                &writer.app,
+                json!({"action":"share_get","profile_id":profile,
+                "share_session": binding,"note_id":note,"expected_generation":revision}),
+            );
+            let share = call(
+                &writer.app,
+                json!({"action":"share_write","profile_id":profile,
+                "share_session":binding,"note_id":note,"operation":"create","request_id":uid(),
+                "expected_version":state["version"], "expected_note_rev":state["note_rev"],
+                "expected_generation":revision, "expires_in":86400}),
+            );
+            let public = reqwest::Url::parse(share["share"]["url"].as_str().unwrap()).unwrap();
+            let response =
+                reqwest::blocking::get(format!("{}{}", service.url, public.path())).unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let markup = response.text().unwrap();
+            assert!(markup.contains("Fixture image"));
+            assert!(
+                !markup.contains(&digest)
+                    && !markup.contains("/v1/attachments/")
+                    && !markup.contains("<img")
+            );
+
+            let other_reader = Client::new();
+            other_reader.login(name, &proxy.url);
+            other_reader.sync();
+            until(&mut || other_reader.state()["sync"]["bootstrap"].is_null());
+            let target = other_reader.profile();
+            let anchor = call(
+                &other_reader.app,
+                json!({"action":"attachment_editor_anchor","profile_id":target}),
+            );
+            let request =
+                json!({"profile_id":target,"selection_revision":anchor["selection_revision"],
+                "id":note,"expected_generation":other_reader.get(&note)["generation"]})
+                .to_string();
+            let nodes = other_reader.app.prepare_local_preview(&request).unwrap();
+            proxy
+                .control
+                .corrupt_attachment_once
+                .store(true, Ordering::SeqCst);
+            assert!(
+                other_reader
+                    .app
+                    .read_preview_object(nodes[0].object.as_ref().unwrap())
+                    .is_err()
+            );
+            call(
+                &other_reader.app,
+                json!({"action":"foreground","active":true}),
+            );
+            until(&mut || other_reader.state()["attachments"]["stalled"] == 1);
+            let private =
+                rusqlite::Connection::open(other_reader.root.0.join(format!("{target}.sqlite")))
+                    .unwrap();
+            assert_eq!(
+                private
+                    .query_row("SELECT count(*) FROM attachment_objects", [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            let requested = proxy.control.attachment_requests.load(Ordering::SeqCst);
+            call(
+                &other_reader.app,
+                json!({"action":"attachment_retry_downloads","profile_id":target}),
+            );
+            thread::sleep(Duration::from_millis(700));
+            assert_eq!(
+                proxy.control.attachment_requests.load(Ordering::SeqCst),
+                requested
+            );
+        }
     }
 }
 
@@ -913,6 +1020,9 @@ struct ProxyControl {
     hold_bootstrap_tail: AtomicBool,
     hold_pull_tail: AtomicBool,
     attachment_requests: AtomicUsize,
+    bare_attachment_401: AtomicBool,
+    absent_attachment_once: AtomicBool,
+    corrupt_attachment_once: AtomicBool,
     status_gate: Mutex<StatusGate>,
     status_cv: Condvar,
     captured: Mutex<Option<Value>>,
@@ -1052,6 +1162,23 @@ fn proxy_request(mut stream: TcpStream, upstream: &str, control: &ProxyControl) 
         return;
     }
     drop(reader);
+    let object_get = method == "GET" && path.starts_with("/v1/attachments/sha256/");
+    if object_get && control.bare_attachment_401.swap(false, Ordering::SeqCst) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
+    if object_get && control.absent_attachment_once.swap(false, Ordering::SeqCst) {
+        let body = br#"{"error":{"code":"NOT_FOUND","retryable":false}}"#;
+        let header = format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.write_all(body);
+        return;
+    }
     if method == "GET"
         && ((path == "/v1/sync/status" && control.hold_status.swap(false, Ordering::SeqCst))
             || (path.starts_with("/v1/sync/bootstrap/")
@@ -1123,6 +1250,16 @@ fn proxy_request(mut stream: TcpStream, upstream: &str, control: &ProxyControl) 
     let Ok(bytes) = response.bytes() else {
         return;
     };
+    let mut bytes = bytes.to_vec();
+    if object_get
+        && status.is_success()
+        && !bytes.is_empty()
+        && control
+            .corrupt_attachment_once
+            .swap(false, Ordering::SeqCst)
+    {
+        bytes[0] ^= 1;
+    }
     if method == "POST"
         && path == "/v1/sync/push"
         && status.is_success()

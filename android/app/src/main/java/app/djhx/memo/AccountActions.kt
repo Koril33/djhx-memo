@@ -50,11 +50,18 @@ internal class AccountActions(
         val target = profileId()
         val anchor = confirmation?.anchor ?: if (gateway is CoreGateway) {
             gateway.obj("attachment_editor_anchor", "profile_id" to target).getString("selection_revision")
-        } else null
+        } else {
+            null
+        }
         if (confirmation != null && confirmation.target != target) return null
-        val result = gateway.obj("import", "profile_id" to target, "source_profile_id" to source,
-            "selection_revision" to anchor, "ids" to confirmation?.ids,
-            "attachments" to if (confirmation == null) "complete" else "text")
+        val result = gateway.obj(
+            "import",
+            "profile_id" to target,
+            "source_profile_id" to source,
+            "selection_revision" to anchor,
+            "ids" to confirmation?.ids,
+            "attachments" to if (confirmation == null) "complete" else "text"
+        )
         message(UiText(R.plurals.import_success, listOf(result.optInt("imported")), result.optInt("imported")))
         refresh()
         val blocked = result.optJSONArray("blocked") ?: return null

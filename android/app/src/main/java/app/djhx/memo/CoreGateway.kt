@@ -72,8 +72,11 @@ class CoreGateway(context: Context) : CoreBridge {
         Dispatchers.IO
     ) {
         try {
-            if (request.optBoolean("note_set")) core.prepareNoteSetExport(request.toString())
-            else core.prepareLocalNoteExport(request.toString())
+            if (request.optBoolean("note_set")) {
+                core.prepareNoteSetExport(request.toString())
+            } else {
+                core.prepareLocalNoteExport(request.toString())
+            }
         } catch (_: uniffi.djhx_memo_core.LocalExportException) {
             throw CoreFailure("EXPORT_FAILED", "")
         }

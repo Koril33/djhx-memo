@@ -78,18 +78,26 @@ internal val LocalAttachmentRendering = compositionLocalOf<AttachmentRendering?>
 
 @Composable
 internal fun rememberPreviewImages(
-    native: CoreGateway?, profileId: String?, id: String?, generation: String?, objectRevision: String?
+    native: CoreGateway?,
+    profileId: String?,
+    id: String?,
+    generation: String?,
+    objectRevision: String?
 ): List<LocalPreviewNode> {
-    var images by remember(native, profileId, id, generation, objectRevision) { mutableStateOf(emptyList<LocalPreviewNode>()) }
+    var images by remember(native, profileId, id, generation, objectRevision) {
+        mutableStateOf(emptyList<LocalPreviewNode>())
+    }
     LaunchedEffect(native, profileId, id, generation, objectRevision) {
-        if (native != null && profileId != null && id != null && generation != null) {
-            try {
-                images = native.previewImages(profileId, id, generation)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // Stale or invalid snapshots cannot grant image access.
-            }
+        val gateway = native ?: return@LaunchedEffect
+        val profile = profileId ?: return@LaunchedEffect
+        val note = id ?: return@LaunchedEffect
+        val saved = generation ?: return@LaunchedEffect
+        try {
+            images = gateway.previewImages(profile, note, saved)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Stale or invalid snapshots cannot grant image access.
         }
     }
     val current = images

@@ -37,3 +37,4 @@ test -f "$RECOVERY/restored-001/restore.ready"
 
 - 停服并留存 schema 2 备份后，运行 `memo-server attachments-index --db <库> --epoch-file <epoch>` 追加迁移并补建现有笔记索引。核对 `incomplete=0`。
 - Linux 使用 `serve --attachments-dir <绝对私有目录> --attachments-users <逗号分隔账号UUID>` 开放名单内读取。添加 `--attachments-uploads` 才开放上传。正式监听保持回环并经受信代理提供 HTTPS。暂停上传或关闭能力时，保留配对库、对象文件与成套归档。
+- [Nginx 样例](../server/deploy/nginx.conf) 为附件路径设置 3 MiB 请求体限制，关闭请求和响应缓冲，并保留 Go 的 60 秒上传总期限。Nginx 的 `client_body_timeout` 限制相邻读取间隔。上线前分别验证代理拦截、应用期限和正文/SSE 不受附件限制影响。

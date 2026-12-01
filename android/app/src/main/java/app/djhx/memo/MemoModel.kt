@@ -420,8 +420,9 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         action {
             val native = gateway as? CoreGateway ?: return@action
             val request = operation.request
-            if (!imageEditorMatches(operation.revision) || currentProfileId() != request.optString("profile_id") ||
-                pending || !operation.matchesSavedNote(selected)) {
+            val sameProfile = currentProfileId() == request.optString("profile_id")
+            val stillSaved = !pending && operation.matchesSavedNote(selected)
+            if (!sameProfile || !stillSaved || !imageEditorMatches(operation.revision)) {
                 reportText(R.string.image_position_failed)
                 return@action
             }
@@ -474,7 +475,8 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         val profileId = currentProfileId()
         action {
             val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
-            if (revision != captured || !currentEditor || compositionActive || profileId != currentProfileId()) return@action
+            val sameEditor = currentEditor && revision == captured
+            if (!sameEditor || compositionActive || profileId != currentProfileId()) return@action
             val request = anchor.put("profile_id", profileId).put("content", source)
                 .put("id", saved?.optString("id") ?: JSONObject.NULL)
                 .put("expected_generation", saved?.optString("generation") ?: JSONObject.NULL).put("text_only", false)
@@ -1156,8 +1158,12 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
                 val profileId = currentProfileId()
                 val native = imageGateway
                 if (native == null) {
-                    gateway.obj("export", "profile_id" to profileId,
-                        "include_deleted" to trash, "deleted_only" to trash).also { pendingExport = it }
+                    gateway.obj(
+                        "export",
+                        "profile_id" to profileId,
+                        "include_deleted" to trash,
+                        "deleted_only" to trash
+                    ).also { pendingExport = it }
                 } else {
                     val request = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
                         .put("profile_id", profileId).put("note_set", true).put("include_deleted", trash)

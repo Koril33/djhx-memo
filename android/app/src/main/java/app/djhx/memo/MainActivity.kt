@@ -644,8 +644,12 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             onDismissRequest = { model.finishImageCopy(false) },
             title = { Text(stringResource(R.string.image_copy_incomplete)) },
             text = { Text(stringResource(R.string.image_copy_help, confirmation.ids.length(), confirmation.missing)) },
-            confirmButton = { TextButton(onClick = { model.finishImageCopy(true) }) { Text(stringResource(R.string.image_copy_text)) } },
-            dismissButton = { TextButton(onClick = { model.finishImageCopy(false) }) { Text(stringResource(R.string.skip_import)) } }
+            confirmButton = {
+                TextButton(onClick = { model.finishImageCopy(true) }) { Text(stringResource(R.string.image_copy_text)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.finishImageCopy(false) }) { Text(stringResource(R.string.skip_import)) }
+            }
         )
     }
     model.imageExportConfirmation?.let { confirmation ->
@@ -1314,8 +1318,14 @@ private fun StatusDetails(model: MemoModel, onSpace: () -> Unit, onClose: () -> 
                         style = MaterialTheme.typography.bodySmall
                     )
                     model.state.optJSONObject("attachments")?.let { images ->
-                        Text(stringResource(R.string.attachment_queue, images.optInt("uploads"),
-                            images.optInt("downloads"), images.optInt("stalled")))
+                        Text(
+                            stringResource(
+                                R.string.attachment_queue,
+                                images.optInt("uploads"),
+                                images.optInt("downloads"),
+                                images.optInt("stalled")
+                            )
+                        )
                         if (images.optBoolean("insert") && images.optInt("downloads") > 0) {
                             TextButton(onClick = model::retryAttachmentDownloads, enabled = !model.busy) {
                                 Text(stringResource(R.string.attachment_retry_downloads))
