@@ -4,6 +4,8 @@
 
 文中账号、读取组及目标主机均需按自己的部署填写；公共脚本不再默认使用维护者登录账号。既有部署升级脚本前先补显式 `DJHX_BACKUP_HOST` 配置。
 
+**生产现状：**本文的 SQLite-only 流程适用于旧恢复点。0.2.10 试点绑定附件根后，云端已改用停写成套备份，文件名、解密后载荷和恢复命令均不同。下述旧拉取任务不会接收新恢复点；切换情况与未通过的异地门槛见[生产双账号试点](releases/0.2.10-production-pilot.md)。
+
 ## 数据与密钥
 
 云端 [备份脚本](../server/deploy/backup-cloud.sh) 由 `djhx-memo` 运行，使用现有 `memo-server backup` 的 SQLite 一致快照，再运行 `memo-server check`。临时明文及 SQLite 附属文件仅放 `/var/lib/djhx-memo/backups/.job.*`，目录 0700；完成后删除。普通退出、失败及 SIGINT/SIGTERM 会清理临时目录，突然断电或 SIGKILL 无法保证执行清理，应在确认没有备份任务运行后人工检查遗留 `.job.*`。文件删除不代表 SSD 上已被安全擦除。

@@ -1,0 +1,29 @@
+[Unit]
+Description=djhx-memo offline paired encrypted backup (brief service interruption)
+
+[Service]
+Type=oneshot
+User=djhx-memo
+Group=djhx-memo
+UMask=0077
+# Root-only marker: restore the service on any exit, but never start an
+# instance which an operator had already stopped before the backup began.
+ExecStartPre=+/bin/sh -ec '/usr/bin/systemctl is-active --quiet djhx-memo.service; /usr/bin/touch /run/djhx-memo-paired-backup.resume; /usr/bin/systemctl stop djhx-memo.service'
+ExecStart=/usr/local/libexec/djhx-memo-paired-backup
+ExecStopPost=+/bin/sh -ec 'if test -f /run/djhx-memo-paired-backup.resume; then /usr/bin/systemctl start djhx-memo.service; /usr/bin/rm /run/djhx-memo-paired-backup.resume; fi'
+TimeoutStartSec=15min
+TimeoutStopSec=90s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/djhx-memo/db /var/lib/djhx-memo/runtime/epoch.lock /var/lib/djhx-memo/attachments/.attachment-lab.lock /var/lib/djhx-memo/backups /var/lib/djhx-memo-export
