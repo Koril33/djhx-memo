@@ -23,6 +23,25 @@ func TestExplicitAccountScopes(t *testing.T) {
 	}
 }
 
+func TestAllAttachmentUsersDoNotEnableUploads(t *testing.T) {
+	store, cfg, user, _, _, _, _ := labStore(t)
+	cfg.AttachmentsDir = filepath.Join(t.TempDir(), "objects")
+	cfg.AttachmentsUsers = []string{"all"}
+	env := attachEnv(t, store, cfg)
+	limits := env.imageRequest("GET", "/v1/attachments/limits", user.Token, cfg.Epoch, "", nil)
+	assertImageStatus(t, limits, 200)
+	if !bytes.Contains(limits.body, []byte(`"uploads_enabled":false`)) {
+		t.Fatal("scope enabled uploads")
+	}
+	png, _ := attachmentExamples(t)
+	path, _ := imagePath(png)
+	put := env.imageRequest("PUT", path, user.Token, cfg.Epoch, "image/png", png)
+	assertImageStatus(t, put, 503)
+	if !bytes.Contains(put.body, []byte("ATTACHMENTS_DISABLED")) {
+		t.Fatal("unexpected pause response")
+	}
+}
+
 func TestAllAccountScopeIncludesRegistrationsWithoutSharingObjects(t *testing.T) {
 	store, cfg, existing, _, _, _, _ := labStore(t)
 	cfg.AttachmentsDir = filepath.Join(t.TempDir(), "objects")
