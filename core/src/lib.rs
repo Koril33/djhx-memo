@@ -485,9 +485,13 @@ impl Engine {
         }
         if action == "foreground" {
             let active = request["active"].as_bool().unwrap_or(true);
-            self.foreground.store(active, Ordering::SeqCst);
+            let previously_active = self.foreground.swap(active, Ordering::SeqCst);
             let profile = self.profile(&json!({}))?;
             if active {
+                if !previously_active && profile.kind == "account" && !profile.read_only {
+                    let db = db::open(&self.path(&profile))?;
+                    attachments::resume_attachment_downloads(&db)?;
+                }
                 self.wake_attachments();
                 self.changed(&profile);
             }

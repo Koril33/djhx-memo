@@ -210,6 +210,11 @@ describe('bilingual UI contract', () => {
       noteCountSuffix: [' (1 note)', ' (0 notes)', ' (2 notes)'],
       importCount: ['Copy 1 local note to', 'Copy 0 local notes to', 'Copy 2 local notes to'],
       importSubmit: ['Import 1 local note', 'Import 0 local notes', 'Import 2 local notes'],
+      leaveImagesHelp: [
+        '1 image has no confirmed cloud copy. Export notes including Trash, or continue and keep the image on this device.',
+        '0 images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.',
+        '2 images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.',
+      ],
     } satisfies Record<CountMessageKey, [string, string, string]>;
     const countKeys = Object.entries(messages)
       .filter(([, value]) => value.en.includes('{count}'))

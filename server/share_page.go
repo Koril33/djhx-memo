@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,12 @@ import (
 const shareCSS = `html{color-scheme:light dark;font:100%/1.65 system-ui,sans-serif}body{max-width:48rem;margin:2rem auto;padding:0 1.25rem;overflow-wrap:anywhere}pre{overflow:auto;background:color-mix(in srgb,Canvas 90%,CanvasText);padding:1em}footer{margin-top:2rem;border-top:1px solid GrayText;padding-top:1rem}table{border-collapse:collapse}td,th{border:1px solid GrayText;padding:.3rem .6rem}`
 const shareOutputLimit = 8 << 20
 const shareMarkdownMarkers = 64 << 10
+
+var privateShareAttachment = regexp.MustCompile(`(?i)djhx:attachment/sha256/[0-9a-f]{64}(\?[a-z0-9-]+=[a-z0-9._~-]*(&[a-z0-9-]+=[a-z0-9._~-]*)*)?`)
+
+func redactShareAttachments(source string) string {
+	return privateShareAttachment.ReplaceAllString(source, "[…]")
+}
 
 var shareCSP = func() string {
 	digest := sha256.Sum256([]byte(shareCSS))
@@ -118,9 +125,15 @@ func publicSharePage(source, lang string) []byte {
 		return nil
 	}
 	var body template.HTML
+	var title string
 	if shareComplexityExceeded(source) {
-		// Bound worst-case AST allocation while preserving every source byte as text.
-		body = template.HTML("<pre>" + template.HTMLEscapeString(source) + "</pre>")
+		title = "Untitled"
+		message := "This note is too complex to preview."
+		if lang == "zh-CN" {
+			title = "无标题"
+			message = "这条笔记的正文结构超出了预览上限。"
+		}
+		body = template.HTML("<p>" + template.HTMLEscapeString(message) + "</p>")
 	} else {
 		var raw shareOutput
 		if shareMarkdown.Convert([]byte(source), &raw) != nil || raw.exceeded {
@@ -131,8 +144,8 @@ func publicSharePage(source, lang string) []byte {
 			return nil
 		}
 		body = safe
+		title = shareBodyTitle(safe)
 	}
-	title := noteTitle(source)
 	footer := "Shared by a user. The content does not represent DJHX Memo."
 	if lang == "zh-CN" {
 		footer = "这是一条用户分享的笔记，内容不代表 DJHX Memo。"
@@ -147,6 +160,28 @@ func publicSharePage(source, lang string) []byte {
 		return nil
 	}
 	return page.Bytes()
+}
+
+func shareBodyTitle(body template.HTML) string {
+	tokens := html.NewTokenizer(strings.NewReader(string(body)))
+	var line strings.Builder
+	for {
+		switch tokens.Next() {
+		case html.ErrorToken:
+			return noteTitle(line.String())
+		case html.TextToken:
+			line.Write(tokens.Text())
+		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
+			tag, _ := tokens.TagName()
+			switch string(tag) {
+			case "br", "p", "pre", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th":
+				if strings.TrimSpace(line.String()) != "" {
+					return noteTitle(line.String())
+				}
+				line.Reset()
+			}
+		}
+	}
 }
 
 func shareComplexityExceeded(source string) bool {
@@ -177,7 +212,7 @@ func safeShareHTML(src io.Reader) (template.HTML, error) {
 			}
 			return template.HTML(out.String()), nil
 		case html.TextToken:
-			template.HTMLEscape(&out, tokens.Text())
+			template.HTMLEscape(&out, []byte(redactShareAttachments(string(tokens.Text()))))
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tag := tokens.Token()
 			switch tag.Data {
@@ -192,7 +227,8 @@ func safeShareHTML(src io.Reader) (template.HTML, error) {
 			case "a":
 				href := htmlAttr(tag, "href")
 				_, _ = out.Write([]byte("<a"))
-				if target, err := url.Parse(href); err == nil && target.User == nil && target.Hostname() != "" &&
+				if target, err := url.Parse(href); err == nil && !privateShareAttachment.MatchString(href) &&
+					target.User == nil && target.Hostname() != "" &&
 					(target.Scheme == "http" || target.Scheme == "https") {
 					_, _ = out.Write([]byte(` href="`))
 					template.HTMLEscape(&out, []byte(target.String()))
@@ -200,7 +236,7 @@ func safeShareHTML(src io.Reader) (template.HTML, error) {
 				}
 				_, _ = out.Write([]byte(">"))
 			case "img":
-				template.HTMLEscape(&out, []byte(htmlAttr(tag, "alt")))
+				template.HTMLEscape(&out, []byte(redactShareAttachments(htmlAttr(tag, "alt"))))
 			case "input":
 				if htmlAttr(tag, "type") == "checkbox" {
 					_, _ = out.Write([]byte(`<input type="checkbox" disabled`))

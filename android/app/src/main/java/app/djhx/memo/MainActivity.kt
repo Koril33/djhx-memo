@@ -639,6 +639,25 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             }
         }
     }
+    model.leaveImages?.let { confirmation ->
+        MemoAlertDialog(
+            onDismissRequest = { model.finishLeaveImages(false) },
+            title = { Text(stringResource(R.string.leave_images_title)) },
+            text = { Text(stringResource(R.string.leave_images_help, confirmation.count)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val source = model.finishLeaveImages(false)
+                    if (source != null) scope.launch {
+                        model.export(source)?.let { exporter.launch(it.getString("filename")) }
+                    }
+                }) { Text(stringResource(R.string.export_zip)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.finishLeaveImages(false) }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { model.finishLeaveImages(true) }) { Text(stringResource(R.string.leave_images_continue)) }
+            }
+        )
+    }
     model.imageCopyConfirmation?.let { confirmation ->
         MemoAlertDialog(
             onDismissRequest = { model.finishImageCopy(false) },

@@ -76,8 +76,8 @@
 - 公开路径只有 `GET /s/{token}` 和 `HEAD /s/{token}`。只接受大小写敏感、未转义的 12 位 token 路径，无尾斜杠和查询参数。其它方法对合规路径返回 `405` 和 `Allow: GET, HEAD`。HEAD 使用 GET 的授权、限流和安全响应头，省略响应体和仅由渲染确定的头。HEAD 可跳过渲染，因此 GET 在渲染阶段遇到的繁忙和超时不适用于 HEAD。
 - 公开路由先做 TLS 和资源闸门检查，独立于设备认证分发，忽略 Cookie 和 Authorization，保持默认无 CORS。格式错误不访问数据库。缺失、撤销、到期、旧 epoch、已删除和未启用均使用相同的通用 404 状态和页面。404 不区分失败原因，允许格式校验与索引查询的耗时不同。
 - 公开读取通过 token 与笔记的联合主键查询，只获取用于页面的当前正文。检查启用范围、当前 epoch、到期时间及 `deleted/purged`。公开 handler 不写库，也不读取设备、账号资料、变化历史或恢复空间。读取与渲染之间不得持有 SQLite 事务或连接。
-- HTML 使用 CommonMark 和 GFM 的表格、删除线、任务列表、自动链接子集。任务复选框只读。原始 HTML 按文本转义，渲染结果经过标签和属性白名单，模板对所有纯文本字段做上下文转义。外部导航只允许绝对 HTTP(S) URL，并加 `rel="noopener noreferrer nofollow"`。禁用外部图片自动加载、脚本、嵌入文档、表单及第三方资源，Markdown 图片显示替代文字。超过 Markdown 结构复杂度上限时把完整正文转义后显示为预格式纯文本。公开页面组件不依赖桌面 WebView 或 `web/` 应用。
-- 页面提供阅读正文与固定的用户内容提示。标题沿用 [v1 派生标题](product-v1.md#4-编辑展示与-markdown)的首个非空行、移除行首标题标记、最多 80 个 Unicode 码点规则。无标题用本地化固定文案。界面文案根据 `Accept-Language` 选择简体中文或英文并设置 `Content-Language`，回退英文。正文不翻译。首版不输出分享预览元数据、作者身份或更新时间。
+- HTML 使用 CommonMark 和 GFM 的表格、删除线、任务列表、自动链接子集。任务复选框只读。原始 HTML 按文本转义，渲染结果经过标签和属性白名单，模板对所有纯文本字段做上下文转义。外部导航只允许绝对 HTTP(S) URL，并加 `rel="noopener noreferrer nofollow"`。禁用外部图片自动加载、脚本、嵌入文档、表单及第三方资源，Markdown 图片显示替代文字。公开内容屏蔽规范私有附件 URI、摘要及 URI 参数。超过 Markdown 结构复杂度上限时显示本地化的不可预览提示，隐藏原文和派生标题。公开页面组件不依赖桌面 WebView 或 `web/` 应用。
+- 页面提供阅读正文与固定的用户内容提示。标题取安全正文的首个非空可阅读行，最多 80 个 Unicode 码点。无标题用本地化固定文案。界面文案根据 `Accept-Language` 选择简体中文或英文并设置 `Content-Language`，回退英文。正文不翻译。首版不输出分享预览元数据、作者身份或更新时间。
 - 成功与错误均使用 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff` 和 `X-Robots-Tag: noindex, nofollow, noarchive`。HTML 为 `text/html; charset=utf-8`，CSP 至少包含 `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`，内联静态样式仅按哈希放行。首版不生成 ETag、304 或渲染缓存；代理同时关闭缓存。分享页不进入站点地图或官网导航。robots.txt 不以阻拦抓取代替 noindex，第三方抓取、索引及预览服务不受本服务控制。 [HTTP 缓存](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5) · [Google 的 noindex 说明](https://developers.google.com/search/docs/crawling-indexing/block-indexing)
 
 ## 6. Core 与三端交互

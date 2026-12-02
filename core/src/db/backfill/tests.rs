@@ -110,6 +110,38 @@ fn migration_keeps_the_old_index_and_refuses_an_incomplete_named_backup() {
 }
 
 #[test]
+fn migration_refuses_an_orphaned_backup_wal() {
+    let (path, db) = fixture();
+    drop(db);
+    let backup = path.with_extension("before-v6.sqlite");
+    let wal = path.with_extension("before-v6.sqlite-wal");
+    std::fs::write(&wal, b"synthetic orphaned journal").unwrap();
+    let error = open(&path).unwrap_err();
+    assert_eq!(error.code, "LOCAL_STORAGE_FAILED");
+    assert!(!backup.exists());
+    assert!(wal.is_file());
+    let old = open_at_version(&path, 5).unwrap();
+    assert_eq!(
+        old.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        5
+    );
+    drop(old);
+
+    std::fs::remove_file(&wal).unwrap();
+    let upgraded = open(&path).unwrap();
+    let saved = Connection::open(&backup).unwrap();
+    let mode: String = saved
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    assert!(!wal.exists());
+    drop(saved);
+    drop(upgraded);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn migration_projects_bounded_bytes_and_reopens_without_advancing_on_failure() {
     let (path, mut old) = fixture();
     let digest = "39abcdef".repeat(8);

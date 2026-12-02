@@ -854,10 +854,13 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     /** 打开全局搜索命中：必要时先切空间，取全文后进入编辑器并注入查询供查找条定位首个命中。 */
-    fun openSearchHit(hit: JSONObject) = action {
-        if (!flush()) return@action
+    fun openSearchHit(hit: JSONObject) = action { openSearchResult(hit, searchQuery) }
+
+    private suspend fun openSearchResult(hit: JSONObject, term: String, confirmed: Boolean = false) {
+        if (!flush()) return
         val profileId = hit.optString("profile_id")
         if (profileId.isNotEmpty() && profileId != currentProfileId()) {
+            if (!confirmed && !confirmLeaveImages { openSearchResult(hit, term, true) }) return
             gateway.call("switch", "profile_id" to profileId)
             state = gateway.obj("state")
         }
@@ -870,7 +873,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         largeNoteNotified = false
         noteLargeNoteIfNeeded()
         refreshOutline()
-        findQuery = searchQuery
+        findQuery = term
         findOpen = true
         loadNotes()
     }
@@ -1025,11 +1028,42 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         refreshAll()
     }
 
-    fun switchProfile(profile: String) = action {
-        if (!flush()) return@action
-        gateway.call("switch", "profile_id" to profile)
-        clearSelection()
-        refreshAll()
+    internal data class LeaveImages(val source: String, val count: Int, val continueLeaving: suspend () -> Unit)
+
+    internal var leaveImages by mutableStateOf<LeaveImages?>(null)
+        private set
+
+    private suspend fun confirmLeaveImages(proceed: suspend () -> Unit): Boolean {
+        val source = currentProfileId()
+        if (state.optJSONObject("profile")?.optString("kind") != "account") return true
+        val current = gateway.obj("state")
+        if (current.optJSONObject("profile")?.optString("id") != source || currentProfileId() != source) return false
+        val count = current.optJSONObject("attachments")?.optInt("local_only") ?: 0
+        if (count == 0) return true
+        leaveImages = LeaveImages(source, count, proceed)
+        return false
+    }
+
+    private suspend fun leaveSpace(target: String?, confirmed: Boolean, source: String = currentProfileId()) {
+        if (!flush() || source != currentProfileId() || target == source) return
+        if (!confirmed && !confirmLeaveImages { leaveSpace(target, true, source) }) return
+        if (target == null) {
+            accounts.logout(source)
+        } else {
+            gateway.call("switch", "profile_id" to target)
+            clearSelection()
+            refreshAll()
+        }
+    }
+
+    fun switchProfile(profile: String) = action { leaveSpace(profile, false) }
+
+    internal fun finishLeaveImages(continueLeaving: Boolean): String? {
+        val context = leaveImages ?: return null
+        leaveImages = null
+        if (currentProfileId() != context.source) return null
+        if (continueLeaving) action { context.continueLeaving() }
+        return context.source
     }
 
     private val accounts =
@@ -1073,7 +1107,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         refreshAll()
     }
 
-    fun logout() = action { accounts.logout() }
+    fun logout() = action { leaveSpace(null, false) }
 
     /**
      * 设备列表读取独立于全局 action/busy：进入页面立即可用，请求状态只作用于设备区域。
@@ -1150,24 +1184,27 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         revokeError = false
     }
 
-    suspend fun export(): JSONObject? {
+    suspend fun export(allFrom: String? = null): JSONObject? {
         if (busy || updateLocked || exportActive) return null
         busy = true
         return try {
             if (flush()) {
                 val profileId = currentProfileId()
+                if (allFrom != null && profileId != allFrom) return null
+                val includeDeleted = trash || allFrom != null
+                val deletedOnly = trash && allFrom == null
                 val native = imageGateway
                 if (native == null) {
                     gateway.obj(
                         "export",
                         "profile_id" to profileId,
-                        "include_deleted" to trash,
-                        "deleted_only" to trash
+                        "include_deleted" to includeDeleted,
+                        "deleted_only" to deletedOnly
                     ).also { pendingExport = it }
                 } else {
                     val request = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
-                        .put("profile_id", profileId).put("note_set", true).put("include_deleted", trash)
-                        .put("deleted_only", trash).put("text_only", false)
+                        .put("profile_id", profileId).put("note_set", true).put("include_deleted", includeDeleted)
+                        .put("deleted_only", deletedOnly).put("text_only", false)
                     prepareNativeExport(native, request)
                     null
                 }

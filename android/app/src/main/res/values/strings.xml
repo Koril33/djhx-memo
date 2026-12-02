@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="image_copy_incomplete">Some notes could not be copied</string>
+    <string name="leave_images_title">Images are waiting to upload</string>
+    <string name="leave_images_help">%1$d images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.</string>
+    <string name="leave_images_continue">Continue leaving</string>
     <string name="image_copy_help">%1$d notes could not be copied in full. %2$d images were identified as unavailable. Retry later or copy the Markdown only.</string>
     <string name="image_copy_text">Copy text only</string>
     <string name="attachment_queue">Images: %1$d to upload, %2$d to download, %3$d awaiting retry or attention</string>

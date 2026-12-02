@@ -840,10 +840,42 @@
     documentKey++;
     await refreshNotes();
   }
-  async function switchProfile(id: string): Promise<void> {
+  let leaveImages: { profile: string; count: number; continueLeaving: () => Promise<unknown> } | null = null;
+
+  async function confirmLeaveImages(continueLeaving: () => Promise<unknown>): Promise<boolean> {
+    const profile = state?.profile;
+    if (profile?.kind !== 'account') return true;
+    const current = await call<typeof state>({ action: 'state' });
+    if (current?.profile.id !== profile.id || state?.profile.id !== profile.id) return false;
+    const count = current.attachments?.local_only ?? 0;
+    if (count === 0) return true;
+    leaveImages = { profile: profile.id, count, continueLeaving };
+    return false;
+  }
+
+  async function resolveLeaveImages(exportFirst: boolean): Promise<void> {
+    const confirmation = leaveImages;
+    leaveImages = null;
+    if (!confirmation || state?.profile.id !== confirmation.profile) return;
+    if (exportFirst) {
+      const path = await native<string | null>('export_notes', {
+        profileId: confirmation.profile, includeDeleted: true, deletedOnly: false,
+      });
+      if (path) notify('exported', { path });
+    } else {
+      await confirmation.continueLeaving();
+    }
+  }
+
+  async function switchProfile(
+    id: string,
+    confirmed = false,
+    resume = (): Promise<unknown> => switchProfile(id, true),
+  ): Promise<boolean> {
     setListVisible(true);
-    if (state?.profile.id === id) return;
+    if (state?.profile.id === id) return true;
     await editor.flush();
+    if (!confirmed && !await confirmLeaveImages(resume)) return false;
     stateRequestCounter++;
     await call({ action: 'switch', profile_id: id });
     await editor.open(null);
@@ -858,6 +890,7 @@
     state = null;
     await refreshState(true);
     notify('profileSwitched');
+    return state?.profile.id === id;
   }
   async function authenticate(): Promise<void> {
     const submittedMode = authMode;
@@ -946,10 +979,12 @@
     await refreshState(true);
     notify('imported', { count: result.imported });
   }
-  async function logout(): Promise<void> {
+  async function logout(confirmed = false, profile = state?.profile.id): Promise<void> {
     await editor.flush();
+    if (!profile || profile !== state?.profile.id) return;
+    if (!confirmed && !await confirmLeaveImages(() => logout(true, profile))) return;
     stateRequestCounter++;
-    const result = await call<{ remote_revoked: boolean }>({ action: 'logout' });
+    const result = await call<{ remote_revoked: boolean }>({ action: 'logout', profile_id: profile });
     await editor.open(null);
     enterWelcome();
     documentKey++;
@@ -1446,26 +1481,26 @@
     findApi?.open();
   }
   async function openGlobalSearchHit(hit: SearchHit, term: string): Promise<void> {
-    await run(async () => {
-      if (mode === 'preview') setEditorMode('source', false);
-      if (state?.profile.id !== hit.profile_id) {
-        await switchProfile(hit.profile_id);
-      }
-      await editor.flush();
-      const note = await call<Note>({
-        action: 'get',
-        profile_id: hit.profile_id,
-        id: hit.note_id,
-      });
-      await editor.open(note);
-      enterNote();
-      pendingFindQuery = term;
-      documentKey++;
-      trash = hit.deleted;
-      clearListActions();
-      await refreshNotes();
-      notice = null;
+    await run(() => openSearchResult(hit, term));
+  }
+  async function openSearchResult(hit: SearchHit, term: string, confirmed = false): Promise<void> {
+    if (state?.profile.id !== hit.profile_id
+      && !await switchProfile(hit.profile_id, confirmed, () => openSearchResult(hit, term, true))) return;
+    if (mode === 'preview') setEditorMode('source', false);
+    await editor.flush();
+    const note = await call<Note>({
+      action: 'get',
+      profile_id: hit.profile_id,
+      id: hit.note_id,
     });
+    await editor.open(note);
+    enterNote();
+    pendingFindQuery = term;
+    documentKey++;
+    trash = hit.deleted;
+    clearListActions();
+    await refreshNotes();
+    notice = null;
   }
 
   onMount(() => {
@@ -2473,7 +2508,7 @@
             {#each state?.profiles ?? [] as profile (profile.id)}<button
                 class:profile-selected={state?.profile.id === profile.id}
                 disabled={busy}
-                on:click={() => run(() => switchProfile(profile.id))}
+                on:click={() => run(async () => { await switchProfile(profile.id); })}
                 ><Icon
                   name={profile.kind === 'local'
                     ? 'file-text'
@@ -2815,6 +2850,21 @@
         >
       </div>
       {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
+    </div>
+  </div>
+{/if}
+
+{#if leaveImages}
+  <div class="modal-backdrop" role="presentation">
+    <div class="import-dialog" use:modal={() => { leaveImages = null; }} role="dialog" aria-modal="true"
+      aria-labelledby="leave-images-heading" tabindex="-1">
+      <h2 id="leave-images-heading">{t('leaveImagesTitle')}</h2>
+      <p>{t('leaveImagesHelp', { count: leaveImages.count })}</p>
+      <div class="dialog-actions">
+        <button class="secondary-button" on:click={() => { leaveImages = null; }}>{t('cancel')}</button>
+        <button class="secondary-button" on:click={() => run(() => resolveLeaveImages(false))}>{t('leaveImagesContinue')}</button>
+        <button class="primary-button" on:click={() => run(() => resolveLeaveImages(true))}>{t('exportNotes')}</button>
+      </div>
     </div>
   </div>
 {/if}

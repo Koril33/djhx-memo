@@ -361,6 +361,30 @@ impl Engine {
                 included.insert(digest.as_str(), path);
             }
             if !text_only && !outcome.missing.is_empty() {
+                if source_kind == "account" {
+                    let (_guard, selected) = self
+                        .check_image_selection(profile, selection)
+                        .map_err(|_| Invalid)?;
+                    let mut db = db::open(&self.path(&selected)).map_err(|_| Failed)?;
+                    let tx = db
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .map_err(|_| Failed)?;
+                    if super::enabled(&tx).map_err(|_| Failed)? {
+                        let mut queued = 0;
+                        for digest in &outcome.missing {
+                            if super::enqueue_download(&tx, digest.trim_start_matches("sha256:"))
+                                .map_err(|_| Failed)?
+                            {
+                                queued += 1;
+                                if queued == 64 {
+                                    break;
+                                }
+                            }
+                        }
+                        tx.commit().map_err(|_| Failed)?;
+                        self.wake_attachments();
+                    }
+                }
                 return Ok(outcome);
             }
             let mut metadata = Vec::with_capacity(notes.len());

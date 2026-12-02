@@ -936,6 +936,9 @@ export const messages = {
   imageCopyText: { 'zh-CN': '仅复制文字', en: 'Copy text only' },
   attachmentTransfers: { 'zh-CN': '图片传输', en: 'Image transfers' },
   attachmentQueue: { 'zh-CN': '{uploads} 待上传，{downloads} 待下载，{stalled} 项等待重试或处理', en: '{uploads} to upload, {downloads} to download, {stalled} awaiting retry or attention' },
+  leaveImagesTitle: { 'zh-CN': '有图片等待上传', en: 'Images are waiting to upload' },
+  leaveImagesHelp: { 'zh-CN': '有 {count} 张图片尚未确认云端副本。可先导出含回收站的笔记，或继续并将图片保留在此设备。', en: '{count} images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.' },
+  leaveImagesContinue: { 'zh-CN': '继续离开', en: 'Continue leaving' },
   attachmentRetry: { 'zh-CN': '重试图片下载', en: 'Retry image downloads' },
   attachmentUnavailable: { 'zh-CN': '图片暂不可用', en: 'Image unavailable' },
   attachmentReadFailed: { 'zh-CN': '无法读取所选图片。', en: 'Could not read the selected image.' },
@@ -1179,6 +1182,7 @@ export const englishSingularMessages = {
   noteCountSuffix: ' ({count} note)',
   importCount: 'Copy {count} local note to',
   importSubmit: 'Import {count} local note',
+  leaveImagesHelp: '{count} image has no confirmed cloud copy. Export notes including Trash, or continue and keep the image on this device.',
 } as const satisfies Record<CountMessageKey, string>;
 const englishPluralRules = new Intl.PluralRules('en');
 export function createTranslator(language: Language): Translator {

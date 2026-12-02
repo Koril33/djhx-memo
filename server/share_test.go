@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -138,17 +139,12 @@ func TestShareHTTPIsolationAndLiveContent(t *testing.T) {
 	}
 }
 
-func TestCombinedSchemaFiveUpgradeRollbackAndRetry(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "schema-two.db")
-	open := func() *sql.DB {
-		t.Helper()
-		db, err := sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return db
+func newSchemaTwoFixture(t *testing.T, path string) (*sql.DB, string, string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	db := open()
 	exec := func(statement string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(statement, args...); err != nil {
@@ -168,6 +164,21 @@ func TestCombinedSchemaFiveUpgradeRollbackAndRetry(t *testing.T) {
 	user, id := uuid(), uuid()
 	exec("INSERT INTO users VALUES (?,?,?,?)", user, "migration_share", "fixture", stamp(time.Now()))
 	exec("INSERT INTO notes VALUES (?,?,?,?,?,?,?,?,NULL,0)", user, id, "preserve me", false, 1, 1, stamp(time.Now()), stamp(time.Now()))
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return db, user, id
+}
+
+func TestCombinedSchemaFiveUpgradeRollbackAndRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "schema-two.db")
+	db, user, id := newSchemaTwoFixture(t, path)
+	exec := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// 003 commits independently. The first statement of 004 succeeds and the
 	// second fails inside the same transaction as the first.
 	exec("CREATE TABLE note_share_states (fixture TEXT)")
@@ -178,7 +189,10 @@ func TestCombinedSchemaFiveUpgradeRollbackAndRetry(t *testing.T) {
 		_ = s.Close()
 		t.Fatal("injected schema-four migration unexpectedly succeeded")
 	}
-	db = open()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var version, issued int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
 		t.Fatal("failed migration did not leave the committed attachment schema")
@@ -208,6 +222,44 @@ func TestCombinedSchemaFiveUpgradeRollbackAndRetry(t *testing.T) {
 	}
 	if note, err := scanNote(s.db.QueryRow("SELECT "+noteColumns+" FROM notes WHERE user_id=? AND id=?", user, id)); err != nil || note.Content != "preserve me" {
 		t.Fatal("schema-two note was not preserved after retry")
+	}
+}
+
+func TestMaintenanceCopiesSchemaTwoWithoutMigrating(t *testing.T) {
+	dir := t.TempDir()
+	source, output := filepath.Join(dir, "source.db"), filepath.Join(dir, "backup.db")
+	db, user, id := newSchemaTwoFixture(t, source)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenForMaintenance(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	if err := store.IntegrityCheck(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Backup(ctx, output); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := OpenForMaintenance(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.Close()
+	for _, opened := range []*Store{store, backup} {
+		if err := opened.validateMigrations(2); err != nil {
+			t.Fatal(err)
+		}
+		var version int
+		if err := opened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+			t.Fatalf("maintenance changed schema: %d %v", version, err)
+		}
+		if note, err := scanNote(opened.db.QueryRow("SELECT "+noteColumns+" FROM notes WHERE user_id=? AND id=?", user, id)); err != nil || note.Content != "preserve me" {
+			t.Fatal("maintenance did not preserve the baseline note")
+		}
 	}
 }
 
@@ -256,8 +308,36 @@ func TestShareMarkdownSafetyAndComplexity(t *testing.T) {
 		}
 	}
 	complex := strings.Repeat("<", maxContent)
-	if page = string(publicSharePage(complex, "zh-CN")); len(page) > shareOutputLimit || !strings.Contains(page, "<pre>&lt;&lt;") {
-		t.Fatal("complex source omitted or escaped incorrectly")
+	if page = string(publicSharePage(complex, "zh-CN")); len(page) > shareOutputLimit ||
+		!strings.Contains(page, "这条笔记的正文结构超出了预览上限。") || strings.Contains(page, "&lt;&lt;") {
+		t.Fatal("complex source must show a bounded preview message without source text")
+	}
+}
+
+func TestShareDoesNotExposePrivateAttachmentInTitleOrFallback(t *testing.T) {
+	digest := strings.Repeat("0123456789abcdef", 4)
+	target := "djhx:attachment/sha256/" + digest + "?w=640&h=480"
+	image := "![A private photo](" + target + ")"
+	for _, source := range []string{
+		image + "\n\nRest of note",
+		"![A private photo][photo]\n\nRest of note\n\n[photo]: <" + target + ">",
+	} {
+		page := string(publicSharePage(source, "en"))
+		if !strings.Contains(page, "A private photo") || !strings.Contains(page, "Rest of note") ||
+			strings.Contains(page, "djhx:attachment") || strings.Contains(page, digest) ||
+			strings.Contains(page, "w=640") || strings.Contains(page, "h=480") || strings.Contains(page, "<img") {
+			t.Fatal("public page leaked private attachment metadata or lost reader text")
+		}
+	}
+	for _, privateTarget := range []string{target, strings.Replace(target, "djhx:", "djhx&#58;", 1), strings.Replace(target, "djhx:", "djhx\\:", 1)} {
+		source := "![A private photo][photo]\n\n[photo]: <" + privateTarget + ">\n\n" +
+			strings.Repeat("<", shareMarkdownMarkers+1)
+		page := string(publicSharePage(source, "en"))
+		if !strings.Contains(page, "<title>Untitled</title>") ||
+			!strings.Contains(page, "too complex to preview") || strings.Contains(page, digest) ||
+			strings.Contains(page, "A private photo") {
+			t.Fatal("complex public preview includes source or private image identifiers")
+		}
 	}
 }
 

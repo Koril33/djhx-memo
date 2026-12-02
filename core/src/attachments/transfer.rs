@@ -1,7 +1,7 @@
 use super::codec::validate_received_image;
 use super::files::{Staged, read_full};
 use super::local::{Object, object};
-use super::{image_references, references::valid_digest};
+use super::references::valid_digest;
 use crate::*;
 use reqwest::blocking::Response;
 use rusqlite::TransactionBehavior::Immediate;
@@ -34,11 +34,21 @@ pub(super) fn enqueue_download(db: &Connection, digest: &str) -> Result<bool> {
     )? != 0)
 }
 
+pub(crate) fn resume_attachment_downloads(db: &Connection) -> Result<()> {
+    db.execute(
+        "UPDATE attachment_transfers SET demand=demand+1,attempts=0,retry_at=0,blocked=0
+         WHERE direction='download' AND blocked=2
+         AND EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=attachment_transfers.digest)",
+        [],
+    )?;
+    Ok(())
+}
+
 pub(super) fn check_pending_budget(db: &Connection, digest: &str, bytes: i64) -> Result<()> {
     let queued: i64 = db.query_row(
-        "SELECT COALESCE(SUM(o.size),0) FROM attachment_transfers t
+        "SELECT COALESCE(SUM(o.size),0) FROM active_attachment_uploads t
          JOIN attachment_objects o ON o.digest=t.digest
-         WHERE t.direction='upload' AND t.digest<>?1",
+         WHERE t.digest<>?1",
         [digest],
         |r| r.get(0),
     )?;
@@ -56,14 +66,13 @@ pub(super) fn can_queue_uploads(
     objects: impl Iterator<Item = (String, u32)>,
 ) -> Result<bool> {
     let mut bytes: i64 = db.query_row(
-        "SELECT COALESCE(SUM(o.size),0) FROM attachment_transfers t
-         JOIN attachment_objects o ON o.digest=t.digest WHERE t.direction='upload'",
+        "SELECT COALESCE(SUM(o.size),0) FROM active_attachment_uploads t
+         JOIN attachment_objects o ON o.digest=t.digest",
         [],
         |r| r.get(0),
     )?;
-    let mut query = db.prepare(
-        "SELECT EXISTS(SELECT 1 FROM attachment_transfers WHERE digest=?1 AND direction='upload')",
-    )?;
+    let mut query =
+        db.prepare("SELECT EXISTS(SELECT 1 FROM active_attachment_uploads WHERE digest=?1)")?;
     for (digest, size) in objects {
         if !query.query_row([digest], |r| r.get::<_, bool>(0))? {
             bytes += i64::from(size);
@@ -83,25 +92,15 @@ pub(crate) fn observe_authoritative_refs(
     {
         return Ok(());
     }
-    let Ok(after) = image_references(&note.content) else {
-        return Ok(());
-    };
-    let before = old
-        .and_then(|n| image_references(&n.content).ok())
-        .unwrap_or_default();
-    let prior = before
-        .iter()
-        .map(|r| r.digest.as_str())
-        .collect::<HashSet<_>>();
-    for digest in after
-        .iter()
-        .map(|r| r.digest.as_str())
-        .collect::<HashSet<_>>()
-    {
-        if !prior.contains(digest) && object(db, digest)?.is_some() {
-            enqueue_upload(db, digest)?;
-        }
-    }
+    db.execute(
+        "INSERT INTO attachment_transfers(digest,direction,demand)
+         SELECT new.value,'upload',1
+         FROM json_each(memo_note_projection_v1(?1),'$.digests') new
+         JOIN attachment_objects o ON o.digest=new.value
+         WHERE new.value NOT IN (SELECT value FROM json_each(memo_note_projection_v1(?2),'$.digests'))
+         ON CONFLICT(digest,direction) DO UPDATE SET demand=demand+1,attempts=0,retry_at=0,blocked=0",
+        params![note.content, old.map_or("", |n| n.content.as_str())],
+    )?;
     Ok(())
 }
 
@@ -180,7 +179,8 @@ fn fetch_task(db: &Connection) -> Result<Option<Task>> {
     Ok(db.query_row(
         "SELECT digest,direction,demand,attempts FROM attachment_transfers t
          WHERE blocked=0 AND retry_at<=?1 AND
-           (direction='upload' OR EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=t.digest))
+           ((direction='upload' AND EXISTS(SELECT 1 FROM active_attachment_uploads u WHERE u.digest=t.digest))
+            OR (direction='download' AND EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=t.digest)))
          ORDER BY retry_at,direction,digest LIMIT 1",
         [chrono::Utc::now().timestamp()],
         |r| Ok(Task { digest:r.get(0)?, direction:r.get(1)?, demand:r.get(2)?, attempts:r.get(3)? }),
@@ -213,9 +213,13 @@ impl Engine {
         {
             return Ok(());
         }
-        let available = status["capabilities"]
-            .as_array()
-            .is_some_and(|v| v.iter().any(|x| x == "attachments_v1"));
+        let available = match status.get("capabilities") {
+            None => false,
+            Some(Value::Array(values)) if values.iter().all(Value::is_string) => {
+                values.iter().any(|value| value == "attachments_v1")
+            }
+            Some(_) => return Ok(()),
+        };
         if available {
             db::set_state(db, "attachment_epoch", epoch)?;
         }
@@ -232,11 +236,23 @@ impl Engine {
         let ready = profile.kind == "account" && !bootstrap::pending(&db)? && enabled(&db)?;
         let (uploads, downloads, stalled): (i64, i64, i64) = db.query_row(
             "SELECT count(*) FILTER(WHERE direction='upload'),count(*) FILTER(WHERE direction='download'),
-              count(*) FILTER(WHERE blocked=1 OR attempts>0) FROM attachment_transfers",
+              count(*) FILTER(WHERE blocked<>0 OR attempts>0)
+             FROM (SELECT * FROM active_attachment_uploads UNION ALL
+                   SELECT * FROM attachment_transfers t WHERE direction='download'
+                   AND EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=t.digest))",
             [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        )?;
+        let local_only: i64 = db.query_row(
+            "SELECT count(*) FROM active_attachment_uploads t
+             JOIN attachment_objects a ON a.digest=t.digest
+             WHERE NOT EXISTS(SELECT 1 FROM attachment_observations r WHERE r.digest=t.digest
+              AND r.present=1 AND r.epoch=(SELECT value FROM sync_state WHERE key='epoch'))",
+            [],
+            |r| r.get(0),
         )?;
         Ok(
             json!({"insert": ready, "uploads": uploads, "downloads": downloads, "stalled":stalled,
+                "local_only":local_only,
             "revision":self.attachment_revision.load(Ordering::Acquire).to_string()}),
         )
     }
@@ -378,7 +394,7 @@ impl Engine {
                 tx.execute(
                     "UPDATE attachment_transfers SET attempts=min(attempts+1,64),retry_at=?4,blocked=?5
                      WHERE digest=?1 AND direction=?2 AND demand=?3",
-                    params![task.digest,task.direction,task.demand,next,exhausted],
+                    params![task.digest,task.direction,task.demand,next,if exhausted { 2 } else { 0 }],
                 )?;
             }
         }
@@ -447,9 +463,6 @@ impl Engine {
         let Some(limits) = limits.filter(|v| v["uploads_enabled"].is_boolean()) else {
             return TransferResult::Wait(60);
         };
-        if limits["uploads_enabled"] == false {
-            return TransferResult::Wait(60);
-        }
         let Ok(head) = self.attachment_http(s, "HEAD", &path, None) else {
             return TransferResult::Wait(0);
         };
@@ -473,6 +486,9 @@ impl Engine {
                 .is_none_or(|h| h != "NOT_FOUND")
         {
             return transfer_error(head);
+        }
+        if limits["uploads_enabled"] == false {
+            return TransferResult::Wait(60);
         }
         if let (Some(quota), Some(stored)) = (
             limits["quota_bytes"].as_u64(),
@@ -539,6 +555,19 @@ impl Engine {
                 || db::get_state(&db, "epoch")?.as_deref() != Some(&s.epoch)
             {
                 return Err(AppError::new("SESSION_CHANGED", "附件传输会话已变化"));
+            }
+            if method == "PUT" {
+                let digest = path
+                    .strip_prefix("/v1/attachments/sha256/")
+                    .unwrap_or_default();
+                let required: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM active_attachment_uploads WHERE digest=?1)",
+                    [digest],
+                    |r| r.get(0),
+                )?;
+                if !required {
+                    return Err(AppError::new("ATTACHMENT_UNAVAILABLE", "图片已无待传引用"));
+                }
             }
         }
         request.send().map_err(|_| AppError::network())
@@ -624,5 +653,45 @@ fn transfer_error(response: Response) -> TransferResult {
         (_, Some("ATTACHMENT_STORAGE_FULL")) => TransferResult::Wait(wait.max(300)),
         (400 | 413 | 415 | 422, Some(_)) => TransferResult::Reject,
         _ => TransferResult::Wait(wait),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_requires_a_current_shadow_or_frozen_reference() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = db::open(&directory.path().join("account.sqlite")).unwrap();
+        let digest = "f".repeat(64);
+        let image = format!("![fixture](djhx:attachment/sha256/&#102;{})", &digest[1..]);
+        let tx = db.transaction().unwrap();
+        let mut note = db::create(&tx, image.clone(), &id(), true).unwrap();
+        enqueue_upload(&tx, &digest).unwrap();
+        tx.commit().unwrap();
+        assert!(fetch_task(&db).unwrap().is_some());
+
+        db::freeze(&mut db).unwrap().unwrap();
+        note.content = "removed before reconnect".into();
+        db::put(&db, &note).unwrap();
+        assert!(fetch_task(&db).unwrap().is_some());
+
+        let snapshot = json!({"content":image});
+        db.execute(
+            "INSERT INTO note_shadows VALUES(?1,?2)",
+            params![note.id, snapshot.to_string()],
+        )
+        .unwrap();
+        db.execute("DELETE FROM outbox", []).unwrap();
+        assert!(fetch_task(&db).unwrap().is_some());
+        db.execute("DELETE FROM note_shadows", []).unwrap();
+        assert!(fetch_task(&db).unwrap().is_none());
+        let stored: i64 = db
+            .query_row("SELECT count(*) FROM attachment_transfers", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, 1);
     }
 }

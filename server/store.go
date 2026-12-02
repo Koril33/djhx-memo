@@ -35,6 +35,7 @@ const attachmentSchemaVersion = 3
 // Store owns one serialized SQLite connection with durable WAL commits.
 type Store struct {
 	db            *sql.DB
+	readDSN       string
 	now           func() time.Time
 	failpoint     func(string) error
 	attachmentLab bool
@@ -53,19 +54,25 @@ func OpenAttachmentStore(path string) (*Store, error) {
 
 // Enabling a file store requires a separate opt-in from creating its tables.
 func openStore(path string, attachmentLab bool) (*Store, error) {
-	return openStoreMode(path, attachmentLab, false)
+	return openStoreMode(path, attachmentLab, 0)
 }
 
-func openStoreMode(path string, attachmentLab, existingAttachmentOnly bool) (*Store, error) {
+// OpenForMaintenance validates an existing supported schema without migrating it.
+// It is used for integrity checks and pre-upgrade SQLite backups.
+func OpenForMaintenance(path string) (*Store, error) {
+	return openStoreMode(path, false, 1)
+}
+
+func openStoreMode(path string, attachmentLab bool, minimumExistingVersion int) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("database path required")
 	}
-	if existingAttachmentOnly {
+	if minimumExistingVersion == attachmentSchemaVersion {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 			return nil, errors.New("offline attachment backup requires an existing private database")
 		}
-	} else {
+	} else if minimumExistingVersion == 0 {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return nil, err
 		}
@@ -86,37 +93,40 @@ func openStoreMode(path string, attachmentLab, existingAttachmentOnly bool) (*St
 		return nil, e
 	}
 	query := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "synchronous(FULL)"}}
-	if existingAttachmentOnly {
+	if minimumExistingVersion != 0 {
 		query.Set("mode", "rw")
 	} else {
 		query.Add("_pragma", "journal_mode(WAL)")
 	}
 	// A slash before a Windows drive keeps it a file URI path, rather than an authority.
-	dsn := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(abs), "/"), RawQuery: query.Encode()}).String()
+	databaseURI := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(abs), "/"), RawQuery: query.Encode()}
+	dsn := databaseURI.String()
 	db, e := sql.Open("sqlite", dsn)
 	if e != nil {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db, now: time.Now, attachmentLab: attachmentLab}
-	targetVersion := len(migrationNames)
-	if existingAttachmentOnly {
+	databaseURI.RawQuery = "mode=ro&_pragma=busy_timeout%285000%29"
+	s := &Store{db: db, readDSN: databaseURI.String(), now: time.Now, attachmentLab: attachmentLab}
+	if minimumExistingVersion != 0 {
 		var version int
 		if e = db.QueryRow("PRAGMA user_version").Scan(&version); e != nil ||
-			version < attachmentSchemaVersion || version > targetVersion || !attachmentLab {
+			version < minimumExistingVersion || version > len(migrationNames) {
 			_ = db.Close()
-			return nil, errors.New("offline attachment backup refuses initialization or migration")
+			return nil, errors.New("maintenance refuses initialization or migration of this database")
 		}
-		targetVersion = version
+		e = s.validateMigrations(version)
+	} else {
+		e = s.initialize()
 	}
-	if e = s.initialize(targetVersion); e != nil {
+	if e != nil {
 		_ = db.Close()
 		return nil, e
 	}
 	return s, nil
 }
-func (s *Store) initialize(targetVersion int) error {
+func (s *Store) initialize() error {
 	for _, q := range []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL"} {
 		if _, e := s.db.Exec(q); e != nil {
 			return e
@@ -126,37 +136,22 @@ func (s *Store) initialize(targetVersion int) error {
 	if e := s.db.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	names := migrationNames[:targetVersion]
-	if version > len(names) {
+	if version < 0 || version > len(migrationNames) {
 		return errors.New("database schema is newer than this server")
 	}
 	if _, e := s.db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)`); e != nil {
 		return e
 	}
-	var latest int
-	if e := s.db.QueryRow("SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&latest); e != nil {
+	if e := s.validateMigrations(version); e != nil {
 		return e
 	}
-	if latest != version {
-		return errors.New("inconsistent or unsupported migration version")
-	}
-	for i, name := range names {
+	for i, name := range migrationNames[version:] {
+		next := version + i + 1
 		raw, e := migrations.ReadFile(name)
 		if e != nil {
 			return e
 		}
 		sum := hash(string(raw))
-		next := i + 1
-		if next <= version {
-			var saved string
-			if e = s.db.QueryRow("SELECT checksum FROM schema_migrations WHERE version=?", next).Scan(&saved); e != nil {
-				return e
-			}
-			if saved != sum {
-				return errors.New("migration checksum mismatch")
-			}
-			continue
-		}
 		tx, e := s.db.Begin()
 		if e != nil {
 			return e
@@ -173,6 +168,30 @@ func (s *Store) initialize(targetVersion int) error {
 		}
 		if e = tx.Commit(); e != nil {
 			return e
+		}
+	}
+	return nil
+}
+
+func (s *Store) validateMigrations(version int) error {
+	var count, latest int
+	if e := s.db.QueryRow("SELECT COUNT(*),COALESCE(MAX(version),0) FROM schema_migrations").Scan(&count, &latest); e != nil {
+		return e
+	}
+	if count != version || latest != version {
+		return errors.New("inconsistent or unsupported migration version")
+	}
+	for i, name := range migrationNames[:version] {
+		raw, e := migrations.ReadFile(name)
+		if e != nil {
+			return e
+		}
+		var saved string
+		if e = s.db.QueryRow("SELECT checksum FROM schema_migrations WHERE version=?", i+1).Scan(&saved); e != nil {
+			return e
+		}
+		if saved != hash(string(raw)) {
+			return errors.New("migration checksum mismatch")
 		}
 	}
 	return nil
@@ -424,14 +443,45 @@ func (s *Store) pull(ctx context.Context, user, epoch string, cursor, until int6
 // Backup creates a new consistent SQLite snapshot without stopping the writer.
 // Destination must not already exist; callers should encrypt and copy it off-host.
 func (s *Store) Backup(ctx context.Context, destination string) error {
-	var paired bool
-	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM attachment_storage)").Scan(&paired); err != nil {
+	version, err := s.sqliteOnlyBackupVersion(ctx)
+	if err != nil {
 		return err
 	}
-	if s.attachmentLab || paired {
-		return errors.New("attachment schema requires a paired backup; SQLite-only backup refused")
+	if err := s.backupSQLite(ctx, destination); err != nil {
+		return err
 	}
-	return s.backupSQLite(ctx, destination)
+	// A stopped writer is required for upgrade. Verify the snapshot itself
+	// in case another process migrated or bound an object root during backup.
+	copy, err := OpenForMaintenance(destination)
+	if err == nil {
+		copiedVersion, snapshotErr := copy.sqliteOnlyBackupVersion(ctx)
+		_ = copy.Close()
+		err = snapshotErr
+		if err == nil && copiedVersion != version {
+			err = errors.New("database schema changed during SQLite-only backup")
+		}
+	}
+	if err != nil {
+		_ = os.Remove(destination)
+	}
+	return err
+}
+
+func (s *Store) sqliteOnlyBackupVersion(ctx context.Context) (int, error) {
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, err
+	}
+	var paired bool
+	if version >= attachmentSchemaVersion {
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM attachment_storage)").Scan(&paired); err != nil {
+			return 0, err
+		}
+	}
+	if s.attachmentLab || paired {
+		return 0, errors.New("attachment schema requires a paired backup; SQLite-only backup refused")
+	}
+	return version, nil
 }
 
 func (s *Store) backupSQLite(ctx context.Context, destination string) error {

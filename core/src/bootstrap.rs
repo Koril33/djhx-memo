@@ -97,8 +97,8 @@ pub(crate) fn pending(db: &Connection) -> Result<bool> {
     Ok(db::get_state(db, "bootstrap")?.as_deref() == Some("pending"))
 }
 
-/// Schema 6 doesn't install derived state from schema 5 staging. Keep the
-/// job's pause/failure/attempt policy but start its unpublished input anew.
+/// Changes to staged derived data leave existing notes and cursor alone.
+/// Keep the job's pause/failure/attempt policy and restart unpublished input.
 pub(crate) fn restart_staging_on_upgrade(tx: &Connection) -> Result<()> {
     if pending(tx)?
         && let Some(mut job) = Job::read(tx)?
@@ -611,11 +611,12 @@ fn stage_snapshot_page(
     job.last_id = last_id;
     job.max_seq = max_seq;
     job.page += 1;
+    let projections = notes.iter().map(prepare_projection).collect::<Vec<_>>();
     run.transact(db, job, |tx| {
-        for n in &notes {
+        for (n, projection) in notes.iter().zip(&projections) {
             let added = tx.execute(
-                "INSERT OR IGNORE INTO bootstrap_notes VALUES(?1,?2,?3)",
-                params![n.id, counter(&n.seq)?, serde_json::to_string(n)?],
+                "INSERT OR IGNORE INTO bootstrap_notes(id,seq,snapshot,projection) VALUES(?1,?2,?3,?4)",
+                params![n.id, counter(&n.seq)?, serde_json::to_string(n)?, projection],
             )?;
             if added != 1 {
                 return Err(invalid());
@@ -666,20 +667,27 @@ fn chase(run: &Run<'_>, db: &mut Connection, job: &mut Job) -> Result<()> {
         }
         job.cursor = next.to_string();
         job.until = Some(until.to_string());
+        let projections = notes.iter().map(prepare_projection).collect::<Vec<_>>();
         run.transact(db, job, |tx| {
-            for n in &notes {
+            for (n, projection) in notes.iter().zip(&projections) {
                 let prior: Option<String> = tx.query_row("SELECT snapshot FROM bootstrap_notes WHERE id=?1", [&n.id], |r| r.get(0)).optional()?;
                 let revision = counter(&n.rev)?;
                 if let Some(prior) = prior {
                     let prior: WireNote = serde_json::from_str(&prior)?;
                     if prior.purged || counter(&prior.rev)?.checked_add(1) != Some(revision) { return Err(invalid()); }
                 } else if revision != 1 { return Err(invalid()); }
-                tx.execute("INSERT INTO bootstrap_notes VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,snapshot=excluded.snapshot", params![n.id, counter(&n.seq)?, serde_json::to_string(n)?])?;
+                tx.execute("INSERT INTO bootstrap_notes(id,seq,snapshot,projection) VALUES(?1,?2,?3,?4)
+                    ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,snapshot=excluded.snapshot,projection=excluded.projection",
+                    params![n.id, counter(&n.seq)?, serde_json::to_string(n)?, projection])?;
             }
             job.save(tx)
         })?;
     }
     Ok(())
+}
+
+fn prepare_projection(note: &WireNote) -> Option<String> {
+    crate::attachments::derive_note(&note.content).map(|value| value.to_string())
 }
 
 fn activate(run: &Run<'_>, db: &mut Connection, job: &Job) -> Result<()> {
@@ -688,11 +696,12 @@ fn activate(run: &Run<'_>, db: &mut Connection, job: &Job) -> Result<()> {
         if !pending(tx)? || !pristine(tx)? {
             return Err(obsolete());
         }
-        let mut query = tx.prepare("SELECT snapshot FROM bootstrap_notes ORDER BY id")?;
+        let mut query =
+            tx.prepare("SELECT snapshot,projection FROM bootstrap_notes ORDER BY id")?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
             let snapshot: String = row.get(0)?;
-            db::apply_notes(tx, &[serde_json::from_str(&snapshot)?])?;
+            db::install_prepared_note(tx, serde_json::from_str(&snapshot)?, row.get(1)?)?;
         }
         db::set_state(tx, "epoch", &job.epoch)?;
         db::set_state(tx, "cursor", &job.cursor)?;
@@ -767,7 +776,7 @@ mod tests {
                 updated_at: now(),
             };
             db.execute(
-                "INSERT INTO bootstrap_notes VALUES(?1,?2,?3)",
+                "INSERT INTO bootstrap_notes(id,seq,snapshot) VALUES(?1,?2,?3)",
                 params![
                     wire.id,
                     (i + 1) as i64,
@@ -860,7 +869,7 @@ mod tests {
         job.until = Some("15".into());
         job.save(&old).unwrap();
         old.execute(
-            "INSERT INTO bootstrap_notes VALUES(?1,7,'unused synthetic data')",
+            "INSERT INTO bootstrap_notes(id,seq,snapshot) VALUES(?1,7,'unused synthetic data')",
             [id()],
         )
         .unwrap();

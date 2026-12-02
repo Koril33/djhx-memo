@@ -37,7 +37,7 @@ func BackupAttachmentsOffline(ctx context.Context, database, epochFile, blobs, d
 	}
 	a := &attachmentLab{root: root, rootLock: rootLock}
 	defer a.close()
-	store, err := openStoreMode(database, true, true)
+	store, err := openStoreMode(database, true, attachmentSchemaVersion)
 	if err != nil {
 		return err
 	}

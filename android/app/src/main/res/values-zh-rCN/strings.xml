@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="image_copy_incomplete">部分笔记未能复制</string>
+    <string name="leave_images_title">有图片等待上传</string>
+    <string name="leave_images_help">有 %1$d 张图片尚未确认云端副本。可先导出含回收站的笔记，或继续并将图片保留在此设备。</string>
+    <string name="leave_images_continue">继续离开</string>
     <string name="image_copy_help">%1$d 篇笔记未能完整复制，已识别 %2$d 张无法随附的图片。可稍后重试或仅复制这些笔记的 Markdown。</string>
     <string name="image_copy_text">仅复制文字</string>
     <string name="attachment_queue">图片有 %1$d 项待上传，%2$d 项待下载，%3$d 项等待重试或处理</string>

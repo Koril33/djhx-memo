@@ -77,9 +77,9 @@ internal class AccountActions(
         return ImageCopyConfirmation(source, target, anchor, ids, digests.size)
     }
 
-    suspend fun logout() {
+    suspend fun logout(profile: String) {
         if (!flush()) return
-        val result = gateway.obj("logout")
+        val result = gateway.obj("logout", "profile_id" to profile)
         clearSelection()
         refresh()
         message(

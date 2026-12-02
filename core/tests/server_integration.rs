@@ -474,7 +474,7 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
 
         let token = writer.token();
         let epoch = wire(&service.url, &token, "GET", "/v1/sync/status", None)["epoch"].clone();
-        let obsolete = uid();
+        let obsolete = "00000000-0000-4000-8000-000000000001".to_owned();
         let historical = "1".repeat(64);
         let mut rows = vec![
             json!({"op_id":uid(),"note_id":obsolete,"base_rev":"0","deleted":false,
@@ -484,11 +484,7 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             json!({"op_id":uid(),"note_id":uid(),"base_rev":"0",
             "deleted":false,"content":"Synthetic image bootstrap fixture"})
         }));
-        for ops in [
-            rows,
-            vec![json!({"op_id":uid(),"note_id":obsolete,"base_rev":"1",
-            "deleted":false,"content":"Image removed before publication"})],
-        ] {
+        let push_fixture = |ops| {
             let reply = wire(
                 &service.url,
                 &token,
@@ -503,6 +499,16 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
                     .iter()
                     .all(|v| v["status"] == "accepted")
             );
+        };
+        let remove_image = || {
+            push_fixture(vec![
+                json!({"op_id":uid(),"note_id":obsolete,"base_rev":"1",
+                "deleted":false,"content":"Image removed before publication"}),
+            ]);
+        };
+        push_fixture(rows);
+        if !snapshot {
+            remove_image();
         }
 
         let proxy = LossProxy::new(service.url.clone());
@@ -530,6 +536,14 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             .unwrap()
         };
         assert!(count("bootstrap_notes") >= 49);
+        let staged: String = db
+            .query_row(
+                "SELECT projection FROM bootstrap_notes WHERE id=?1",
+                [&obsolete],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(staged.contains(&historical));
         assert_eq!(count("notes"), 0);
         assert_eq!(count("attachment_transfers"), 0);
         assert_eq!(
@@ -542,6 +556,9 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
         call(&reader.app, json!({"action":"foreground","active":true}));
         thread::sleep(Duration::from_millis(700));
         assert_eq!(proxy.control.attachment_requests.load(Ordering::SeqCst), 0);
+        if snapshot {
+            remove_image();
+        }
         proxy.release_status();
         syncing.join().unwrap();
         until(&mut || reader.state()["sync"]["bootstrap"].is_null());

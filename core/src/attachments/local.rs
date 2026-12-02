@@ -482,9 +482,7 @@ impl Engine {
                 "当前空间未启用图片传输",
             ));
         }
-        db.execute("UPDATE attachment_transfers SET demand=demand+1, attempts=0, retry_at=0, blocked=0
-             WHERE direction='download' AND blocked=1 AND attempts>=5
-             AND EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=attachment_transfers.digest)", [])?;
+        super::resume_attachment_downloads(&db)?;
         self.wake_attachments();
         Ok(json!({"scheduled":true}))
     }

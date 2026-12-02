@@ -185,6 +185,8 @@ func run(args []string) error {
 	openStore := memo.Open
 	if attachmentServing {
 		openStore = memo.OpenAttachmentStore
+	} else if command == "backup" || command == "check" {
+		openStore = memo.OpenForMaintenance
 	}
 	store, e := openStore(*database)
 	if e != nil {

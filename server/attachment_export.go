@@ -95,7 +95,14 @@ func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner
 
 func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, include bool) (attachmentExportSnapshot, error) {
 	out := attachmentExportSnapshot{files: map[string][]string{}, meta: map[string]attachmentObject{}}
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	// Keep the bounded export snapshot on a separate WAL reader so Markdown
+	// processing cannot hold the service connection used by sync and auth.
+	reader, err := sql.Open("sqlite", s.store.readDSN)
+	if err != nil {
+		return out, err
+	}
+	defer reader.Close()
+	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err
 	}
@@ -110,6 +117,9 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, i
 	defer rows.Close()
 	textBytes := 0
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
 		note, err := scanNote(rows)
 		if err != nil {
 			return out, err
@@ -139,15 +149,32 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, i
 	if err = rows.Close(); err != nil {
 		return out, err
 	}
-	for digest := range out.files {
-		meta, err := attachmentMetadata(ctx, tx, owner.UserID, digest)
-		if errors.Is(err, sql.ErrNoRows) || meta.bad {
-			continue
+	if len(out.files) != 0 {
+		digests := make([]string, 0, len(out.files))
+		for digest := range out.files {
+			digests = append(digests, digest)
 		}
+		wanted, err := json.Marshal(digests)
 		if err != nil {
 			return out, err
 		}
-		out.meta[digest] = meta
+		objects, err := tx.QueryContext(ctx, `SELECT a.digest,a.generation,a.mime,a.size,a.width,a.height
+			FROM json_each(?) wanted JOIN attachment_objects a ON a.user_id=? AND a.digest=wanted.value
+			WHERE a.invalid=0`, string(wanted), owner.UserID)
+		if err != nil {
+			return out, err
+		}
+		defer objects.Close()
+		for objects.Next() {
+			var meta attachmentObject
+			if err := objects.Scan(&meta.Digest, &meta.gen, &meta.MIME, &meta.Size, &meta.Width, &meta.Height); err != nil {
+				return out, err
+			}
+			out.meta[meta.Digest] = meta
+		}
+		if err := objects.Err(); err != nil {
+			return out, err
+		}
 	}
 	// The root holds only immutable generations; GC does not run. No set of
 	// open file descriptors has to be held across the ZIP write.

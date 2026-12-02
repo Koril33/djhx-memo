@@ -7,7 +7,9 @@ mod references;
 mod transfer;
 
 pub(crate) use references::{derive_note, first_image_title};
-pub(crate) use transfer::{TransferWorker, observe_authoritative_refs, worker};
+pub(crate) use transfer::{
+    TransferWorker, observe_authoritative_refs, resume_attachment_downloads, worker,
+};
 
 pub use codec::{ImageError, ImageMime, PreparedImage, prepare_image};
 pub use local::{

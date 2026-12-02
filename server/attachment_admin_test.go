@@ -59,21 +59,22 @@ func TestAttachmentOfflineAdminBackupVerifyRestore(t *testing.T) {
 	}
 
 	older := filepath.Join(state, "version-two.sqlite")
-	baseline, err := Open(older)
-	if err != nil {
-		t.Fatal(err)
-	}
+	baseline, _, _ := newSchemaTwoFixture(t, older)
 	if err = baseline.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err = BackupAttachmentsOffline(ctx, older, epoch, blobs, filepath.Join(state, "invalid")); err == nil {
 		t.Fatal("backup silently migrated a version two database")
 	}
-	baseline, err = Open(older)
+	verified, err := OpenForMaintenance(older)
 	if err != nil {
 		t.Fatal("schema 2 no longer opens after rejected backup")
 	}
-	_ = baseline.Close()
+	var version int
+	if err := verified.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("rejected backup changed the schema: %d %v", version, err)
+	}
+	_ = verified.Close()
 
 	aborted, cancel := context.WithCancel(ctx)
 	cancel()
