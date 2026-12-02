@@ -49,7 +49,7 @@ func (j *bootstrapJob) owns(a identity) bool {
 type bootstrapCache struct {
 	mu       sync.Mutex
 	root     string
-	users    map[string]bool
+	users    accountScope
 	jobs     map[string]*bootstrapJob
 	building bool
 	closed   bool
@@ -71,13 +71,11 @@ func newBootstrap(s *Server) (*bootstrapCache, error) {
 	if !filepath.IsAbs(s.cfg.BootstrapDir) || len(s.cfg.BootstrapUsers) == 0 {
 		return nil, errors.New("bootstrap requires a private absolute runtime directory and an account allowlist")
 	}
-	b := &bootstrapCache{root: s.cfg.BootstrapDir, users: map[string]bool{}, jobs: map[string]*bootstrapJob{}, stop: make(chan struct{}), done: make(chan struct{}), readers: make(chan struct{}, 4)}
-	for _, user := range s.cfg.BootstrapUsers {
-		if !uuidPattern.MatchString(user) {
-			return nil, errors.New("invalid bootstrap allowlist")
-		}
-		b.users[user] = true
+	scope, err := parseAccountScope(s.cfg.BootstrapUsers)
+	if err != nil {
+		return nil, err
 	}
+	b := &bootstrapCache{root: s.cfg.BootstrapDir, users: scope, jobs: map[string]*bootstrapJob{}, stop: make(chan struct{}), done: make(chan struct{}), readers: make(chan struct{}, 4)}
 	if e := os.Mkdir(b.root, 0700); e != nil && !os.IsExist(e) {
 		return nil, errors.New("cannot create private bootstrap directory")
 	}
@@ -118,7 +116,7 @@ func newBootstrap(s *Server) (*bootstrapCache, error) {
 }
 
 func (b *bootstrapCache) enabled(a identity) bool {
-	if b == nil || !b.users[a.UserID] {
+	if b == nil || !b.users.permits(a.UserID) {
 		return false
 	}
 	b.mu.Lock()

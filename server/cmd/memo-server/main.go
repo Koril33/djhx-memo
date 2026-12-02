@@ -21,7 +21,7 @@ import (
 	memo "git.djhx.site/koril/djhx-memo/server"
 )
 
-var version = "0.1.6-dev"
+var version = "0.1.7-dev"
 var commit = "unknown"
 
 func main() {
@@ -50,7 +50,7 @@ func run(args []string) error {
 	loginFailures := flags.Int("login-failures", 5, "failed login threshold per IP/account per 15 minutes")
 	registerAttempts := flags.Int("register-attempts", 5, "registration attempts per IP per hour")
 	bootstrapDir := flags.String("bootstrap-dir", "", "exclusive private runtime directory for temporary snapshot pages")
-	bootstrapUsers := flags.String("bootstrap-users", "", "comma-separated user IDs allowed to use snapshot bootstrap (default off)")
+	bootstrapUsers := flags.String("bootstrap-users", "", "explicit account UUID list or all for snapshot bootstrap (default off)")
 	shareOrigin := flags.String("share-origin", "", "public HTTPS origin for read-only note sharing (empty disables)")
 	shareUsers := flags.String("share-users", "", "comma-separated user IDs allowed to share (empty allows all when enabled)")
 	shareUser := flags.String("share-user", "", "account UUID for local sharing administration")
@@ -61,7 +61,7 @@ func run(args []string) error {
 	output := flags.String("output", "", "new backup or restore destination")
 	archive := flags.String("archive", "", "paired attachment archive for offline verify or restore")
 	attachmentRoot := flags.String("attachments-dir", "", "absolute private attachment directory for serve or offline backup")
-	attachmentUsers := flags.String("attachments-users", "", "comma-separated account UUIDs allowed to use attachments")
+	attachmentUsers := flags.String("attachments-users", "", "explicit account UUID list or all for attachments (default off)")
 	attachmentUploads := flags.Bool("attachments-uploads", false, "enable new attachment uploads for allowed accounts")
 	ttl := flags.Duration("ttl", 7*24*time.Hour, "invitation lifetime")
 	if e := flags.Parse(args[1:]); e != nil {
@@ -74,7 +74,7 @@ func run(args []string) error {
 	attachmentServing := command == "serve" && *attachmentRoot != ""
 	if (attachmentServing || *attachmentUsers != "" || *attachmentUploads) &&
 		(!attachmentServing || !filepath.IsAbs(*attachmentRoot) || *attachmentUsers == "") {
-		return errors.New("attachment serving requires an absolute private directory and explicit account UUIDs")
+		return errors.New("attachment serving requires an absolute private directory and explicit account scope")
 	}
 	switch command {
 	case "attachments-backup", "attachments-verify", "attachments-restore":
