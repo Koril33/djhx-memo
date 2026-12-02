@@ -1,214 +1,134 @@
 import brand from './brand.json';
-// DJHX Memo 官网 · 交互层（i18n / 主题 / 下载动效 / 指针视差）
+import { initDownloads } from './download-menu.js';
+import { initDemo } from './note-demo.js';
 
 const I18N = {
   zh: {
-    title: `${brand["zh-CN"]} · 写下日常，留住想法`,
-    skip: "跳到主要内容",
-    "nav.lang": "切换语言",
-    "nav.theme": "切换深浅模式",
-    "nav.github": "GitHub 项目",
-    "hero.title": "随手记下。",
-    "hero.sub": "本地优先，按需云同步。",
-    "download.label": "下载",
-    "download.backup": "GitHub 备用下载",
-    "download.history": "发布说明 / 历史版本",
-    "rail.offline": "离线可用",
-    "rail.open": "开源",
+    title: brand['zh-CN'] + ' · 写下日常，留住想法',
+    description: brand['zh-CN'] + ' 是一款本地优先、支持云同步的 Markdown 笔记应用。离线写作，按需同步，可在 Windows、Linux 和 Android 设备间使用。',
+    socialDescription: '本地优先、支持云同步的开源 Markdown 笔记应用。',
+    skip: '跳到主要内容',
+    'nav.tools': '工具',
+    'nav.lang': '切换语言',
+    'nav.theme': '切换深浅模式',
+    'hero.sub': '本地优先，按需云同步。',
+    'download.platform': '下载 {os} 版',
+    'download.pick': '选择平台下载',
+    'download.current': '当前系统',
+    'download.unsupported': 'macOS 和 iOS 暂未支持。',
+    'download.release': 'GitHub 备用下载与发布说明',
+    'demo.desktop': '桌面应用示例',
+    'demo.phone': '手机应用示例',
+    'demo.tagline': '写下日常，留住想法',
+    'demo.notes': '全部笔记',
+    'demo.source': '源码',
+    'demo.preview': '预览',
+    'demo.saved': '已保存到本机',
+    'demo.back': '返回笔记列表',
+    'footer.platforms': 'Windows、Linux、Android，MIT 开源',
   },
   en: {
-    title: `${brand.en} · Note the day. Keep the thought.`,
-    skip: "Skip to main content",
-    "nav.lang": "Switch language",
-    "nav.theme": "Toggle theme",
-    "nav.github": "GitHub repository",
-    "hero.title": "Jot it down.",
-    "hero.sub": "Local-first. Synced when you want.",
-    "download.label": "Download",
-    "download.backup": "GitHub mirror",
-    "download.history": "Release notes / Previous versions",
-    "rail.offline": "Offline",
-    "rail.open": "Open source",
-  },
-  ja: {
-    title: `${brand.en} · 日常を書き、考えを残す。`,
-    skip: "メインコンテンツへスキップ",
-    "nav.lang": "言語を切り替え",
-    "nav.theme": "テーマを切り替え",
-    "nav.github": "GitHub リポジトリ",
-    "hero.title": "書き留める。",
-    "hero.sub": "ローカルファースト、必要なときに同期。",
-    "download.label": "ダウンロード",
-    "download.backup": "GitHub ミラー",
-    "download.history": "リリースノート / 過去のバージョン",
-    "rail.offline": "オフライン",
-    "rail.open": "オープンソース",
-  },
-  ko: {
-    title: `${brand.en} · 일상을 적고 생각을 남기세요.`,
-    skip: "주요 콘텐츠로 건너뛰기",
-    "nav.lang": "언어 전환",
-    "nav.theme": "테마 전환",
-    "nav.github": "GitHub 저장소",
-    "hero.title": "바로 적어두기.",
-    "hero.sub": "로컬 우선, 원할 때 동기화.",
-    "download.label": "다운로드",
-    "download.backup": "GitHub 미러",
-    "download.history": "릴리스 노트 / 이전 버전",
-    "rail.offline": "오프라인",
-    "rail.open": "오픈 소스",
+    title: brand.en + ' · Write down your day, keep your ideas',
+    description: brand.en + ' is a local-first Markdown notebook. Write offline and sync on demand across Windows, Linux, and Android.',
+    socialDescription: 'An open-source, local-first Markdown notebook with on-demand cloud sync.',
+    skip: 'Skip to main content',
+    'nav.tools': 'Tools',
+    'nav.lang': 'Switch language',
+    'nav.theme': 'Toggle theme',
+    'hero.sub': 'Local-first, with sync when you want it.',
+    'download.platform': 'Download for {os}',
+    'download.pick': 'Choose a platform',
+    'download.current': 'Your system',
+    'download.unsupported': 'macOS and iOS aren’t supported yet.',
+    'download.release': 'GitHub mirror and release notes',
+    'demo.desktop': 'Desktop app preview',
+    'demo.phone': 'Mobile app preview',
+    'demo.tagline': 'Write down your day, keep your ideas',
+    'demo.notes': 'All notes',
+    'demo.source': 'Source',
+    'demo.preview': 'Preview',
+    'demo.saved': 'Saved on this device',
+    'demo.back': 'Back to notes',
+    'footer.platforms': 'Windows, Linux, Android. MIT licensed',
   },
 };
 
-const LANGS = ["zh", "en", "ja", "ko"];
-const STORAGE = { lang: "djhx-memo:lang", theme: "djhx-memo:theme" };
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const STORAGE = { lang: 'djhx-memo:lang', theme: 'djhx-memo:theme' };
+const root = document.documentElement;
 
-function normalizeLang(value) {
-  const v = (value || "").toLowerCase();
-  const code = v.split("-")[0];
-  return LANGS.includes(code) ? code : LANGS.includes(v) ? v : null;
-}
-
-function detectLang() {
-  try {
-    const saved = localStorage.getItem(STORAGE.lang);
-    if (LANGS.includes(saved)) return saved;
-  } catch (e) {
-    /* ignore */
-  }
-  return normalizeLang(navigator.language) || "zh";
-}
-
-function detectTheme() {
-  try {
-    const saved = localStorage.getItem(STORAGE.theme);
-    if (saved === "light" || saved === "dark") return saved;
-  } catch (e) {
-    /* ignore */
-  }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+function load(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
 function save(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch (e) {
-    /* ignore */
-  }
+  try { localStorage.setItem(key, value); } catch { /* Browsing preferences still work for this page. */ }
+}
+
+function detectLang() {
+  const candidates = [load(STORAGE.lang), ...(navigator.languages || []), navigator.language];
+  return candidates.map(value => value?.toLowerCase().split('-')[0])
+    .find(value => Object.hasOwn(I18N, value)) || 'zh';
 }
 
 function applyLang(lang) {
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
   const dict = I18N[lang];
-  document.querySelectorAll("[data-i18n]").forEach((el) => {
-    const key = el.getAttribute("data-i18n");
-    if (dict[key] != null) el.textContent = dict[key];
-  });
-  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
-    const key = el.getAttribute("data-i18n-aria");
-    if (dict[key] != null) el.setAttribute("aria-label", dict[key]);
-  });
-  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
-    const key = el.getAttribute("data-i18n-title");
-    if (dict[key] != null) el.setAttribute("title", dict[key]);
-  });
-  const name = lang === "zh" ? brand["zh-CN"] : brand.en;
-  document.querySelectorAll("[data-brand-name]").forEach(el => { el.textContent = name; });
-  document.querySelectorAll("[data-brand-aria]").forEach(el => { el.setAttribute("aria-label", name); });
-  document.querySelector('meta[property="og:title"]')?.setAttribute("content", dict.title);
-  document.title = dict.title || name;
-}
-
-function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "dark" ? "#121417" : "#f3f0e8");
-}
-
-// 以按钮为圆心做圆形揭示；不支持 View Transitions 或用户偏好减少动态时直接切换。
-function switchTheme(next, origin) {
-  if (!document.startViewTransition || reducedMotion.matches) {
-    applyTheme(next);
-    return;
+  root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  for (const element of document.querySelectorAll('[data-i18n]')) {
+    element.textContent = dict[element.dataset.i18n];
   }
-  const { x, y } = origin;
-  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-  const transition = document.startViewTransition(() => applyTheme(next));
-  transition.ready
-    .then(() => {
-      document.documentElement.animate(
-        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-        { duration: 560, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)", pseudoElement: "::view-transition-new(root)" },
-      );
-    })
-    .catch(() => {
-      /* 过渡被跳过时主题已由回调应用 */
-    });
+  for (const element of document.querySelectorAll('[data-i18n-aria]')) {
+    element.setAttribute('aria-label', dict[element.dataset.i18nAria]);
+  }
+  for (const element of document.querySelectorAll('[data-brand-name]')) {
+    element.textContent = brand[root.lang];
+  }
+  document.title = dict.title;
+  document.querySelector('meta[name="description"]').content = dict.description;
+  document.querySelector('meta[property="og:title"]').content = dict.title;
+  document.querySelector('meta[property="og:description"]').content = dict.socialDescription;
 }
 
-// 视差只在精确指针设备上启用，并合并到每帧一次写入。
-function initParallax(preview) {
-  if (!preview || reducedMotion.matches || !window.matchMedia("(pointer: fine)").matches) return;
-  let frame = 0;
-  let px = 0;
-  let py = 0;
-  window.addEventListener(
-    "pointermove",
-    (event) => {
-      px = (event.clientX / innerWidth) * 2 - 1;
-      py = (event.clientY / innerHeight) * 2 - 1;
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        preview.style.setProperty("--px", px.toFixed(3));
-        preview.style.setProperty("--py", py.toFixed(3));
-      });
-    },
-    { passive: true },
-  );
-}
+function initTheme() {
+  const prefersDark = matchMedia('(prefers-color-scheme: dark)');
+  const toggle = document.getElementById('theme-toggle');
+  let selected = load(STORAGE.theme);
+  if (selected !== 'light' && selected !== 'dark') selected = null;
 
-function init() {
-  const lang = detectLang();
-  const radios = document.querySelectorAll('#lang-switch input[name="lang"]');
-  const themeToggle = document.getElementById("theme-toggle");
+  function applyTheme(theme) {
+    root.dataset.theme = theme;
+    toggle.setAttribute('aria-pressed', String(theme === 'dark'));
+    document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0c0e0e' : '#f2f3f1';
+  }
 
-  radios.forEach((radio) => {
-    radio.checked = radio.value === lang;
-    radio.addEventListener("change", () => {
-      if (!radio.checked) return;
-      applyLang(radio.value);
-      save(STORAGE.lang, radio.value);
-    });
+  applyTheme(selected || (prefersDark.matches ? 'dark' : 'light'));
+  prefersDark.addEventListener('change', event => {
+    if (!selected) applyTheme(event.matches ? 'dark' : 'light');
   });
+  toggle.addEventListener('click', () => {
+    selected = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(selected);
+    save(STORAGE.theme, selected);
+  });
+}
+
+const setDownloadLanguage = initDownloads();
+const setDemoLanguage = initDemo();
+
+function setLanguage(lang) {
   applyLang(lang);
-  applyTheme(detectTheme());
-
-  themeToggle?.addEventListener("click", (event) => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    const rect = themeToggle.getBoundingClientRect();
-    // 键盘触发时 clientX/Y 为 0，回退到按钮中心
-    const origin = event.clientX || event.clientY
-      ? { x: event.clientX, y: event.clientY }
-      : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    switchTheme(next, origin);
-    save(STORAGE.theme, next);
-  });
-
-  document.querySelectorAll("[data-platform]").forEach((link) => {
-    // 指针进入点作为墨色晕开的圆心，离开点作为收拢的圆心
-    const track = (event) => {
-      const rect = link.getBoundingClientRect();
-      link.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-      link.style.setProperty("--my", `${event.clientY - rect.top}px`);
-    };
-    link.addEventListener("pointerenter", track);
-    link.addEventListener("pointerleave", track);
-  });
-
-  initParallax(document.querySelector(".preview"));
-  document.documentElement.dataset.memoReady = "true";
+  setDownloadLanguage(I18N[lang]['download.platform']);
+  setDemoLanguage(lang);
 }
 
-init();
+const lang = detectLang();
+for (const radio of document.querySelectorAll('#lang-switch input[name="lang"]')) {
+  radio.checked = radio.value === lang;
+  radio.addEventListener('change', () => {
+    if (!radio.checked) return;
+    setLanguage(radio.value);
+    save(STORAGE.lang, radio.value);
+  });
+}
+setLanguage(lang);
+initTheme();
+root.dataset.memoReady = 'true';

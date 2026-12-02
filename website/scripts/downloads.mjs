@@ -6,13 +6,17 @@ export function downloads(file = new URL('../downloads.json', import.meta.url)) 
   const version = /^0\.\d+\.\d+$/;
   if (!version.test(data.version)) throw new Error('Invalid release version');
   const suffixes = { windows: 'windows-x64-setup.exe', android: 'android.apk', linux: 'linux-amd64.deb' };
-  const values = { MEMO_VERSION: data.version, MEMO_RELEASE_URL: `https://github.com/Koril33/djhx-memo/releases/tag/v${data.version}` };
+  const repository = 'https://github.com/Koril33/djhx-memo';
+  const values = {
+    MEMO_VERSION: data.version,
+    MEMO_REPOSITORY_URL: repository,
+    MEMO_RELEASE_URL: `${repository}/releases/tag/v${data.version}`,
+  };
   for (const [platform, suffix] of Object.entries(suffixes)) {
     const item = data.platforms[platform];
     if (!version.test(item.version) || item.asset !== `djhx-memo-${item.version}-${suffix}`) throw new Error(`Invalid ${platform} release asset`);
     values[`MEMO_${platform.toUpperCase()}_VERSION`] = item.version;
     values[`MEMO_${platform.toUpperCase()}_URL`] = `https://memo.djhx.site/downloads/releases/v${item.version}/${item.asset}`;
-    values[`MEMO_${platform.toUpperCase()}_GITHUB_URL`] = `https://github.com/Koril33/djhx-memo/releases/download/v${item.version}/${item.asset}`;
   }
   return { data, values };
 }

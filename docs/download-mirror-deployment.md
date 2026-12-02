@@ -43,7 +43,7 @@ SSH/SCP统一使用15秒连接超时、15秒保活间隔及最多3次无响应�
 4. 上传私有staging，执行其中本次独立远程脚本。`deploy-remote-v2.sh`取得全局flock，要求新sequence严格大于持久feed当前值，以Python整数比较避免溢出；版本化目录名/资产名受固定规则限制。
 5. 发布器逐文件fsync并以硬链接原子放入持久文件区；现有相同hash可幂等复用，不同hash拒绝。旧文件不删除。对公网每份镜像做匿名完整下载/hash检查，文件失败时不推广页面、latest或current。
 6. 暂存新官网，updates链接到持久feed；准备latest302，`nginx -t`后原子切换站点链接并reload，复核首页及latest实际DEB完整hash。再放入不可变`catalog-<sequence>.json`，原子替换current，公网比较原始签名字节。
-7. 完成后按[官网检查器](../scripts/check-website-downloads.py)验证静态/真实JS、四语主题、主/备用链接；验证HEAD/Range/长度/Content-Type、未知文件404，下载并发期间API/SSE健康。当前脚本不替代这些目标环境检查。
+7. 完成后按[官网检查器](../scripts/check-website-downloads.py)验证浏览器渲染、双语主题、主下载链接和 GitHub Release 入口。另核对 HEAD、Range、长度、Content-Type、未知文件 404 及下载并发期间的 API/SSE 健康。
 
 ## 失败、撤回与保留
 

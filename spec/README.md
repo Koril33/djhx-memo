@@ -5,6 +5,7 @@
 | 文档 | 定义内容 |
 |---|---|
 | [client-0.2.12.md](client-0.2.12.md) | **候选分支已实现，仍在三端验收**：Android 图文排版、剪贴板插图、带图分享与空间设置改版 |
+| [website-home.md](website-home.md) | 静态官网首页双语、下载入口和交互式应用示例 |
 | [attachment-auto-gc.md](attachment-auto-gc.md) | 云图片离线无人值守回收：连续观察、成套备份、实例绑定与按代次删除 |
 | [client-0.2.11.md](client-0.2.11.md) | 账号图片容量界面、显式全账号功能范围与生产上传放行边界 |
 | [attachments.md](attachments.md) | 0.2.10 Markdown 图片草案，基于 `v0.2.9`，覆盖本机与账号同步，协议 2 独立扩展，待实现 |
