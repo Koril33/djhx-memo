@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="image_storage">图片空间</string>
+    <string name="cloud_images">云端图片</string>
+    <string name="pending_images_this_device">此设备待上传</string>
+    <string name="image_space_remaining">%1$s：剩余 %2$s / 共 %3$s</string>
+    <string name="cloud_usage_unknown">云端图片：用量暂不可用</string>
+    <string name="image_upload_paused">云端上传已暂停</string>
+    <string name="refresh_image_usage">刷新用量</string>
     <string name="image_copy_incomplete">部分笔记未能复制</string>
     <string name="leave_images_title">有图片等待上传</string>
     <string name="leave_images_help">有 %1$d 张图片尚未确认云端副本。可先导出含回收站的笔记，或继续并将图片保留在此设备。</string>

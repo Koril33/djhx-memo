@@ -25,6 +25,9 @@ import java.util.UUID
 class MemoModel(application: Application, private val gateway: CoreBridge) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, (application as MemoApplication).gateway)
 
+    internal suspend fun imageUsage(profileId: String): JSONObject =
+        gateway.call("attachment_usage", "profile_id" to profileId) as JSONObject
+
     internal suspend fun highlightCode(source: String): CodeHighlights {
         val result = gateway.obj("highlight_code", "source" to source)
         return withContext(Dispatchers.Default) { CodeHighlights(result) }

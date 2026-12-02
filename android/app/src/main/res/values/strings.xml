@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="image_storage">Image storage</string>
+    <string name="cloud_images">Cloud images</string>
+    <string name="pending_images_this_device">Upload queue on this device</string>
+    <string name="image_space_remaining">%1$s: %2$s free of %3$s</string>
+    <string name="cloud_usage_unknown">Cloud images: usage unavailable</string>
+    <string name="image_upload_paused">Cloud uploads paused</string>
+    <string name="refresh_image_usage">Refresh usage</string>
     <string name="image_copy_incomplete">Some notes could not be copied</string>
     <string name="leave_images_title">Images are waiting to upload</string>
     <string name="leave_images_help">%1$d images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.</string>

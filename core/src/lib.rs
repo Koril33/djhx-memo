@@ -500,6 +500,15 @@ impl Engine {
         if action == "search_notes" {
             return self.search_notes(request);
         }
+        if action == "attachment_usage" {
+            let selection = self.selection_revision.load(Ordering::Acquire);
+            let profile = self.profile(request)?;
+            if request["profile_id"].as_str() != Some(profile.id.as_str()) {
+                return Err(AppError::new("INVALID_REQUEST", "需要当前账号空间"));
+            }
+            drop(_activity);
+            return self.attachment_usage(profile, selection);
+        }
         let profile = self.profile(request)?;
         if action == "state" {
             return self.state(&profile);

@@ -61,16 +61,20 @@ pub(super) fn check_pending_budget(db: &Connection, digest: &str, bytes: i64) ->
     Ok(())
 }
 
-pub(super) fn can_queue_uploads(
-    db: &Connection,
-    objects: impl Iterator<Item = (String, u32)>,
-) -> Result<bool> {
-    let mut bytes: i64 = db.query_row(
+fn pending_bytes(db: &Connection) -> Result<i64> {
+    Ok(db.query_row(
         "SELECT COALESCE(SUM(o.size),0) FROM active_attachment_uploads t
          JOIN attachment_objects o ON o.digest=t.digest",
         [],
         |r| r.get(0),
-    )?;
+    )?)
+}
+
+pub(super) fn can_queue_uploads(
+    db: &Connection,
+    objects: impl Iterator<Item = (String, u32)>,
+) -> Result<bool> {
+    let mut bytes = pending_bytes(db)?;
     let mut query =
         db.prepare("SELECT EXISTS(SELECT 1 FROM active_attachment_uploads WHERE digest=?1)")?;
     for (digest, size) in objects {
@@ -254,6 +258,50 @@ impl Engine {
             json!({"insert": ready, "uploads": uploads, "downloads": downloads, "stalled":stalled,
                 "local_only":local_only,
             "revision":self.attachment_revision.load(Ordering::Acquire).to_string()}),
+        )
+    }
+
+    pub(crate) fn attachment_usage(&self, profile: Profile, selection: u64) -> Result<Value> {
+        let session = {
+            let _lease = self.activity.enter()?;
+            if profile.kind != "account" || profile.read_only {
+                return Err(AppError::new(
+                    "ATTACHMENTS_NOT_AVAILABLE",
+                    "此空间无账号图片配额",
+                ));
+            }
+            let db = db::open(&self.path(&profile))?;
+            if !enabled(&db)? || bootstrap::pending(&db)? {
+                return Err(AppError::new(
+                    "ATTACHMENTS_NOT_AVAILABLE",
+                    "账号附件尚未就绪",
+                ));
+            }
+            BoundSession {
+                token: self.token(&profile)?,
+                epoch: db::get_state(&db, "epoch")?.unwrap_or_default(),
+                selection,
+                profile,
+            }
+        };
+        let cloud = self
+            .attachment_http(&session, "GET", "/v1/attachments/limits", None)
+            .ok()
+            .filter(|r| r.status().as_u16() == 200 && epoch_matches(r, &session.epoch))
+            .and_then(|r| read_full(r, 4096).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(cloud_usage);
+        let _lease = self.activity.enter()?;
+        let _guard = self.attachment_fence(&session)?;
+        let db = db::open(&self.path(&session.profile))?;
+        if !enabled(&db)?
+            || bootstrap::pending(&db)?
+            || db::get_state(&db, "epoch")?.as_deref() != Some(&session.epoch)
+        {
+            return Err(AppError::new("SESSION_CHANGED", "空间已变化"));
+        }
+        Ok(
+            json!({"cloud":cloud,"pending_bytes":pending_bytes(&db)?,"pending_limit_bytes":PENDING_LIMIT}),
         )
     }
 
@@ -593,6 +641,14 @@ fn observe_remote(db: &Connection, epoch: &str, digest: &str, present: bool) -> 
     Ok(())
 }
 
+fn cloud_usage(value: Value) -> Option<Value> {
+    let bytes = |key: &str| value[key].as_u64().filter(|v| *v < (1_u64 << 53));
+    Some(
+        json!({"stored_bytes":bytes("stored_bytes")?,"quota_bytes":bytes("quota_bytes")?,
+                "uploads_enabled":value["uploads_enabled"].as_bool()?}),
+    )
+}
+
 fn epoch_matches(response: &Response, epoch: &str) -> bool {
     response
         .headers()
@@ -659,6 +715,20 @@ fn transfer_error(response: Response) -> TransferResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_usage_rejects_invalid_limits_but_accepts_over_quota() {
+        let maximum = (1_u64 << 53) - 1;
+        let valid = json!({"stored_bytes":maximum,"quota_bytes":0,"uploads_enabled":false});
+        assert_eq!(cloud_usage(valid.clone()), Some(valid.clone()));
+        for key in ["quota_bytes", "stored_bytes"] {
+            for invalid in [json!(maximum + 1), json!(-1), Value::Null, json!("30")] {
+                let mut v = valid.clone();
+                v[key] = invalid;
+                assert!(cloud_usage(v).is_none());
+            }
+        }
+    }
 
     #[test]
     fn upload_requires_a_current_shadow_or_frozen_reference() {
