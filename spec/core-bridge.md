@@ -4,6 +4,12 @@
 
 本文件细化 [core-api](core-api.md) 的语言包装，不改变同步协议。Rust 导出 UniFFI 对象 `MemoApp`，桌面 Rust 后端直接使用同一对象。所有调用在平台的后台线程执行。
 
+## 账号图片容量（0.2.10 之后的客户端增量）
+
+设置的「空间与账号」为支持附件的当前账号展示云图片空间和此设备待传空间的剩余量／上限（字节换算），提供刷新；不以张数承诺容量。打开页面或手动刷新才查询，不在常规状态轮询中请求网络。本机空间不显示账号配额。响应只展示给发起查询的空间；离线或无法确认云端状态时显示未知，绝不按零用量推算。
+
+只读桥接 `attachment_usage(profile_id)` 要求当前可用账号，与附件工作器共用会话和 epoch 边界。返回 `{pending_bytes,pending_limit_bytes,cloud}`，`cloud` 为 `{stored_bytes,quota_bytes,uploads_enabled}` 或 `null`。本地计量与插图待传预算相同；云端数字来自当次认证 limits 请求，超额时剩余按零展示。关闭上传时明确提示暂停；该视图不启动传输或改变凭据。
+
 ## 入口与凭据
 
 构造：`MemoApp(root: String, credentials: CredentialStore, allow_insecure_http: bool)`。`root` 由平台选择，不能来自笔记正文或前端任意路径。发布构建传入 false；测试/调试构建可以显式传入 true。

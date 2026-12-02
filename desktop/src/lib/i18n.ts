@@ -3,6 +3,12 @@ export type Language = 'zh-CN' | 'en';
 export const messages = {
   editorSettings: { 'zh-CN': '编辑器', en: 'Editor' },
   shareNote: { 'zh-CN': '分享笔记', en: 'Share note' },
+  imageCapacity: { 'zh-CN': '图片空间', en: 'Image storage' },
+  cloudImages: { 'zh-CN': '云端图片', en: 'Cloud images' },
+  pendingImages: { 'zh-CN': '此设备待上传', en: 'Upload queue on this device' },
+  spaceRemaining: { 'zh-CN': '剩余 {free} / 共 {limit}', en: '{free} free of {limit}' },
+  spaceUnknown: { 'zh-CN': '用量暂不可用', en: 'Usage unavailable' },
+  uploadsPaused: { 'zh-CN': '云端上传已暂停', en: 'Cloud uploads paused' },
   shareManage: { 'zh-CN': '管理分享链接', en: 'Manage share links' },
   shareCreate: { 'zh-CN': '创建链接', en: 'Create link' },
   shareRotate: { 'zh-CN': '重置链接', en: 'Reset link' },

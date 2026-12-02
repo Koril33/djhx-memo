@@ -24,11 +24,11 @@ type Config struct {
 	RegisterAttempts     int
 	Heartbeat            time.Duration
 	// BootstrapDir is an exclusive, private, non-backed-up runtime directory.
-	// Empty directory and allowlist leave the capability off.
+	// Empty directory and scope leave the capability off. A single "all" opts in future accounts too.
 	BootstrapDir   string
 	BootstrapUsers []string
 	// AttachmentsDir and AttachmentsUsers select an exclusive Linux object root
-	// and an explicit allowlist. Writes have a separate opt-in.
+	// and an explicit UUID list or a single "all". Writes have a separate opt-in.
 	AttachmentsDir            string
 	AttachmentsUsers          []string
 	AttachmentsUploadsEnabled bool

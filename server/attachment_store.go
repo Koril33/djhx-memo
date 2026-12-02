@@ -36,7 +36,7 @@ type attachmentLabConfig struct {
 type attachmentLab struct {
 	root      *os.Root
 	rootLock  *os.File
-	users     map[string]struct{}
+	users     accountScope
 	paused    bool
 	quota     int64
 	closed    atomic.Bool
@@ -57,12 +57,9 @@ func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, erro
 	if runtime.GOOS != "linux" || (!cfg.enabledByConfig && !s.cfg.DevHTTP) || !s.store.attachmentLab || !filepath.IsAbs(cfg.dir) || len(cfg.users) == 0 {
 		return nil, errors.New("attachment storage requires Linux, an absolute private directory and explicit accounts")
 	}
-	users := make(map[string]struct{}, len(cfg.users))
-	for _, u := range cfg.users {
-		if !uuidPattern.MatchString(u) {
-			return nil, errors.New("invalid attachment lab user")
-		}
-		users[u] = struct{}{}
+	users, err := parseAccountScope(cfg.users)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.Mkdir(cfg.dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, errors.New("cannot create attachment lab directory")
@@ -128,8 +125,7 @@ func (a *attachmentLab) enabled(owner identity) bool {
 	if a == nil || a.closed.Load() {
 		return false
 	}
-	_, ok := a.users[owner.UserID]
-	return ok
+	return a.users.permits(owner.UserID)
 }
 
 func (a *attachmentLab) syncDir() error {

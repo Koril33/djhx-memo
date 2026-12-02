@@ -46,6 +46,9 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
         "profiles"
     )?.objects().orEmpty().any { it.optString("kind") == "account" }
     val needsAuth = isAccount && model.state.optJSONObject("sync")?.optString("state") == "auth_required"
+    val imageUsage = if (tab == "spaces" && isAccount && profileId != null && !needsAuth &&
+        model.state.optJSONObject("attachments")?.optBoolean("insert") == true
+    ) rememberImageUsagePanel(model, profileId) else null
     val shareBinding = model.shareBinding()
     var shareManager by remember(shareBinding) { mutableStateOf(false) }
 
@@ -118,6 +121,9 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                         !model.busy
                                     ) { model.switchProfile(saved.getString("id")) }
                                 }
+                            }
+                            if (imageUsage != null) {
+                                item(key = "usage-$profileId") { ImageStorageSettings(imageUsage) }
                             }
                             if (isAccount) {
                                 if (shareBinding != null) {

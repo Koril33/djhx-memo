@@ -38,6 +38,104 @@ fn image_lookup(note: &Value) -> Value {
 }
 
 #[test]
+fn image_usage_reads_only_the_selected_session_and_reports_offline_as_unknown() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let (root, engine, bytes) = fixture();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let profile = Profile {
+        id: id(),
+        kind: "account".into(),
+        label: "fixture".into(),
+        server_url: Some(format!("http://{}", listener.local_addr().unwrap())),
+        user_id: Some(id()),
+        username: Some("fixture".into()),
+        device_id: Some(id()),
+        read_only: false,
+    };
+    let local = insert(&engine, &draft("", 0, 0), &bytes).unwrap();
+    let digest = image_lookup(&local["note"])["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let size = object(&db::open(&engine.path(&Profile::local())).unwrap(), &digest)
+        .unwrap()
+        .unwrap()
+        .size;
+    {
+        let mut registry = engine.registry.lock().unwrap();
+        registry.selected = profile.id.clone();
+        registry.profiles.push(profile.clone());
+    }
+    engine
+        .tokens
+        .lock()
+        .unwrap()
+        .insert(profile.id.clone(), "fixture".into());
+    let epoch = id();
+    let db = db::open(&engine.path(&profile)).unwrap();
+    for (key, value) in [
+        ("epoch", epoch.as_str()),
+        ("attachment_epoch", &epoch),
+        ("attachment_enabled", "1"),
+    ] {
+        db::set_state(&db, key, value).unwrap();
+    }
+    engine
+        .dispatch(&json!({"action":"import","profile_id":profile.id,"source_profile_id":"local"}))
+        .unwrap();
+    let generation = engine.selection_revision.load(Ordering::Acquire);
+    engine
+        .dispatch(&json!({"action":"switch","profile_id":"local"}))
+        .unwrap();
+    engine
+        .dispatch(&json!({"action":"switch","profile_id":profile.id}))
+        .unwrap();
+    assert_eq!(
+        engine
+            .attachment_usage(profile.clone(), generation)
+            .unwrap_err()
+            .code,
+        "SESSION_CHANGED"
+    );
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).unwrap();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(&stream).lines().map(|l| l.unwrap());
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .starts_with("GET /v1/attachments/limits ")
+        );
+        assert!(
+            lines
+                .take_while(|l| !l.is_empty())
+                .any(|l| l.eq_ignore_ascii_case("authorization: Bearer fixture"))
+        );
+        let body = r#"{"stored_bytes":123,"quota_bytes":31457280,"uploads_enabled":false}"#;
+        write!(stream,"HTTP/1.1 200 OK\r\nX-Memo-Epoch: {epoch}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let q = json!({"action":"attachment_usage","profile_id":profile.id});
+    let v = engine.dispatch(&q).unwrap();
+    worker.join().unwrap();
+    assert_eq!(v["cloud"]["stored_bytes"], 123);
+    assert_eq!(v["pending_bytes"], size);
+    assert_eq!(v["pending_limit_bytes"], 100 << 20);
+    let offline = engine.dispatch(&q).unwrap();
+    assert!(offline["cloud"].is_null());
+    assert_eq!(offline["pending_bytes"], size);
+    drop(db);
+    drop(engine);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn cross_space_copy_and_trash_export_keep_private_generations() {
     let (root, engine, bytes) = fixture();
     let source = insert(&engine, &draft("local image", 11, 11), &bytes).unwrap();

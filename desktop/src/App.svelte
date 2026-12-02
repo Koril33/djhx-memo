@@ -10,6 +10,7 @@
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
   import ShareDialog from './ShareDialog.svelte';
+  import ImageStorage from './ImageStorage.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
   import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
@@ -2475,6 +2476,9 @@
           </div>{/if}
         {#if settingsTab === 'account'}
           <h3>{t('currentSpace')}</h3>
+          {#if state?.profile.kind === 'account' && state.attachments?.insert && state.sync.state !== 'auth_required'}
+            {#key state.profile.id}<ImageStorage profile={state.profile.id} {t} />{/key}
+          {/if}
           {#if state?.share_session}
             <button disabled={busy} on:click={() => run(() => openShare(false))}
               >{t('shareManage')}</button
