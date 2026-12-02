@@ -2,6 +2,7 @@ import { icons } from './icons';
 import { createTranslator, type Language } from './i18n';
 import { Marked, type Tokens, type Token } from 'marked';
 import type { CodeHighlights } from './code-highlights';
+import { prepareAttachmentSource, type ImageNode } from './attachment-preview';
 
 export function escapeHtml(value: string): string {
   return value.replace(
@@ -75,8 +76,13 @@ export function renderMarkdown(
   previewVersion = '',
   language: Language = 'zh-CN',
   highlights?: CodeHighlights,
+  images: readonly ImageNode[] = [],
 ): string {
-  source = source.replace(/\r\n?/g, '\n');
+  const normalized = source.replace(/\r\n?/g, '\n');
+  // Signed native offsets name the original saved source. Never apply them
+  // after a normalization that changed its UTF-16 offsets.
+  const layout = prepareAttachmentSource(normalized, source === normalized ? images : []);
+  source = layout.transformed;
   const t = createTranslator(language);
   const parser = new Marked({ gfm: true, breaks: false, async: false });
   const codeBlocks = new Map(
@@ -105,8 +111,17 @@ export function renderMarkdown(
       html({ text }: Tokens.HTML | Tokens.Tag) {
         return `<span class="raw-html">${escapeHtml(text)}</span>`;
       },
-      image({ text }: Tokens.Image) {
-        return `<span class="blocked-image">[${t('imageLabel')}: ${escapeHtml(text || t('imageBlocked'))}]</span>`;
+      image({ href, text }: Tokens.Image) {
+        const node = layout.markers.get(href);
+        if (!node) {
+          return `<span class="blocked-image">[${t('imageLabel')}: ${escapeHtml(text || t('imageBlocked'))}]</span>`;
+        }
+        const alt = escapeHtml(node.alt);
+        const unavailable = escapeHtml(t('attachmentUnavailable'));
+        if (!node.url) return `<span class="blocked-image">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
+        const width = Math.max(1, Math.min(2048, Math.floor(node.width ?? 1)));
+        const height = Math.max(1, Math.min(2048, Math.floor(node.height ?? 1)));
+        return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
       },
       link({ href, tokens }: Tokens.Link) {
         const label = this.parser.parseInline(tokens);
@@ -118,7 +133,7 @@ export function renderMarkdown(
       checkbox(token: LocatedCheckbox) {
         if (token.sourceLine === undefined || !interactive)
           return `<span class="task-static ${token.checked ? 'checked' : ''}" role="checkbox" aria-readonly="true" aria-checked="${token.checked}" aria-label="${token.checked ? t('taskUncheck') : t('taskCheck')}">${token.checked ? checkIcon() : ''}</span> `;
-        return `<button type="button" class="task-check ${token.checked ? 'checked' : ''}" data-task-line="${token.sourceLine}" data-preview-version="${escapeHtml(previewVersion)}" role="checkbox" aria-checked="${token.checked}" title="${token.checked ? t('taskUncheck') : t('taskCheck')}" aria-label="${token.checked ? t('taskUncheck') : t('taskCheck')}">${token.checked ? checkIcon() : ''}</button> `;
+        return `<button type="button" class="task-check ${token.checked ? 'checked' : ''}" data-task-line="${layout.originalLine(token.sourceLine)}" data-preview-version="${escapeHtml(previewVersion)}" role="checkbox" aria-checked="${token.checked}" title="${token.checked ? t('taskUncheck') : t('taskCheck')}" aria-label="${token.checked ? t('taskUncheck') : t('taskCheck')}">${token.checked ? checkIcon() : ''}</button> `;
       },
     },
   });
@@ -135,7 +150,7 @@ export function renderMarkdown(
       const html = parser.parser([token]);
       return html.replace(
         /^<([a-z][\w-]*)(?=[\s>])/,
-        `$& data-source-from="${from}" data-source-to="${position}"`,
+        `$& data-source-from="${layout.originalOffset(from)}" data-source-to="${layout.originalOffset(position)}"`,
       );
     })
     .join('');

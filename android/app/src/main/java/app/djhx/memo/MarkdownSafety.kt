@@ -23,7 +23,13 @@ object MarkdownSafety {
         .includeSourceSpans(IncludeSourceSpans.BLOCKS)
         .build()
 
-    fun parse(source: String): Node = parser.parse(source)
+    private val attachmentParser = Parser.builder()
+        .extensions(extensions)
+        .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
+        .build()
+
+    fun parse(source: String, includeInlinePositions: Boolean = false): Node =
+        (if (includeInlinePositions) attachmentParser else parser).parse(source)
 
     fun safeLink(destination: String): Boolean = runCatching {
         val uri = URI(destination)

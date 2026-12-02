@@ -58,9 +58,22 @@ export interface AppState {
   profiles: Profile[];
   event_seq: string;
   sync: SyncInfo;
+  share_session?: string | null;
+  attachments?: { insert: boolean; revision: string; uploads?: number; downloads?: number; stalled?: number; local_only?: number };
   credential_persistent: boolean;
   local_import_count: number;
   redirects?: Record<string, string>;
+}
+export interface ShareState {
+  note_id: string;
+  note_rev: string;
+  version: string;
+  share: { url: string; created_at: string; expires_at: string } | null;
+}
+export interface ShareTarget {
+  profile: string;
+  session: string;
+  note?: Pick<Note, 'id' | 'generation' | 'title'>;
 }
 export interface Device {
   id: string;

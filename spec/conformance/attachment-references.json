@@ -1,0 +1,11 @@
+{
+  "digest": "a19fa19fa19fa19fa19fa19fa19fa19fa19fa19fa19fa19fa19fa19fa19fa19f",
+  "cases": [
+    {"id": "inline-empty", "markdown": "![](djhx:attachment/sha256/%s)", "occurrences": 1},
+    {"id": "entity-escape", "markdown": "段落😀\r\n\r\n> ![中**文**](djhx&#58;attachment/sha256/%s?h=4&amp;w=2) ![图](djhx\\:attachment/sha256/%s)", "occurrences": 2},
+    {"id": "reference-and-link", "markdown": "![**图**][p]\r\n\r\n[保留][p]\r\n\r\n[p]: djhx:attachment/sha256/%s \"sample title\"", "occurrences": 1},
+    {"id": "multiline-reference", "markdown": "> ![前\r\n> 后][ref]\r\n\r\n[ref]: djhx:attachment/sha256/%s\r\n", "occurrences": 1},
+    {"id": "ignored-contexts", "markdown": "`![](djhx:attachment/sha256/%s)`\n\n[link](djhx:attachment/sha256/%s)\n\n![wrong](djhx:attachment/sha256/%sa)\n\n![wrong](djhx:attachment/sha256/%s?w=4%20)", "occurrences": 0},
+    {"id": "nested-alt", "markdown": "![![inner](djhx:attachment/sha256/%s)](https://example.test/blocked.png)", "occurrences": 0}
+  ]
+}

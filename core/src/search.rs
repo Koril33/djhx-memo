@@ -137,12 +137,12 @@ fn score(title_hit: bool, hit_count: usize, first_byte: usize) -> i64 {
 pub(crate) fn build_hit(
     note_id: &str,
     content: &str,
+    title: String,
     deleted: bool,
     updated_at: &str,
     generation: i64,
     query: &str,
 ) -> SearchHit {
-    let title = crate::model::title(content);
     let ranges = find_matches(content, query);
     let title_ranges = find_matches(&title, query);
     let hit_count = ranges.len();

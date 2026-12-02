@@ -161,13 +161,18 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val shareBinding = model.shareBinding()
+    var shareTarget by remember(shareBinding) { mutableStateOf<ShareTarget?>(null) }
+    shareTarget?.let { target -> ShareDialog(model, target) { shareTarget = null } }
     val context = LocalContext.current
     val menuConfiguration = LocalConfiguration.current
     val currentContext = rememberUpdatedState(context)
-    var noteExportId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedExportId by rememberSaveable { mutableStateOf<String?>(null) }
+    val noteExportId = model.noteExport.session.id ?: savedExportId
     noteExportId?.let { id ->
+        LaunchedEffect(id) { savedExportId = id }
         key(id) {
-            NoteExportPicker(id, model) { completed -> if (noteExportId == completed) noteExportId = null }
+            NoteExportPicker(id, model) { completed -> if (savedExportId == completed) savedExportId = null }
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -236,6 +241,13 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                 importer.launch(arrayOf("text/markdown", "text/plain", "application/octet-stream"))
             }
         }
+    }
+    val imageSelectionSource = remember { ImageSelectionSource() }
+    var imagePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val token = imagePickerToken
+        imagePickerToken = null
+        if (token != null) model.completeImage(token, uri)
     }
     BackHandler(model.selecting && !settings) { if (!model.busy) model.cancelSelection() }
     BackHandler(model.editorOpen && !settings) { model.backToList() }
@@ -396,6 +408,19 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     LocalContext provides context,
                                     LocalConfiguration provides menuConfiguration
                                 ) {
+                                    if (model.canInsertImage && !readOnly && !preview) {
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_file_input,
+                                            stringResource(R.string.insert_image),
+                                            !model.busy && imagePickerToken == null && !model.updateLocked
+                                        ) {
+                                            more = false
+                                            model.beginImage(imageSelectionSource.selection(model.content)) { token ->
+                                                imagePickerToken = token
+                                                imagePicker.launch(arrayOf("image/jpeg", "image/png"))
+                                            }
+                                        }
+                                    }
                                     if (model.editorOpen && !preview && !readOnly) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_search,
@@ -414,6 +439,16 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                         ) {
                                             more = false
                                             outlineSheet = true
+                                        }
+                                    }
+                                    if (shareBinding != null && model.editorOpen && model.selected?.optBoolean("deleted") == false) {
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_copy,
+                                            stringResource(R.string.share_note),
+                                            !model.busy && deviceHasInternetRoute
+                                        ) {
+                                            more = false
+                                            scope.launch { shareTarget = model.shareNoteTarget(shareBinding) }
                                         }
                                     }
                                     if (model.editorOpen && model.selected != null) {
@@ -462,7 +497,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     ) {
                                         more = false
                                         if (model.editorOpen) {
-                                            model.beginNoteExport()?.let { noteExportId = it.id }
+                                            model.requestNoteExport()
                                         } else {
                                             export()
                                         }
@@ -561,15 +596,27 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         onBlur = model::retrySave,
                         onComposition = model::composing,
                         onEdit = model::edit,
+                        imageSelectionSource = imageSelectionSource,
                         outlineTarget = model.outlineTarget,
                         onOutlineTargetConsumed = model::consumeOutlineTarget
                     )
                     if (preview || readOnly) {
+                        val native = model.imageGateway?.takeIf { !model.updateLocked }
+                        val saved = model.selected?.takeIf { it.optString("content") == model.content }
+                        val images = rememberPreviewImages(
+                            native,
+                            profile?.optString("id"),
+                            saved?.nullableString("id"),
+                            saved?.nullableString("generation"),
+                            model.state.optJSONObject("attachments")?.optString("revision")
+                        )
                         MarkdownPreview(
                             model.content,
                             editable = !readOnly && !model.busy,
                             codeHighlights = codeHighlights,
                             modifier = Modifier.fillMaxSize(),
+                            images = images,
+                            decodeImage = native?.let { it::decodeImage },
                             onTask = model::toggleTask,
                             onLink = onLink
                         )
@@ -591,6 +638,65 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                 )
             }
         }
+    }
+    model.leaveImages?.let { confirmation ->
+        MemoAlertDialog(
+            onDismissRequest = { model.finishLeaveImages(false) },
+            title = { Text(stringResource(R.string.leave_images_title)) },
+            text = { Text(stringResource(R.string.leave_images_help, confirmation.count)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val source = model.finishLeaveImages(false)
+                    if (source != null) scope.launch {
+                        model.export(source)?.let { exporter.launch(it.getString("filename")) }
+                    }
+                }) { Text(stringResource(R.string.export_zip)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.finishLeaveImages(false) }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { model.finishLeaveImages(true) }) { Text(stringResource(R.string.leave_images_continue)) }
+            }
+        )
+    }
+    model.imageCopyConfirmation?.let { confirmation ->
+        MemoAlertDialog(
+            onDismissRequest = { model.finishImageCopy(false) },
+            title = { Text(stringResource(R.string.image_copy_incomplete)) },
+            text = { Text(stringResource(R.string.image_copy_help, confirmation.ids.length(), confirmation.missing)) },
+            confirmButton = {
+                TextButton(onClick = { model.finishImageCopy(true) }) { Text(stringResource(R.string.image_copy_text)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.finishImageCopy(false) }) { Text(stringResource(R.string.skip_import)) }
+            }
+        )
+    }
+    model.imageExportConfirmation?.let { confirmation ->
+        MemoAlertDialog(
+            onDismissRequest = { model.finishImageExportConfirmation(false) },
+            title = { Text(stringResource(R.string.image_export_incomplete)) },
+            text = {
+                Text(
+                    if (confirmation.overBudget) {
+                        stringResource(
+                            R.string.image_export_budget
+                        )
+                    } else {
+                        stringResource(R.string.image_export_missing, confirmation.missing)
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { model.finishImageExportConfirmation(true) }
+                ) { Text(stringResource(R.string.export_text_only)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { model.finishImageExportConfirmation(false) }
+                ) { Text(stringResource(R.string.cancel)) }
+            }
+        )
     }
     importTarget?.let { target ->
         val destination = profile?.takeIf { it.optString("id") == target }
@@ -1230,6 +1336,21 @@ private fun StatusDetails(model: MemoModel, onSpace: () -> Unit, onClose: () -> 
                         stringResource(R.string.last_sync, formattedTime(sync?.optString("last_success"))),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    model.state.optJSONObject("attachments")?.let { images ->
+                        Text(
+                            stringResource(
+                                R.string.attachment_queue,
+                                images.optInt("uploads"),
+                                images.optInt("downloads"),
+                                images.optInt("stalled")
+                            )
+                        )
+                        if (images.optBoolean("insert") && images.optInt("downloads") > 0) {
+                            TextButton(onClick = model::retryAttachmentDownloads, enabled = !model.busy) {
+                                Text(stringResource(R.string.attachment_retry_downloads))
+                            }
+                        }
+                    }
                 }
                 sync?.optJSONObject("error")?.let {
                     Text(stringResource(errorResource(it.optString("code"))), color = MaterialTheme.colorScheme.error)

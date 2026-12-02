@@ -27,6 +27,16 @@ type Config struct {
 	// Empty directory and allowlist leave the capability off.
 	BootstrapDir   string
 	BootstrapUsers []string
+	// AttachmentsDir and AttachmentsUsers select an exclusive Linux object root
+	// and an explicit allowlist. Writes have a separate opt-in.
+	AttachmentsDir            string
+	AttachmentsUsers          []string
+	AttachmentsUploadsEnabled bool
+	attachmentLab             *attachmentLabConfig
+	// ShareOrigin is the public HTTPS origin. Empty disables sharing.
+	ShareOrigin string
+	// ShareUsers scopes an enabled origin to a pilot. Empty permits all accounts.
+	ShareUsers []string
 }
 type rateEntry struct {
 	count   int
@@ -40,15 +50,17 @@ type stream struct {
 
 // Server implements the v1 HTTP API. Call Handler to mount it on a standard HTTP server.
 type Server struct {
-	store     *Store
-	cfg       Config
-	proxy     []*net.IPNet
-	dummyHash string
-	mu        sync.Mutex
-	rates     map[string]rateEntry
-	streams   map[string]*stream
-	authSlots chan struct{}
-	bootstrap *bootstrapCache
+	store       *Store
+	cfg         Config
+	proxy       []*net.IPNet
+	dummyHash   string
+	mu          sync.Mutex
+	rates       map[string]rateEntry
+	streams     map[string]*stream
+	authSlots   chan struct{}
+	bootstrap   *bootstrapCache
+	attachments *attachmentLab
+	shares      *shareService
 }
 
 // New validates configuration and initializes request limiting and SSE coordination.
@@ -74,8 +86,27 @@ func New(store *Store, cfg Config) (*Server, error) {
 		s.proxy = append(s.proxy, block)
 	}
 	var err error
+	if cfg.AttachmentsDir != "" || len(cfg.AttachmentsUsers) != 0 || cfg.AttachmentsUploadsEnabled {
+		if cfg.attachmentLab != nil {
+			return nil, errors.New("attachment validation configuration supplied twice")
+		}
+		cfg.attachmentLab = &attachmentLabConfig{
+			dir: cfg.AttachmentsDir, users: cfg.AttachmentsUsers, paused: !cfg.AttachmentsUploadsEnabled, enabledByConfig: true,
+		}
+	}
+	s.shares, err = newShareService(cfg.ShareOrigin, cfg.ShareUsers)
+	if err != nil {
+		return nil, err
+	}
 	s.bootstrap, err = newBootstrap(s)
 	if err != nil {
+		return nil, err
+	}
+	s.attachments, err = newAttachmentLab(s, cfg.attachmentLab)
+	if err != nil {
+		if s.bootstrap != nil {
+			s.bootstrap.close()
+		}
 		return nil, err
 	}
 	return s, nil
@@ -131,27 +162,38 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 func httpStatus(code string) int {
 	switch code {
+	case "ATTACHMENT_EXPORT_INCOMPLETE":
+		return 409
 	case "INVALID_REQUEST":
 		return 400
-	case "PAYLOAD_TOO_LARGE":
+	case "PAYLOAD_TOO_LARGE", "ATTACHMENT_TOO_LARGE":
 		return 413
+	case "ATTACHMENT_LENGTH_REQUIRED":
+		return 411
+	case "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE":
+		return 415
+	case "ATTACHMENT_UPLOAD_TIMEOUT":
+		return 408
+	case "ATTACHMENT_STORAGE_FULL":
+		return 507
 	case "AUTH_REQUIRED", "AUTH_INVALID_CREDENTIALS":
 		return 401
-	case "INVITE_INVALID":
+	case "INVITE_INVALID", "ATTACHMENT_QUOTA_EXCEEDED":
 		return 403
 	case "NOT_FOUND":
 		return 404
-	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE":
+	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE",
+		"SHARE_NOTE_UNAVAILABLE", "SHARE_STATE_CHANGED", "SHARE_LIMIT_REACHED":
 		return 409
 	case "BOOTSTRAP_EXPIRED":
 		return 410
-	case "NOTE_TOO_LARGE", "NOTE_NOT_FOUND", "INVALID_BASE_REV":
+	case "NOTE_TOO_LARGE", "NOTE_NOT_FOUND", "INVALID_BASE_REV", "ATTACHMENT_DIGEST_MISMATCH", "ATTACHMENT_INVALID_IMAGE":
 		return 422
 	case "PROTOCOL_UNSUPPORTED":
 		return 426
 	case "RATE_LIMITED":
 		return 429
-	case "SERVER_BUSY":
+	case "SERVER_BUSY", "ATTACHMENTS_DISABLED", "ATTACHMENT_GC_DISABLED":
 		return 503
 	default:
 		return 500
@@ -159,6 +201,12 @@ func httpStatus(code string) int {
 }
 func writeError(w http.ResponseWriter, r *http.Request, e error) {
 	a := internal(e)
+	if r.Method == http.MethodHead && attachmentPath(r.URL.Path) {
+		w.Header().Set("X-Memo-Error-Code", a.Code)
+		w.Header().Set("X-Memo-Error-Retryable", strconv.FormatBool(a.Retryable))
+		w.WriteHeader(httpStatus(a.Code))
+		return
+	}
 	writeJSON(w, httpStatus(a.Code), map[string]any{"error": a, "request_id": r.Header.Get("X-Internal-Request-ID")})
 }
 func readJSON(w http.ResponseWriter, r *http.Request, max int, dst any) error {
@@ -182,6 +230,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", requestID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.URL.Path == "/s" || strings.HasPrefix(r.URL.Path, "/s/") {
+		s.publicShare(w, r)
+		return
+	}
 	if r.Header.Get("Origin") != "" {
 		writeError(w, r, apiError("INVALID_REQUEST"))
 		return
@@ -217,6 +269,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case shareAPIRoute(r.URL.Path):
+		e = s.shareHTTP(w, r, a)
+		if e == nil {
+			return
+		}
 	case r.URL.Path == "/v1/auth/logout" && r.Method == http.MethodPost:
 		e = s.store.revoke(r.Context(), a, a.DeviceID)
 		if e == nil {
@@ -244,10 +301,25 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		e = err
 		if e == nil {
 			status := map[string]any{"epoch": s.cfg.Epoch, "head_seq": num(h), "protocol_version": 2}
+			var capabilities []string
 			if s.bootstrap.enabled(a) {
-				status["capabilities"] = []string{"bootstrap_snapshot_v1"}
+				capabilities = append(capabilities, "bootstrap_snapshot_v1")
+			}
+			if s.attachments.enabled(a) {
+				capabilities = append(capabilities, "attachments_v1")
+			}
+			if s.shares.enabled(a.UserID) {
+				capabilities = append(capabilities, shareCapability)
+			}
+			if len(capabilities) > 0 {
+				status["capabilities"] = capabilities
 			}
 			writeJSON(w, 200, status)
+			return
+		}
+	case attachmentPath(r.URL.Path):
+		e = s.attachmentHTTP(w, r, a)
+		if e == nil {
 			return
 		}
 	case r.URL.Path == "/v1/sync/bootstrap" && r.Method == http.MethodPost:
@@ -611,6 +683,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, a identity) {
 func (s *Server) Shutdown(ctx context.Context) error {
 	if s.bootstrap != nil {
 		s.bootstrap.close()
+	}
+	if s.attachments != nil {
+		s.attachments.close()
 	}
 	s.mu.Lock()
 	for id, st := range s.streams {

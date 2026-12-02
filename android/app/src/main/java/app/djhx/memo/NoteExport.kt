@@ -8,16 +8,40 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.djhx_memo_core.LocalExportJob
 import uniffi.djhx_memo_core.markdownExportFilename
 import java.util.UUID
 
-internal data class NoteExportSnapshot(val id: String, val filename: String, val text: String)
+internal data class ImageExportConfirmation(val request: org.json.JSONObject, val missing: Int, val overBudget: Boolean)
+
+internal data class NoteExportSnapshot(
+    val id: String,
+    val filename: String,
+    val text: String,
+    val zip: Boolean = false,
+    val job: LocalExportJob? = null
+)
 
 /** One immutable picker request; a stale result cannot consume a subsequent note. */
 internal class NoteExportSession {
-    private var pending: NoteExportSnapshot? = null
+    private var pending by mutableStateOf<NoteExportSnapshot?>(null)
+    val id: String? get() = pending?.id
+    val active: Boolean get() = pending != null
+
+    fun beginNative(filename: String, zip: Boolean, job: LocalExportJob): NoteExportSnapshot? {
+        if (pending != null) {
+            job.destroy()
+            return null
+        }
+        return NoteExportSnapshot(UUID.randomUUID().toString(), filename, "", zip, job).also { pending = it }
+    }
+
+    fun cancel(id: String) {
+        take(id)?.job?.destroy()
+    }
     fun begin(text: String): NoteExportSnapshot? {
         if (pending != null || text.isBlank()) return null
         return NoteExportSnapshot(
@@ -34,7 +58,8 @@ internal class NoteExportSession {
 @Composable
 internal fun NoteExportPicker(id: String, model: MemoModel, finished: (String) -> Unit) {
     var launched by rememberSaveable(id) { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+    val mime = if (model.peekNoteExport(id)?.zip == true) "application/zip" else "text/markdown"
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mime)) { uri ->
         model.completeNoteExport(id, uri)
         finished(id)
     }
@@ -48,11 +73,11 @@ internal fun NoteExportPicker(id: String, model: MemoModel, finished: (String) -
             try {
                 picker.launch(snapshot.filename)
             } catch (_: android.content.ActivityNotFoundException) {
-                model.takeNoteExport(id)
+                model.noteExport.session.cancel(id)
                 model.reportText(R.string.export_missing)
                 finished(id)
             } catch (_: SecurityException) {
-                model.takeNoteExport(id)
+                model.noteExport.session.cancel(id)
                 model.reportText(R.string.export_permission)
                 finished(id)
             }
@@ -82,7 +107,10 @@ internal class NoteExportCoordinator(
         private set
     fun complete(id: String, uri: Uri?) {
         val snapshot = session.take(id)
-        if (uri == null) return
+        if (uri == null) {
+            snapshot?.job?.destroy()
+            return
+        }
         if (snapshot == null) {
             failed(R.string.export_expired)
             return
@@ -90,7 +118,12 @@ internal class NoteExportCoordinator(
         writing = true
         scope.launch {
             try {
-                writeMarkdown(context, uri, snapshot.text)
+                val job = snapshot.job
+                if (job == null) {
+                    writeMarkdown(context, uri, snapshot.text)
+                } else {
+                    writeNativeExport(context, uri, job)
+                }
                 success()
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
@@ -100,7 +133,10 @@ internal class NoteExportCoordinator(
                 failed(R.string.export_io)
             } catch (_: Exception) {
                 failed(R.string.export_incomplete)
-            } finally { writing = false }
+            } finally {
+                snapshot.job?.destroy()
+                writing = false
+            }
         }
     }
 }
@@ -115,5 +151,25 @@ internal fun MemoModel.beginNoteExport(): NoteExportSnapshot? {
     return noteExport.session.begin(content)
 }
 internal fun MemoModel.peekNoteExport(id: String): NoteExportSnapshot? = noteExport.session.peek(id)
-internal fun MemoModel.takeNoteExport(id: String): NoteExportSnapshot? = noteExport.session.take(id)
 internal fun MemoModel.completeNoteExport(id: String, uri: Uri?) = noteExport.complete(id, uri)
+
+private suspend fun writeNativeExport(context: Context, uri: Uri, job: LocalExportJob) = withContext(Dispatchers.IO) {
+    var completed = false
+    try {
+        val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("EXPORT_FAILED")
+        output.use { stream ->
+            while (true) {
+                ensureActive()
+                val bytes = job.readChunk()
+                if (bytes.isEmpty()) break
+                stream.write(bytes)
+            }
+            stream.flush()
+        }
+        completed = true
+    } catch (_: uniffi.djhx_memo_core.LocalExportException) {
+        throw java.io.IOException("EXPORT_FAILED")
+    } finally {
+        if (!completed) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+    }
+}

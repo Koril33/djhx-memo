@@ -2,6 +2,46 @@
 export type Language = 'zh-CN' | 'en';
 export const messages = {
   editorSettings: { 'zh-CN': '编辑器', en: 'Editor' },
+  shareNote: { 'zh-CN': '分享笔记', en: 'Share note' },
+  shareManage: { 'zh-CN': '管理分享链接', en: 'Manage share links' },
+  shareCreate: { 'zh-CN': '创建链接', en: 'Create link' },
+  shareRotate: { 'zh-CN': '重置链接', en: 'Reset link' },
+  shareRevoke: { 'zh-CN': '停止分享', en: 'Stop sharing' },
+  shareCopy: { 'zh-CN': '复制链接', en: 'Copy link' },
+  shareCopied: { 'zh-CN': '链接已复制', en: 'Link copied' },
+  shareEmpty: { 'zh-CN': '没有有效的分享链接。', en: 'No active share links.' },
+  shareConfirm: {
+    'zh-CN': '持有链接的人可以查看当前云端版本，也能看到之后同步的修改，并可保存或转发内容。',
+    en: 'Anyone with the link can view the current cloud version and future synced edits, and can save or forward the content.',
+  },
+  shareResetConfirm: {
+    'zh-CN': '重置后，旧链接将失效。',
+    en: 'The old link will stop working after the reset.',
+  },
+  shareExpires: { 'zh-CN': '有效期', en: 'Expires after' },
+  shareDays: { 'zh-CN': '{days} 天', en: '{days} days' },
+  shareUntil: { 'zh-CN': '到期时间 {time}', en: 'Expires {time}' },
+  shareRefresh: { 'zh-CN': '刷新', en: 'Refresh' },
+  shareUnknown: {
+    'zh-CN': '分享现状尚未确认，请刷新。',
+    en: 'Share status is unconfirmed. Refresh to check.',
+  },
+  shareChanged: {
+    'zh-CN': '云端版本或授权已变化，请刷新后重新确认。',
+    en: 'The cloud version or share changed. Refresh and confirm again.',
+  },
+  shareUnavailable: {
+    'zh-CN': '这条笔记当前无法分享。',
+    en: 'This note is unavailable for sharing.',
+  },
+  sharePending: {
+    'zh-CN': '笔记尚未同步到云端，请同步后重试。',
+    en: 'The note is still syncing. Try again after it has synced.',
+  },
+  shareLimit: {
+    'zh-CN': '此账号已达到分享数量上限。',
+    en: 'This account has reached its share limit.',
+  },
   markdownLint: { 'zh-CN': 'Markdown 格式检查', en: 'Markdown style checks' },
   splitScrollSync: { 'zh-CN': '对照同步滚动', en: 'Sync split scrolling' },
   lintHelp: {
@@ -236,8 +276,8 @@ export const messages = {
     en: 'ZIP exported: {path}',
   },
   noteExported: {
-    'zh-CN': '笔记已导出为 Markdown：{path}',
-    en: 'Note exported as Markdown: {path}',
+    'zh-CN': '笔记已导出：{path}',
+    en: 'Note exported: {path}',
   },
   rescued: {
     'zh-CN': '当前文字已保全为 Markdown：{path}',
@@ -889,6 +929,25 @@ export const messages = {
     'zh-CN': '已禁止自动加载',
     en: 'Automatic loading blocked',
   },
+  attachmentInsert: { 'zh-CN': '插入图片', en: 'Insert image' },
+  attachmentLoad: { 'zh-CN': '加载图片', en: 'Load image' },
+  imageCopyIncomplete: { 'zh-CN': '少量笔记仍待复制', en: 'Some notes could not be copied' },
+  imageCopyHelp: { 'zh-CN': '{notes} 篇笔记未能完整复制，已识别 {images} 张无法随附的图片。可稍后重试或仅复制这些笔记的 Markdown。', en: '{notes} notes could not be copied in full. {images} images were identified as unavailable. Retry later or copy the Markdown only.' },
+  imageCopyText: { 'zh-CN': '仅复制文字', en: 'Copy text only' },
+  attachmentTransfers: { 'zh-CN': '图片传输', en: 'Image transfers' },
+  attachmentQueue: { 'zh-CN': '{uploads} 待上传，{downloads} 待下载，{stalled} 项等待重试或处理', en: '{uploads} to upload, {downloads} to download, {stalled} awaiting retry or attention' },
+  leaveImagesTitle: { 'zh-CN': '有图片等待上传', en: 'Images are waiting to upload' },
+  leaveImagesHelp: { 'zh-CN': '有 {count} 张图片尚未确认云端副本。可先导出含回收站的笔记，或继续并将图片保留在此设备。', en: '{count} images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.' },
+  leaveImagesContinue: { 'zh-CN': '继续离开', en: 'Continue leaving' },
+  attachmentRetry: { 'zh-CN': '重试图片下载', en: 'Retry image downloads' },
+  attachmentUnavailable: { 'zh-CN': '图片暂不可用', en: 'Image unavailable' },
+  attachmentReadFailed: { 'zh-CN': '无法读取所选图片。', en: 'Could not read the selected image.' },
+  attachmentFormat: { 'zh-CN': '请选择静态 JPEG 或 PNG。', en: 'Choose a static JPEG or PNG.' },
+  attachmentResize: { 'zh-CN': '图片超出大小或处理上限，请缩小后重试。', en: 'Image exceeds the size or processing limit. Resize it and retry.' },
+  attachmentPosition: { 'zh-CN': '无法在此位置插图，请检查编辑内容或选择普通正文。', en: 'Cannot insert an image here. Choose a position in ordinary Markdown text.' },
+  attachmentLimit: { 'zh-CN': '图片节点太多或正文过于复杂。', en: 'Too many images or the Markdown is too complex.' },
+  attachmentColor: { 'zh-CN': '图片已保存，去除颜色描述后可能略有色差。', en: 'Image saved. Removing its color information may change how it looks.' },
+  searchIndexNotReady: { 'zh-CN': '搜索索引尚未就绪，仍可打开和编辑笔记。', en: 'The search index is not ready. You can still open and edit notes.' },
   taskUncheck: {
     'zh-CN': '取消完成',
     en: 'Mark incomplete',
@@ -1123,6 +1182,7 @@ export const englishSingularMessages = {
   noteCountSuffix: ' ({count} note)',
   importCount: 'Copy {count} local note to',
   importSubmit: 'Import {count} local note',
+  leaveImagesHelp: '{count} image has no confirmed cloud copy. Export notes including Trash, or continue and keep the image on this device.',
 } as const satisfies Record<CountMessageKey, string>;
 const englishPluralRules = new Intl.PluralRules('en');
 export function createTranslator(language: Language): Translator {

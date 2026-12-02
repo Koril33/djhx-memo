@@ -30,6 +30,18 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         return withContext(Dispatchers.Default) { CodeHighlights(result) }
     }
 
+    internal fun shareBinding(): ShareBinding? =
+        state.nullableString("share_session")?.let { ShareBinding(currentProfileId(), it) }
+
+    internal suspend fun shareNoteTarget(binding: ShareBinding): ShareTarget? {
+        val id = selected?.optString("id") ?: return null
+        if (compositionActive || !flush() || binding != shareBinding()) return null
+        val note = selected?.takeIf { it.optString("id") == id && !it.optBoolean("deleted") } ?: return null
+        return ShareTarget(binding, id, note.getString("generation"), note.optString("title"))
+    }
+
+    internal val shareGateway = ShareGateway(gateway)
+
     var state by mutableStateOf(JSONObject())
         private set
     var notes by mutableStateOf(emptyList<JSONObject>())
@@ -359,9 +371,144 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     /** Installation consent temporarily locks editing without dropping its durable buffer. */
     val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.installing == true
 
+    private var imageEdit: ImageEdit? = null
+    internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
+    private val currentEditor: Boolean get() = editorOpen && editorProfileId == currentProfileId()
+    internal val canInsertImage: Boolean get() = gateway is CoreGateway && currentEditor &&
+        state.optJSONObject("attachments")?.optBoolean("insert") == true && selected?.optBoolean("deleted") != true
+
+    private fun imageEditorMatches(captured: Long): Boolean = canInsertImage && !compositionActive && revision == captured
+
+    internal fun beginImage(selection: ImageSelection?, launch: (String) -> Unit) = action {
+        if (!canInsertImage || imageEdit != null) return@action
+        if (compositionActive) {
+            reportText(R.string.finish_composition)
+            return@action
+        }
+        // A missing view selection is only safe for a still-empty draft.
+        val range = selection ?: if (content.isEmpty()) ImageSelection(0, 0) else return@action
+        val profileId = currentProfileId()
+        val source = content
+        val captured = revision
+        val start = imageByteOffset(source, range.start)
+        val end = imageByteOffset(source, range.end)
+        if (start == null || end == null || end < start) {
+            reportText(R.string.image_position_failed)
+            return@action
+        }
+        if (!flush() || !imageEditorMatches(captured) || profileId != currentProfileId()) return@action
+        val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
+        if (!imageEditorMatches(captured)) return@action
+        val request = anchor.put("profile_id", profileId).put("request_id", UUID.randomUUID().toString())
+            .put("source", source).put("start", start).put("end", end)
+            .put("id", selected?.optString("id") ?: JSONObject.NULL)
+            .put("expected_generation", selected?.optString("generation") ?: JSONObject.NULL)
+        val operation = ImageEdit(captured, request)
+        imageEdit = operation
+        try {
+            launch(operation.token)
+        } catch (error: Exception) {
+            imageEdit = null
+            throw error
+        }
+    }
+
+    internal fun completeImage(token: String, uri: android.net.Uri?) {
+        val operation = imageEdit?.takeIf { it.token == token } ?: return
+        imageEdit = null
+        if (uri == null || busy || updateLocked) return
+        action {
+            val native = gateway as? CoreGateway ?: return@action
+            val request = operation.request
+            val sameProfile = currentProfileId() == request.optString("profile_id")
+            val stillSaved = !pending && operation.matchesSavedNote(selected)
+            if (!sameProfile || !stillSaved || !imageEditorMatches(operation.revision)) {
+                reportText(R.string.image_position_failed)
+                return@action
+            }
+            val result = try {
+                native.insertImage(request, uri)
+            } catch (error: CoreFailure) {
+                val receipt = gateway.obj(
+                    "local_image_receipt",
+                    "profile_id" to request.getString("profile_id"),
+                    "selection_revision" to request.getString("selection_revision"),
+                    "request_id" to operation.token
+                )
+                if (!receipt.optBoolean("committed")) throw error
+                receipt
+            }
+            val note = result.optJSONObject("note") ?: throw CoreFailure("LOCAL_GENERATION_CONFLICT", "")
+            if (revision != operation.revision || !canInsertImage) return@action
+            selected = note
+            content = note.getString("content")
+            revision++
+            pending = false
+            firstUncommittedAt = 0
+            localStatus = UiText(R.string.save_success)
+            refreshOutline()
+            noteLargeNoteIfNeeded()
+            if (result.optBoolean("may_shift_color")) actionNotice = UiText(R.string.image_color_warning)
+            loadNotes()
+        }
+    }
+
+    internal var imageExportConfirmation by mutableStateOf<ImageExportConfirmation?>(null)
+        private set
+    private val exportActive: Boolean get() = noteExport.session.active || noteExport.writing || imageExportConfirmation != null
+
+    internal fun requestNoteExport() {
+        if (busy || updateLocked || exportActive) return
+        if (!editorOpen || content.isBlank() || selected?.optString("purge_state") in setOf("pending", "purged")) return
+        if (compositionActive) {
+            reportText(R.string.finish_composition)
+            return
+        }
+        val native = imageGateway
+        if (native == null || !content.contains("![")) {
+            beginNoteExport()
+            return
+        }
+        val source = content
+        val saved = selected
+        val captured = revision
+        val profileId = currentProfileId()
+        action {
+            val anchor = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
+            val sameEditor = currentEditor && revision == captured
+            if (!sameEditor || compositionActive || profileId != currentProfileId()) return@action
+            val request = anchor.put("profile_id", profileId).put("content", source)
+                .put("id", saved?.optString("id") ?: JSONObject.NULL)
+                .put("expected_generation", saved?.optString("generation") ?: JSONObject.NULL).put("text_only", false)
+            prepareNativeExport(native, request)
+        }
+    }
+
+    private suspend fun prepareNativeExport(native: CoreGateway, request: JSONObject) {
+        val result = native.prepareImageExport(request)
+        val job = result.job
+        if (job == null) {
+            imageExportConfirmation = ImageExportConfirmation(request, result.missing.size, result.overBudget)
+        } else {
+            noteExport.session.beginNative(result.filename, result.zip, job)
+        }
+    }
+
+    internal fun finishImageExportConfirmation(textOnly: Boolean) {
+        val confirmation = imageExportConfirmation ?: return
+        imageExportConfirmation = null
+        if (!textOnly) return
+        action {
+            val native = imageGateway ?: return@action
+            val result = native.prepareImageExport(confirmation.request.put("text_only", true))
+            val job = result.job ?: throw CoreFailure("EXPORT_FAILED", "")
+            noteExport.session.beginNative(result.filename, result.zip, job)
+        }
+    }
+
     /** Refuses handoff while composition or another UI operation is unresolved. */
     suspend fun prepareUpdate(): Boolean {
-        if (busy || noteExport.writing) return false
+        if (busy || exportActive || imageEdit != null) return false
         if (compositionActive || !flush()) return false
         val native = gateway as? CoreGateway ?: return false
         native.pauseForUpdate()
@@ -707,10 +854,13 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     /** 打开全局搜索命中：必要时先切空间，取全文后进入编辑器并注入查询供查找条定位首个命中。 */
-    fun openSearchHit(hit: JSONObject) = action {
-        if (!flush()) return@action
+    fun openSearchHit(hit: JSONObject) = action { openSearchResult(hit, searchQuery) }
+
+    private suspend fun openSearchResult(hit: JSONObject, term: String, confirmed: Boolean = false) {
+        if (!flush()) return
         val profileId = hit.optString("profile_id")
         if (profileId.isNotEmpty() && profileId != currentProfileId()) {
+            if (!confirmed && !confirmLeaveImages { openSearchResult(hit, term, true) }) return
             gateway.call("switch", "profile_id" to profileId)
             state = gateway.obj("state")
         }
@@ -723,7 +873,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         largeNoteNotified = false
         noteLargeNoteIfNeeded()
         refreshOutline()
-        findQuery = searchQuery
+        findQuery = term
         findOpen = true
         loadNotes()
     }
@@ -878,11 +1028,42 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         refreshAll()
     }
 
-    fun switchProfile(profile: String) = action {
-        if (!flush()) return@action
-        gateway.call("switch", "profile_id" to profile)
-        clearSelection()
-        refreshAll()
+    internal data class LeaveImages(val source: String, val count: Int, val continueLeaving: suspend () -> Unit)
+
+    internal var leaveImages by mutableStateOf<LeaveImages?>(null)
+        private set
+
+    private suspend fun confirmLeaveImages(proceed: suspend () -> Unit): Boolean {
+        val source = currentProfileId()
+        if (state.optJSONObject("profile")?.optString("kind") != "account") return true
+        val current = gateway.obj("state")
+        if (current.optJSONObject("profile")?.optString("id") != source || currentProfileId() != source) return false
+        val count = current.optJSONObject("attachments")?.optInt("local_only") ?: 0
+        if (count == 0) return true
+        leaveImages = LeaveImages(source, count, proceed)
+        return false
+    }
+
+    private suspend fun leaveSpace(target: String?, confirmed: Boolean, source: String = currentProfileId()) {
+        if (!flush() || source != currentProfileId() || target == source) return
+        if (!confirmed && !confirmLeaveImages { leaveSpace(target, true, source) }) return
+        if (target == null) {
+            accounts.logout(source)
+        } else {
+            gateway.call("switch", "profile_id" to target)
+            clearSelection()
+            refreshAll()
+        }
+    }
+
+    fun switchProfile(profile: String) = action { leaveSpace(profile, false) }
+
+    internal fun finishLeaveImages(continueLeaving: Boolean): String? {
+        val context = leaveImages ?: return null
+        leaveImages = null
+        if (currentProfileId() != context.source) return null
+        if (continueLeaving) action { context.continueLeaving() }
+        return context.source
     }
 
     private val accounts =
@@ -909,9 +1090,24 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         accounts.authenticate(register, server, username, password, invite, device, onSuccess)
     }
 
-    fun importLocal(sourceProfileId: String = "local") = action { accounts.importLocal(sourceProfileId) }
+    internal var imageCopyConfirmation by mutableStateOf<ImageCopyConfirmation?>(null)
+        private set
+    fun importLocal(sourceProfileId: String = "local") = action {
+        imageCopyConfirmation = accounts.importLocal(sourceProfileId)
+    }
 
-    fun logout() = action { accounts.logout() }
+    internal fun finishImageCopy(continueWithText: Boolean) {
+        val pending = imageCopyConfirmation ?: return
+        imageCopyConfirmation = null
+        if (continueWithText) action { accounts.importLocal(pending.source, pending) }
+    }
+
+    internal fun retryAttachmentDownloads() = action {
+        gateway.call("attachment_retry_downloads", "profile_id" to currentProfileId())
+        refreshAll()
+    }
+
+    fun logout() = action { leaveSpace(null, false) }
 
     /**
      * 设备列表读取独立于全局 action/busy：进入页面立即可用，请求状态只作用于设备区域。
@@ -988,18 +1184,30 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         revokeError = false
     }
 
-    suspend fun export(): JSONObject? {
-        if (busy) return null
+    suspend fun export(allFrom: String? = null): JSONObject? {
+        if (busy || updateLocked || exportActive) return null
         busy = true
         return try {
             if (flush()) {
-                gateway.obj(
-                    "export",
-                    "profile_id" to currentProfileId(),
-                    "include_deleted" to trash,
-                    "deleted_only" to trash
-                )
-                    .also { pendingExport = it }
+                val profileId = currentProfileId()
+                if (allFrom != null && profileId != allFrom) return null
+                val includeDeleted = trash || allFrom != null
+                val deletedOnly = trash && allFrom == null
+                val native = imageGateway
+                if (native == null) {
+                    gateway.obj(
+                        "export",
+                        "profile_id" to profileId,
+                        "include_deleted" to includeDeleted,
+                        "deleted_only" to deletedOnly
+                    ).also { pendingExport = it }
+                } else {
+                    val request = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
+                        .put("profile_id", profileId).put("note_set", true).put("include_deleted", includeDeleted)
+                        .put("deleted_only", deletedOnly).put("text_only", false)
+                    prepareNativeExport(native, request)
+                    null
+                }
             } else {
                 null
             }

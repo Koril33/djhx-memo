@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +64,8 @@ import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.ThematicBreak
+import uniffi.djhx_memo_core.LocalPreviewNode
+import uniffi.djhx_memo_core.LocalPreviewObject
 import org.commonmark.node.Text as TextNode
 
 @Composable
@@ -70,14 +74,22 @@ internal fun MarkdownPreview(
     editable: Boolean,
     codeHighlights: CodeHighlights? = null,
     modifier: Modifier = Modifier,
+    images: List<LocalPreviewNode> = emptyList(),
+    decodeImage: (suspend (LocalPreviewObject) -> android.graphics.Bitmap?)? = null,
     onTask: (Int) -> Unit,
     onLink: (String) -> Unit
 ) {
-    val tree = remember(source) { MarkdownSafety.parse(source) }
+    val withPositions = images.isNotEmpty()
+    val tree = remember(source, withPositions) { MarkdownSafety.parse(source, withPositions) }
     val lines = remember(source) { source.lines() }
     val style = rememberMarkdownStyle(isLargeNote(source))
-    CompositionLocalProvider(LocalMarkdownStyle provides style) {
-        Box(modifier.verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+    val scroll = rememberScrollState()
+    val viewport = remember(scroll) { AttachmentViewport(scroll) }
+    val attachments = remember(source, images, viewport, decodeImage) {
+        if (decodeImage == null || !withPositions) null else AttachmentRendering(source, images, viewport, decodeImage)
+    }
+    CompositionLocalProvider(LocalMarkdownStyle provides style, LocalAttachmentRendering provides attachments) {
+        Box(modifier.attachmentViewport(viewport).verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)
             ) {
@@ -320,11 +332,15 @@ private fun MarkdownText(
 ) {
     val style = LocalMarkdownStyle.current
     val imageTemplate = stringResource(R.string.image_not_loaded)
-    var annotated = remember(node, style, onLink, imageTemplate) {
-        buildAnnotatedString {
-            appendInline(node, style, onLink, imageTemplate)
+    val attachments = LocalAttachmentRendering.current
+    val (initial, inline) = remember(node, style, onLink, imageTemplate, attachments) {
+        val images = mutableMapOf<String, InlineTextContent>()
+        val annotated = buildAnnotatedString {
+            appendInline(node, style, onLink, imageTemplate, attachments, images)
         }
+        annotated to images.toMap()
     }
+    var annotated = initial
     if (dropTask && Regex("^\\[[ xX]\\]\\s*").containsMatchIn(annotated.text)) {
         val length = Regex("^\\[[ xX]\\]\\s*").find(annotated.text)!!.value.length
         annotated = annotated.subSequence(length, annotated.length)
@@ -345,15 +361,25 @@ private fun MarkdownText(
         6 -> style.h6
         else -> style.body
     }
-    Text(annotated, style = textStyle)
+    Text(annotated, style = textStyle, inlineContent = inline)
 }
 
 private fun AnnotatedString.Builder.appendInline(
     node: Node,
     style: MarkdownStyle,
     onLink: (String) -> Unit,
-    imageTemplate: String
+    imageTemplate: String,
+    attachments: AttachmentRendering?,
+    images: MutableMap<String, InlineTextContent>
 ) {
+    fun AnnotatedString.Builder.appendChildren(child: Node) = appendInline(
+        child,
+        style,
+        onLink,
+        imageTemplate,
+        attachments,
+        images
+    )
     node.children().forEach { child ->
         when (child) {
             is TextNode -> append(child.literal)
@@ -366,17 +392,17 @@ private fun AnnotatedString.Builder.appendInline(
             }
             is Emphasis -> {
                 pushStyle(style.emphasis.toSpanStyle())
-                appendInline(child, style, onLink, imageTemplate)
+                appendChildren(child)
                 pop()
             }
             is StrongEmphasis -> {
                 pushStyle(style.strong.toSpanStyle())
-                appendInline(child, style, onLink, imageTemplate)
+                appendChildren(child)
                 pop()
             }
             is Strikethrough -> {
                 pushStyle(style.strikethrough.toSpanStyle())
-                appendInline(child, style, onLink, imageTemplate)
+                appendChildren(child)
                 pop()
             }
             is Link -> {
@@ -391,17 +417,24 @@ private fun AnnotatedString.Builder.appendInline(
                         }
                     )
                 }
-                appendInline(child, style, onLink, imageTemplate)
+                appendChildren(child)
                 if (allowed) {
                     pop()
                 }
             }
             is Image -> {
-                val alt = buildAnnotatedString { appendInline(child, style, onLink, imageTemplate) }
-                append(String.format(imageTemplate, alt.text))
+                val authorized = attachments?.node(child)
+                if (authorized != null && attachments != null) {
+                    val key = "attachment-${authorized.start}"
+                    images[key] = attachments.inline(authorized)
+                    appendInlineContent(key, authorized.alt.ifBlank { "\uFFFC" })
+                } else {
+                    val alt = buildAnnotatedString { appendInline(child, style, onLink, imageTemplate, null, images) }
+                    append(String.format(imageTemplate, alt.text))
+                }
             }
             is HtmlInline -> append(child.literal)
-            else -> appendInline(child, style, onLink, imageTemplate)
+            else -> appendChildren(child)
         }
     }
 }

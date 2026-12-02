@@ -5,12 +5,15 @@
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import Editor from './Editor.svelte';
   import type { EditorView } from '@codemirror/view';
+  import { Transaction } from '@codemirror/state';
   import { splitScroll } from './lib/split-scroll';
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
+  import ShareDialog from './ShareDialog.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
-  import { call, native, errorText, coreErrorText } from './lib/bridge';
+  import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
+  import { attachmentViewport, type ImageNode } from './lib/attachment-preview';
   import { EditorSession } from './lib/editor-session';
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
@@ -44,6 +47,7 @@
     Profile,
     RuntimeInfo,
     SearchHit,
+    ShareTarget,
   } from './lib/types';
 
   let preferences: Preferences = (() => {
@@ -61,6 +65,21 @@
     }
   })();
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
+  let shareTarget: ShareTarget | null = null;
+  $: if (shareTarget && state?.share_session !== shareTarget.session) shareTarget = null;
+  async function openShare(noteMode: boolean): Promise<void> {
+    const profile = state?.profile.id;
+    const session = state?.share_session;
+    const noteID = editor.note?.id;
+    if (!profile || !session) return;
+    if (noteMode) await editor.flush();
+    if (
+      state?.share_session !== session ||
+      (noteMode && (!editor.note || editor.note.id !== noteID || editor.note.deleted))
+    )
+      return;
+    shareTarget = { profile, session, ...(noteMode && editor.note ? { note: editor.note } : {}) };
+  }
   function setListVisible(visible: boolean): void {
     listVisible = visible;
     closeMenus();
@@ -445,6 +464,7 @@
   let revokeError: unknown = null;
   let showImport = false;
   let importSource = 'local';
+  let imageCopy: { source: string; profile: string; anchor: string; ids: string[]; missing: number } | null = null;
   let documentKey = 0;
   let activeMismatch = false;
   let latestState: AppState | null = null;
@@ -475,6 +495,34 @@
     },
   );
 
+  type ImageInsertResult = { note: Note; may_shift_color: boolean };
+  type ImageReceipt = { committed: boolean; note?: Note | null; may_shift_color?: boolean };
+  let imageFrame: { key: string; nodes: ImageNode[] } | null = null;
+  let imageFrameKey = '';
+  let imageSerial = 0;
+  let imageInFlight = false;
+
+  async function updateImageFrame(key: string, profileId: string | undefined, noteId: string | undefined, generation: string | undefined) {
+    if (imageFrameKey === key) return;
+    imageFrameKey = key;
+    imageFrame = null;
+    const clearing = ++imageSerial;
+    // Invalidate the resource namespace even if the next preparation fails.
+    await native('prepare_local_images', { serial: clearing, requestJson: null }).catch(() => {});
+    if (!key || key !== imageFrameKey || !profileId || !noteId || !generation) return;
+    try {
+      const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id: profileId });
+      if (key !== imageFrameKey) return;
+      const nodes = await native<ImageNode[]>('prepare_local_images', {
+        serial: ++imageSerial,
+        requestJson: JSON.stringify({ profile_id: profileId, selection_revision, id: noteId, expected_generation: generation }),
+      });
+      if (key === imageFrameKey) imageFrame = { key, nodes };
+    } catch {
+      // Stale, missing, or unavailable resources leave the safe placeholders.
+    }
+  }
+
   const previewState = new PreviewState();
   $: previewSnapshot = previewState.capture({
     source: editor.content,
@@ -482,6 +530,10 @@
     documentKey,
     noteId: editor.note?.id ?? null,
   });
+  $: imageKey = effectiveMode !== 'source' && state && editor.note &&
+    editor.note.content === editor.content && editor.content.includes('![')
+    ? `${previewSnapshot.version}:${state.profile.id}:${editor.note.generation}:${state.attachments?.revision ?? '0'}` : '';
+  $: void updateImageFrame(imageKey, state?.profile.id, editor.note?.id, editor.note?.generation);
   $: outline = locateHeadings(previewSnapshot.source);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
@@ -501,6 +553,7 @@
           previewSnapshot.version,
           language,
           codeHighlights,
+          imageFrame?.key === imageKey ? imageFrame.nodes : [],
         );
 
   function scheduleHighlight(source: string): void {
@@ -563,18 +616,19 @@
   $: readOnly =
     (busy && !editor.composing) ||
     editor.inputLocked ||
+    imageInFlight ||
     (lifecyclePending && !editor.composing) ||
     !!editor.note?.deleted ||
     !!state?.profile.read_only ||
     (activeMismatch && !editor.composing);
-  $: title = [
-    ...(editor.content
-      .split('\n')
-      .find((line) => line.trim())
-      ?.replace(/^\s*#{1,6}\s+/, '') ?? t('untitled')),
-  ]
-    .slice(0, 80)
-    .join('');
+  $: title = editor.note && editor.note.content === editor.content
+    ? editor.note.title
+    : [
+        ...(editor.content
+          .split('\n')
+          .find((line) => line.trim())
+          ?.replace(/^\s*#{1,6}\s+/, '') ?? t('untitled')),
+      ].slice(0, 80).join('');
 
   function time(value: string | null, locale = language, zone = preferences.timeZone): string {
     return formatTime(value, locale, zone, t('noRecord'));
@@ -786,10 +840,42 @@
     documentKey++;
     await refreshNotes();
   }
-  async function switchProfile(id: string): Promise<void> {
+  let leaveImages: { profile: string; count: number; continueLeaving: () => Promise<unknown> } | null = null;
+
+  async function confirmLeaveImages(continueLeaving: () => Promise<unknown>): Promise<boolean> {
+    const profile = state?.profile;
+    if (profile?.kind !== 'account') return true;
+    const current = await call<typeof state>({ action: 'state' });
+    if (current?.profile.id !== profile.id || state?.profile.id !== profile.id) return false;
+    const count = current.attachments?.local_only ?? 0;
+    if (count === 0) return true;
+    leaveImages = { profile: profile.id, count, continueLeaving };
+    return false;
+  }
+
+  async function resolveLeaveImages(exportFirst: boolean): Promise<void> {
+    const confirmation = leaveImages;
+    leaveImages = null;
+    if (!confirmation || state?.profile.id !== confirmation.profile) return;
+    if (exportFirst) {
+      const path = await native<string | null>('export_notes', {
+        profileId: confirmation.profile, includeDeleted: true, deletedOnly: false,
+      });
+      if (path) notify('exported', { path });
+    } else {
+      await confirmation.continueLeaving();
+    }
+  }
+
+  async function switchProfile(
+    id: string,
+    confirmed = false,
+    resume = (): Promise<unknown> => switchProfile(id, true),
+  ): Promise<boolean> {
     setListVisible(true);
-    if (state?.profile.id === id) return;
+    if (state?.profile.id === id) return true;
     await editor.flush();
+    if (!confirmed && !await confirmLeaveImages(resume)) return false;
     stateRequestCounter++;
     await call({ action: 'switch', profile_id: id });
     await editor.open(null);
@@ -804,6 +890,7 @@
     state = null;
     await refreshState(true);
     notify('profileSwitched');
+    return (state as AppState | null)?.profile.id === id;
   }
   async function authenticate(): Promise<void> {
     const submittedMode = authMode;
@@ -865,19 +952,39 @@
   }
   async function importNotes(source = 'local'): Promise<void> {
     await editor.flush();
-    const result = await call<{ imported: number }>({
+    const profile = state!.profile.id;
+    const { selection_revision } = await call<{ selection_revision: string }>({
+      action: 'attachment_editor_anchor', profile_id: profile,
+    });
+    const result = await call<{ imported: number; blocked: Array<{id: string; digests: string[]}> }>({
       action: 'import',
-      profile_id: state!.profile.id,
+      profile_id: profile,
+      selection_revision,
       source_profile_id: source,
     });
     showImport = false;
     await refreshState(true);
     notify('imported', { count: result.imported });
+    if (result.blocked.length && state?.profile.id === profile) {
+      imageCopy = { source, profile, anchor: selection_revision, ids: result.blocked.map((note) => note.id),
+        missing: new Set(result.blocked.flatMap((note) => note.digests)).size };
+    }
   }
-  async function logout(): Promise<void> {
+  async function copyBlockedText(): Promise<void> {
+    const pending = imageCopy;
+    if (!pending) return;
+    const result = await call<{ imported: number }>({ action: 'import', profile_id: pending.profile,
+      selection_revision: pending.anchor, source_profile_id: pending.source, ids: pending.ids, attachments: 'text' });
+    imageCopy = null;
+    await refreshState(true);
+    notify('imported', { count: result.imported });
+  }
+  async function logout(confirmed = false, profile = state?.profile.id): Promise<void> {
     await editor.flush();
+    if (!profile || profile !== state?.profile.id) return;
+    if (!confirmed && !await confirmLeaveImages(() => logout(true, profile))) return;
     stateRequestCounter++;
-    const result = await call<{ remote_revoked: boolean }>({ action: 'logout' });
+    const result = await call<{ remote_revoked: boolean }>({ action: 'logout', profile_id: profile });
     await editor.open(null);
     enterWelcome();
     documentKey++;
@@ -984,10 +1091,82 @@
     });
     if (path) notify('exported', { path });
   }
+  async function insertImage(): Promise<void> {
+    if (editorPage === 'welcome' || !state?.attachments?.insert || editor.note?.deleted) return;
+    const profile_id = state.profile.id;
+    if (editor.composing) throw new LocalizedError('finishComposition');
+    // Keep an already-visible split view; otherwise focus the source selection.
+    if (effectiveMode === 'preview') setEditorMode('source', false);
+    await tick();
+    const view = sourceView;
+    if (!view || view.composing || view.state.doc.toString() !== editor.content) return;
+    const { from, to } = view.state.selection.main;
+    const source = editor.content;
+    const key = documentKey;
+    const writing = editor;
+    const sameDocument = () => editor === writing && documentKey === key &&
+      state?.profile.id === profile_id && sourceView === view;
+    const encoder = new TextEncoder();
+    const byteOffset = (offset: number) => {
+      const before = source.charCodeAt(offset - 1);
+      const after = source.charCodeAt(offset);
+      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+        throw new LocalizedError('attachmentPosition');
+      }
+      return encoder.encode(source.slice(0, offset)).length;
+    };
+    imageInFlight = true;
+    try {
+      await writing.finishLifecycle(async () => {
+        if (!sameDocument() || writing.content !== source) throw new LocalizedError('profileChanged');
+        const request_id = crypto.randomUUID();
+        const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id });
+        if (!sameDocument() || writing.content !== source) throw new LocalizedError('profileChanged');
+        const request = { profile_id, selection_revision, request_id, source,
+          start: byteOffset(from), end: byteOffset(to), id: writing.note?.id, expected_generation: writing.note?.generation };
+        let result: ImageInsertResult;
+        try {
+          const raw = await native<string | null>('pick_local_image', { requestJson: JSON.stringify(request) });
+          if (raw === null) return;
+          result = decodeCore<ImageInsertResult>(raw);
+        } catch (error) {
+          const receipt = await call<ImageReceipt>({ action: 'local_image_receipt', profile_id, selection_revision, request_id }).catch(() => null);
+          if (!receipt?.committed || !receipt.note) throw error;
+          result = { note: receipt.note, may_shift_color: !!receipt.may_shift_color };
+        }
+        if (!sameDocument() || (writing.content !== source && writing.content !== result.note.content)) {
+          throw new LocalizedError('profileChanged');
+        }
+        const end = result.note.content.length - (source.length - to);
+        writing.acceptSavedAttachment(result.note);
+        if (view.state.doc.toString() === source && result.note.content.slice(0, from) === source.slice(0, from) &&
+            result.note.content.slice(end) === source.slice(to)) {
+          view.dispatch({ changes: { from, to, insert: result.note.content.slice(from, end) },
+            selection: { anchor: end }, annotations: Transaction.remote.of(true), scrollIntoView: true });
+        }
+        enterNote();
+        if (result.may_shift_color) notify('attachmentColor');
+      });
+    } finally {
+      imageInFlight = false;
+      if (sameDocument()) view.focus();
+    }
+  }
+
   async function exportCurrentNote(): Promise<void> {
     const content = editor.exportSnapshot();
     if (!content.trim()) return;
-    const path = await native<string | null>('export_note', { content });
+    const profile_id = state?.profile.id;
+    const snapshot = editor.note;
+    const key = documentKey;
+    const path = profile_id && content.includes('![')
+      ? await (async () => {
+          const { selection_revision } = await call<{ selection_revision: string }>({ action: 'attachment_editor_anchor', profile_id });
+          if (key !== documentKey || state?.profile.id !== profile_id) throw new LocalizedError('profileChanged');
+          return native<string | null>('export_local_note', { requestJson: JSON.stringify({ profile_id, selection_revision,
+            id: snapshot?.id, expected_generation: snapshot?.generation, content }) });
+        })()
+      : await native<string | null>('export_note', { content });
     if (path) notify('noteExported', { path });
   }
   async function rescue(andSwitch = false): Promise<void> {
@@ -1302,26 +1481,26 @@
     findApi?.open();
   }
   async function openGlobalSearchHit(hit: SearchHit, term: string): Promise<void> {
-    await run(async () => {
-      if (mode === 'preview') setEditorMode('source', false);
-      if (state?.profile.id !== hit.profile_id) {
-        await switchProfile(hit.profile_id);
-      }
-      await editor.flush();
-      const note = await call<Note>({
-        action: 'get',
-        profile_id: hit.profile_id,
-        id: hit.note_id,
-      });
-      await editor.open(note);
-      enterNote();
-      pendingFindQuery = term;
-      documentKey++;
-      trash = hit.deleted;
-      clearListActions();
-      await refreshNotes();
-      notice = null;
+    await run(() => openSearchResult(hit, term));
+  }
+  async function openSearchResult(hit: SearchHit, term: string, confirmed = false): Promise<void> {
+    if (state?.profile.id !== hit.profile_id
+      && !await switchProfile(hit.profile_id, confirmed, () => openSearchResult(hit, term, true))) return;
+    if (mode === 'preview') setEditorMode('source', false);
+    await editor.flush();
+    const note = await call<Note>({
+      action: 'get',
+      profile_id: hit.profile_id,
+      id: hit.note_id,
     });
+    await editor.open(note);
+    enterNote();
+    pendingFindQuery = term;
+    documentKey++;
+    trash = hit.deleted;
+    clearListActions();
+    await refreshNotes();
+    notice = null;
   }
 
   onMount(() => {
@@ -1830,6 +2009,10 @@
                   on:click={(event) => menuAction(event, () => setDeleted(false))}
                   ><Icon name="rotate-ccw" />{t('restoreNote')}</button
                 >{/if}
+              {#if state?.attachments?.insert && !editor.note?.deleted}
+                <button disabled={busy || lifecyclePending || activeMismatch} on:click={(event) => menuAction(event, insertImage)}
+                  ><Icon name="file-input" />{t('attachmentInsert')}</button>
+              {/if}
               <button
                 disabled={busy || !editor.content}
                 on:click={(event) => menuAction(event, copyBuffer)}
@@ -1842,6 +2025,14 @@
                 on:click={(event) => menuAction(event, exportCurrentNote)}
                 ><Icon name="file-output" />{t('exportCurrentNote')}</button
               >
+              {#if state?.share_session && editor.note && !editor.note.deleted}
+                <button
+                  disabled={busy}
+                  on:click={(event) => menuAction(event, () => openShare(true))}
+                >
+                  {t('shareNote')}
+                </button>
+              {/if}
               <hr />
               {#if editor.note?.deleted && editor.note.purge_state !== 'purged'}<button
                   class="danger"
@@ -2095,6 +2286,7 @@
             <article
               class="markdown"
               use:previewEvents
+              use:attachmentViewport={preview}
               role="document"
               aria-label={t('safePreview')}
             >
@@ -2283,6 +2475,11 @@
           </div>{/if}
         {#if settingsTab === 'account'}
           <h3>{t('currentSpace')}</h3>
+          {#if state?.share_session}
+            <button disabled={busy} on:click={() => run(() => openShare(false))}
+              >{t('shareManage')}</button
+            >
+          {/if}
           <div class="current-profile">
             <span class="avatar"
               ><Icon
@@ -2311,7 +2508,7 @@
             {#each state?.profiles ?? [] as profile (profile.id)}<button
                 class:profile-selected={state?.profile.id === profile.id}
                 disabled={busy}
-                on:click={() => run(() => switchProfile(profile.id))}
+                on:click={() => run(async () => { await switchProfile(profile.id); })}
                 ><Icon
                   name={profile.kind === 'local'
                     ? 'file-text'
@@ -2592,6 +2789,18 @@
           <dl class="status-details">
             <dt>{t('currentStatus')}</dt>
             <dd>{syncLabel}</dd>
+            {#if state?.profile.kind === 'account' && state.attachments?.uploads !== undefined}
+              <dt>{t('attachmentTransfers')}</dt>
+              <dd>{t('attachmentQueue', { uploads: state.attachments.uploads,
+                downloads: state.attachments.downloads ?? 0, stalled: state.attachments.stalled ?? 0 })}
+                {#if state.attachments.insert && state.attachments.downloads}
+                  <button class="secondary-button" disabled={busy}
+                    on:click={() => run(async () => { await call({ action: 'attachment_retry_downloads', profile_id: state!.profile.id }); await refreshState(true); })}>
+                    {t('attachmentRetry')}
+                  </button>
+                {/if}
+              </dd>
+            {/if}
             <dt>{t('lastSync')}</dt>
             <dd>{time(state?.sync.last_success ?? null, language, preferences.timeZone)}</dd>
             <dt>{t('closeBehavior')}</dt>
@@ -2639,6 +2848,36 @@
         ><button class="primary-button" disabled={busy} on:click={() => run(() => importNotes())}
           >{t('importSubmit', { count: state.local_import_count })}</button
         >
+      </div>
+      {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
+    </div>
+  </div>
+{/if}
+
+{#if leaveImages}
+  <div class="modal-backdrop" role="presentation">
+    <div class="import-dialog" use:modal={() => { leaveImages = null; }} role="dialog" aria-modal="true"
+      aria-labelledby="leave-images-heading" tabindex="-1">
+      <h2 id="leave-images-heading">{t('leaveImagesTitle')}</h2>
+      <p>{t('leaveImagesHelp', { count: leaveImages.count })}</p>
+      <div class="dialog-actions">
+        <button class="secondary-button" on:click={() => { leaveImages = null; }}>{t('cancel')}</button>
+        <button class="secondary-button" on:click={() => run(() => resolveLeaveImages(false))}>{t('leaveImagesContinue')}</button>
+        <button class="primary-button" on:click={() => run(() => resolveLeaveImages(true))}>{t('exportNotes')}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if imageCopy}
+  <div class="modal-backdrop" role="presentation">
+    <div class="import-dialog" use:modal={() => { imageCopy = null; }} role="dialog" aria-modal="true"
+      aria-labelledby="image-copy-heading" tabindex="-1">
+      <h2 id="image-copy-heading">{t('imageCopyIncomplete')}</h2>
+      <p>{t('imageCopyHelp', { notes: imageCopy.ids.length, images: imageCopy.missing })}</p>
+      <div class="dialog-actions">
+        <button class="secondary-button" disabled={busy} on:click={() => { imageCopy = null; }}>{t('importLater')}</button>
+        <button class="primary-button" disabled={busy} on:click={() => run(copyBlockedText)}>{t('imageCopyText')}</button>
       </div>
       {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
     </div>
@@ -2718,6 +2957,31 @@
         >
       </div>
       {#if failure}<p class="inline-error">{errorText(failure, language)}</p>{/if}
+    </div>
+  </div>
+{/if}
+
+{#if shareTarget}
+  <div class="modal-backdrop" role="presentation">
+    <div
+      class="import-dialog"
+      use:modal={() => {
+        shareTarget = null;
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-heading"
+      tabindex="-1"
+    >
+      <ShareDialog
+        target={shareTarget}
+        {language}
+        timeZone={preferences.timeZone}
+        {notes}
+        onClose={() => {
+          shareTarget = null;
+        }}
+      />
     </div>
   </div>
 {/if}

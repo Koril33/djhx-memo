@@ -674,6 +674,38 @@ svg {
   font-size: 12px;
   border-radius: 4px;
 }
+.attachment-image {
+  position: relative;
+  display: inline-grid;
+  min-inline-size: min(8rem, 100%);
+  inline-size: min(var(--image-width), 100%);
+  max-block-size: 34rem;
+  aspect-ratio: var(--image-ratio);
+  vertical-align: middle;
+  background: var(--canvas);
+  border-radius: 4px;
+  place-items: center;
+  overflow: hidden;
+}
+.attachment-image img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  visibility: hidden;
+}
+.attachment-image.attachment-ready img {
+  visibility: visible;
+}
+.attachment-image .attachment-error,
+.attachment-failed .attachment-wait,
+.attachment-ready .attachment-load {
+  display: none;
+}
+.attachment-failed .attachment-error {
+  display: initial;
+}
 .blocked-link {
   color: var(--muted);
   text-decoration: underline dotted;

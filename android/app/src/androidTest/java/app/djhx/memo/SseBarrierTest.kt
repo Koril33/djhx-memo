@@ -4,12 +4,15 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.djhx_memo_core.CredentialStore
 import uniffi.djhx_memo_core.MemoApp
+import java.io.BufferedReader
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -46,6 +49,8 @@ class SseBarrierTest {
                         .put("username", "fixture").put("password", "local fixture password")
                         .put("device_name", "SSE checkpoint fixture")
                 )
+                call(JSONObject().put("action", "sync").put("wait", true))
+                assertTrue(call(JSONObject().put("action", "state")).getJSONObject("sync").isNull("bootstrap"))
                 val note = call(
                     JSONObject().put("action", "create").put("request_id", UUID.randomUUID().toString())
                         .put("content", "实时连接中的合成笔记😀")
@@ -101,22 +106,20 @@ private class EventsFixture : AutoCloseable {
             if (line.isEmpty()) break
             if (line.startsWith("Content-Length:", true)) length = line.substringAfter(':').trim().toInt()
         }
-        val body = CharArray(length)
-        var read = 0
-        while (read < length) {
-            val count = input.read(body, read, length - read)
-            if (count < 0) return@use
-            read += count
-        }
         val output = socket.getOutputStream()
         if (request.startsWith("POST /v1/auth/login ")) {
+            val login = loginBody(input, length) ?: return@use
             val response = JSONObject().put("user_id", user).put("epoch", epoch).put("token", "fixture-session")
-                .put("device_id", JSONObject(String(body)).getString("device_id")).put("protocol_version", 2)
-                .toString().toByteArray()
-            val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${response.size}\r\nConnection: close\r\n\r\n"
-            output.write(headers.toByteArray())
-            output.write(response)
+                .put("device_id", login.getString("device_id")).put("protocol_version", 2)
+            respondJson(output, response)
+        } else if (request.startsWith("GET /v1/sync/status ")) {
+            respondJson(output, JSONObject().put("protocol_version", 2).put("epoch", epoch).put("head_seq", "0"))
+        } else if (request.startsWith("GET /v1/sync/pull?")) {
+            respondJson(
+                output,
+                JSONObject().put("epoch", epoch).put("changes", JSONArray()).put("next_cursor", "0")
+                    .put("until", "0").put("has_more", false)
+            )
         } else if (request.startsWith("GET /v1/events ")) {
             output.write(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n".toByteArray()
@@ -132,6 +135,24 @@ private class EventsFixture : AutoCloseable {
                 "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()
             )
         }
+    }
+    private fun loginBody(input: BufferedReader, length: Int): JSONObject? {
+        val body = CharArray(length)
+        var read = 0
+        while (read < length) {
+            val count = input.read(body, read, length - read)
+            if (count < 0) return null
+            read += count
+        }
+        return JSONObject(String(body))
+    }
+
+    private fun respondJson(output: OutputStream, response: JSONObject) {
+        val bytes = response.toString().toByteArray()
+        val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        output.write(headers.toByteArray())
+        output.write(bytes)
     }
     override fun close() {
         server.close()

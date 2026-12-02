@@ -4,21 +4,64 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+pub(crate) mod backfill;
+
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_local.sql"),
     include_str!("../migrations/0002_search.sql"),
     include_str!("../migrations/0003_permanent_deletion.sql"),
     include_str!("../migrations/0004_search_trigger.sql"),
     include_str!("../migrations/0005_bootstrap.sql"),
+    include_str!("../migrations/0006_attachments.sql"),
+    include_str!("../migrations/0007_attachment_transfers.sql"),
 ];
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
+    open_at_version(path, MIGRATIONS.len())
+}
+
+pub(crate) fn open_at_version(path: &Path, target: usize) -> Result<Connection> {
     let mut db = Connection::open(path)?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
+    use rusqlite::functions::FunctionFlags;
+    // Only this connection can provide a prepared value. The content check
+    // keeps recursive triggers and ordinary writes using their own input.
+    let prepared = std::sync::Arc::new(std::sync::Mutex::new(None::<(String, Option<String>)>));
+    let readable = prepared.clone();
+    db.create_scalar_function(
+        "memo_note_projection_v1",
+        1,
+        FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_INNOCUOUS,
+        move |ctx| {
+            let content = ctx.get_raw(0).as_str()?;
+            if let Some((_, value)) = readable
+                .lock()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?
+                .as_ref()
+                .filter(|(body, _)| body == content)
+            {
+                return Ok(value.clone());
+            }
+            Ok(crate::attachments::derive_note(content).map(|v| v.to_string()))
+        },
+    )?;
+    db.create_scalar_function(
+        "memo_prepare_note_projection_v1",
+        2,
+        FunctionFlags::SQLITE_DIRECTONLY,
+        move |ctx| {
+            let mut slot = prepared.lock().map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let content: Option<String> = ctx.get(0)?;
+            *slot = content
+                .map(|content| Ok::<_, rusqlite::Error>((content, ctx.get(1)?)))
+                .transpose()?;
+            Ok(0)
+        },
+    )?;
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "synchronous", "FULL")?;
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > MIGRATIONS.len() as i64 {
+    if version > target as i64 {
         return Err(AppError::new(
             "LOCAL_SCHEMA_TOO_NEW",
             "数据库来自更新版本，请升级应用",
@@ -26,7 +69,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
     }
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)")?;
-    for (i, sql) in MIGRATIONS.iter().enumerate() {
+    for (i, sql) in MIGRATIONS.iter().take(target).enumerate() {
         let next = (i + 1) as i64;
         let checksum = format!("{:x}", Sha256::digest(sql.as_bytes()));
         if next <= version {
@@ -46,7 +89,9 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
         } else {
             if version > 0 && i as i64 == version {
                 let backup = path.with_extension(format!("before-v{next}.sqlite"));
-                if !backup.exists() {
+                if next >= 6 {
+                    backup_before_migration(&db, &backup, next - 1)?;
+                } else if !backup.exists() {
                     db.backup(
                         rusqlite::MAIN_DB,
                         &backup,
@@ -57,6 +102,9 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(sql)?;
+            if matches!(next, 6 | 7) {
+                crate::bootstrap::restart_staging_on_upgrade(&tx)?;
+            }
             tx.execute(
                 "INSERT INTO schema_migrations VALUES(?1,?2,?3)",
                 params![next, checksum, now()],
@@ -67,6 +115,94 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
     }
     private_file(path)?;
     Ok(db)
+}
+
+fn backup_before_migration(db: &Connection, output: &Path, expected: i64) -> Result<()> {
+    use rusqlite::OpenFlags;
+    let check = |path: &Path| -> Result<()> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(AppError::new(
+                "LOCAL_STORAGE_FAILED",
+                "迁移备份不是常规文件",
+            ));
+        }
+        let saved = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version: i64 = saved.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let incomplete = || AppError::new("LOCAL_STORAGE_FAILED", "迁移备份不完整，已停止升级");
+        if version != expected
+            || saved.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))? != "ok"
+        {
+            return Err(incomplete());
+        }
+        let migration_count: i64 =
+            saved.query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))?;
+        if migration_count != expected {
+            return Err(incomplete());
+        }
+        for (index, sql) in MIGRATIONS.iter().take(expected as usize).enumerate() {
+            let stored: Option<String> = saved
+                .query_row(
+                    "SELECT checksum FROM schema_migrations WHERE version=?1",
+                    [index as i64 + 1],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if stored != Some(format!("{:x}", Sha256::digest(sql.as_bytes()))) {
+                return Err(incomplete());
+            }
+        }
+        Ok(())
+    };
+    let mut wal = output.as_os_str().to_owned();
+    wal.push("-wal");
+    match std::fs::symlink_metadata(wal) {
+        Ok(meta) if !meta.is_file() || meta.len() > 0 => {
+            return Err(AppError::new(
+                "LOCAL_STORAGE_FAILED",
+                "迁移备份仍有未合并的 WAL，已停止升级",
+            ));
+        }
+        Ok(_) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    match std::fs::symlink_metadata(output) {
+        Ok(_) => check(output)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    // A retry may follow new writes by the older client. Replace its previous
+    // recovery point only after a fresh snapshot is validated and synced.
+    let staged = tempfile::Builder::new()
+        .prefix(".memo-before-migration-")
+        .tempfile_in(parent)?;
+    db.backup(
+        rusqlite::MAIN_DB,
+        staged.path(),
+        None::<fn(rusqlite::backup::Progress)>,
+    )?;
+    private_file(staged.path())?;
+    {
+        let copied = Connection::open(staged.path())?;
+        let journal: String = copied.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+        if journal != "delete" {
+            return Err(AppError::new(
+                "LOCAL_STORAGE_FAILED",
+                "迁移备份无法合并日志",
+            ));
+        }
+    }
+    check(staged.path())?;
+    staged.as_file().sync_all()?;
+    staged.persist(output).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn private_file(path: &Path) -> Result<()> {
@@ -97,7 +233,40 @@ fn row_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalNote> {
 pub(crate) fn note(db: &Connection, id: &str) -> Result<LocalNote> {
     db.query_row("SELECT id,content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes WHERE id=?",[id],row_note).optional()?.ok_or_else(||AppError::new("NOT_FOUND","笔记不存在"))
 }
+fn check_search_ready(db: &Connection, deleted: Option<bool>) -> Result<()> {
+    if backfill::pending(db)? {
+        return Err(AppError {
+            retryable: true,
+            ..AppError::new("SEARCH_INDEX_NOT_READY", "正在更新搜索索引，正文仍可编辑")
+        });
+    }
+    let incomplete: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM note_projection p JOIN notes n ON n.rowid=p.rowid WHERE p.complete=0 AND n.purge_state!='purged' AND (?1 IS NULL OR n.deleted=?1))",
+        [deleted], |r| r.get(0),
+    )?;
+    if incomplete {
+        return Err(AppError::new(
+            "SEARCH_INDEX_NOT_READY",
+            "部分笔记的搜索索引不可用，正文仍可编辑",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn list(db: &Connection, query: &str, deleted: bool) -> Result<Vec<LocalNote>> {
+    if query.is_empty() {
+        let mut statement = db.prepare("SELECT id,content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes WHERE purge_state!='purged' AND deleted=?1 ORDER BY updated_at DESC,id ASC")?;
+        return Ok(statement
+            .query_map([deleted], row_note)?
+            .collect::<rusqlite::Result<_>>()?);
+    }
+    // The incomplete-index check and projected query must see the same
+    // snapshot even if a Pull or editor autosave commits between statements.
+    let snapshot = db
+        .is_autocommit()
+        .then(|| db.unchecked_transaction())
+        .transpose()?;
+    check_search_ready(db, Some(deleted))?;
     // LIKE is parameterized and escaped; trigram LIKE optimization is only used
     // when SQLite can preserve exactly the same literal substring semantics.
     let escaped = query
@@ -105,14 +274,18 @@ pub(crate) fn list(db: &Connection, query: &str, deleted: bool) -> Result<Vec<Lo
         .replace('%', "\\%")
         .replace('_', "\\_");
     let sql = if query.chars().count() >= 3 && !query.contains(['%', '_', '\\']) {
-        r"SELECT id,content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes WHERE purge_state!='purged' AND deleted=?1 AND rowid IN (SELECT rowid FROM notes_fts WHERE content LIKE ?2) AND content LIKE ?2 ESCAPE '\' ORDER BY updated_at DESC,id ASC"
+        r"SELECT id,n.content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes n JOIN note_search p ON n.rowid=p.rowid WHERE purge_state!='purged' AND deleted=?1 AND n.rowid IN (SELECT rowid FROM notes_fts WHERE content LIKE ?2) AND p.content LIKE ?2 ESCAPE '\' ORDER BY updated_at DESC,id ASC"
     } else {
-        r"SELECT id,content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes WHERE purge_state!='purged' AND deleted=?1 AND content LIKE ?2 ESCAPE '\' ORDER BY updated_at DESC,id ASC"
+        r"SELECT id,n.content,deleted,generation,acknowledged,base_rev,created_at,updated_at,conflict,purge_state FROM notes n JOIN note_search p ON n.rowid=p.rowid WHERE purge_state!='purged' AND deleted=?1 AND p.content LIKE ?2 ESCAPE '\' ORDER BY updated_at DESC,id ASC"
     };
     let mut statement = db.prepare(sql)?;
     let values = statement
         .query_map(params![deleted, format!("%{escaped}%")], row_note)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(statement);
+    if let Some(snapshot) = snapshot {
+        snapshot.commit()?;
+    }
     Ok(values)
 }
 pub(crate) fn search_notes(
@@ -120,6 +293,11 @@ pub(crate) fn search_notes(
     query: &str,
     include_deleted: bool,
 ) -> Result<Vec<crate::search::SearchHit>> {
+    let snapshot = db
+        .is_autocommit()
+        .then(|| db.unchecked_transaction())
+        .transpose()?;
+    check_search_ready(db, if include_deleted { None } else { Some(false) })?;
     // Same literal-substring semantics as `list`, but without a time-based
     // pre-limit: scoring must see every match or a title hit can be dropped
     // when many notes match (see docs/search-design.md §4.5).
@@ -134,11 +312,11 @@ pub(crate) fn search_notes(
     };
     let sql = if query.chars().count() >= 3 && !query.contains(['%', '_', '\\']) {
         format!(
-            "SELECT id,content,deleted,generation,updated_at FROM notes WHERE purge_state!='purged'{deleted_clause} AND rowid IN (SELECT rowid FROM notes_fts WHERE content LIKE ?1) AND content LIKE ?1 ESCAPE '\\'"
+            "SELECT id,p.content,deleted,generation,updated_at,n.content FROM notes n JOIN note_search p ON n.rowid=p.rowid WHERE purge_state!='purged'{deleted_clause} AND n.rowid IN (SELECT rowid FROM notes_fts WHERE content LIKE ?1) AND p.content LIKE ?1 ESCAPE '\\'"
         )
     } else {
         format!(
-            "SELECT id,content,deleted,generation,updated_at FROM notes WHERE purge_state!='purged'{deleted_clause} AND content LIKE ?1 ESCAPE '\\'"
+            "SELECT id,p.content,deleted,generation,updated_at,n.content FROM notes n JOIN note_search p ON n.rowid=p.rowid WHERE purge_state!='purged'{deleted_clause} AND p.content LIKE ?1 ESCAPE '\\'"
         )
     };
     let pattern = format!("%{escaped}%");
@@ -150,19 +328,25 @@ pub(crate) fn search_notes(
             row.get::<_, bool>(2)?,
             row.get::<_, i64>(3)?,
             row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
         ))
     })?;
     let mut hits = Vec::new();
     for row in rows {
-        let (id, content, deleted, generation, updated_at) = row?;
+        let (id, content, deleted, generation, updated_at, original) = row?;
         hits.push(crate::search::build_hit(
             &id,
             &content,
+            title(&original),
             deleted,
             &updated_at,
             generation,
             query,
         ));
+    }
+    drop(statement);
+    if let Some(snapshot) = snapshot {
+        snapshot.commit()?;
     }
     Ok(hits)
 }
@@ -195,12 +379,14 @@ pub(crate) fn shadow(db: &Connection, id: &str) -> Result<Option<WireNote>> {
         .transpose()
 }
 pub(crate) fn set_shadow(db: &Connection, n: &WireNote) -> Result<()> {
-    if let Some(previous) = shadow(db, &n.id)?
+    let previous = shadow(db, &n.id)?;
+    if let Some(previous) = &previous
         && counter(&previous.rev)? > counter(&n.rev)?
     {
         return Ok(());
     }
     db.execute("INSERT INTO note_shadows VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",params![n.id,serde_json::to_string(n)?])?;
+    crate::attachments::observe_authoritative_refs(db, previous.as_ref(), n)?;
     Ok(())
 }
 pub(crate) fn blocked(db: &Connection, id: &str) -> bool {
@@ -263,7 +449,27 @@ pub(crate) fn apply_page(
     Ok(())
 }
 
-// Also used for activation of a validated, entirely unsent first-sync space.
+// Use the same transactional note writer for installation and live sync.
+pub(crate) fn install_prepared_note(
+    tx: &Connection,
+    note: WireNote,
+    projection: Option<String>,
+) -> Result<()> {
+    tx.query_row(
+        "SELECT memo_prepare_note_projection_v1(?1,?2)",
+        params![note.content, projection],
+        |_| Ok(()),
+    )?;
+    let result = apply_notes(tx, &[note]);
+    let cleared = tx.query_row(
+        "SELECT memo_prepare_note_projection_v1(NULL,NULL)",
+        [],
+        |_| Ok(()),
+    );
+    result?;
+    Ok(cleared?)
+}
+
 pub(crate) fn apply_notes(tx: &Connection, notes: &[WireNote]) -> Result<()> {
     for wire in notes {
         if !valid_id(&wire.id) || wire.content.len() > MAX_CONTENT || counter(&wire.rev)? < 1 {

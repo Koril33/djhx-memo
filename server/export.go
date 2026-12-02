@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -26,7 +27,7 @@ type manifest struct {
 }
 
 func noteTitle(content string) string {
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -43,14 +44,29 @@ func noteTitle(content string) string {
 	return "无标题"
 }
 func (s *Server) exportHTTP(w http.ResponseWriter, r *http.Request, a identity) {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, r, apiError("INVALID_REQUEST"))
+		return
+	}
 	include := false
+	mode := ""
 	for k, values := range q {
-		if k != "include_deleted" || len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+		switch {
+		case k == "include_deleted" && len(values) == 1 && (values[0] == "true" || values[0] == "false"):
+			include = values[0] == "true"
+		case k == "attachments" && len(values) == 1 && (values[0] == "complete" || values[0] == "text"):
+			mode = values[0]
+		default:
 			writeError(w, r, apiError("INVALID_REQUEST"))
 			return
 		}
-		include = values[0] == "true"
+	}
+	if mode != "" {
+		if err := s.exportAttachments(w, r, a, include, mode == "text"); err != nil {
+			writeError(w, r, err)
+		}
+		return
 	}
 	f, e := os.CreateTemp("", "djhx-export-*.zip")
 	if e != nil {
@@ -120,14 +136,20 @@ func (s *Server) exportHTTP(w http.ResponseWriter, r *http.Request, a identity) 
 		writeError(w, r, e)
 		return
 	}
+	if e := writeExport(w, f); e != nil {
+		writeError(w, r, e)
+	}
+}
+
+func writeExport(w http.ResponseWriter, f *os.File) error {
 	stat, e := f.Stat()
 	if e != nil {
-		writeError(w, r, e)
-		return
+		return e
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="djhx-memo-export.zip"`)
 	w.Header().Set("Content-Length", num(stat.Size()))
 	w.WriteHeader(200)
 	_, _ = io.Copy(w, f)
+	return nil
 }

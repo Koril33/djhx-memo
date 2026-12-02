@@ -39,6 +39,18 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 
 `NOT_FOUND`、`AUTH_REQUIRED`、`SYNC_EPOCH_MISMATCH`、`RATE_LIMITED`、`SERVER_BUSY` 和本地存储错误仍按既有格式与[首次引导契约](sync-bootstrap.md)处理。错误消息不应用于判断是否回退。
 
+## 分享增量错误（默认关闭，待试点）
+
+| code | HTTP | retryable | 行为 |
+| --- | --- | --- | --- |
+| SHARE_NOTE_UNAVAILABLE | 409 | 否 | 本账号笔记已删除或彻底删除，关闭创建或重置流程 |
+| SHARE_STATE_CHANGED | 409 | 否 | 权威版本、分享版本或回执冲突，重新读取并确认 |
+| SHARE_LIMIT_REACHED | 409 | 否 | 账号有效分享数达到上限，现有授权可撤销 |
+| SHARE_SYNC_PENDING | core | 否 | 当前版本还未获得云端确认，等正常同步后重新发起 |
+| SHARE_INVALID_RESPONSE | core | 否 | 回执字段或 URL 校验失败，不显示链接 |
+
+`NOT_FOUND`、`AUTH_REQUIRED`、`SYNC_EPOCH_MISMATCH`、`RATE_LIMITED`、`SERVER_BUSY` 沿用现有形式。公开页使用 HTML 响应，不返回认证 JSON 信封。详见[分享契约](share.md)。
+
 ## 本地错误
 
 | code | 含义 | 行为 |

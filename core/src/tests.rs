@@ -665,7 +665,7 @@ fn search_trigger_skips_unchanged_content_on_current_schema() {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 7);
 }
 
 #[test]
@@ -955,7 +955,7 @@ fn migration_backup_checksum_and_newer_schema_are_enforced() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        5
+        7
     );
     db.pragma_update(None, "user_version", 99).unwrap();
     drop(db);

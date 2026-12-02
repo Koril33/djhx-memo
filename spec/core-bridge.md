@@ -86,6 +86,32 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 - `cancel_bootstrap(profile_id)` 返回 `{canceled: boolean}`：与发布事务串行。取消赢才清理未发布正文、持久暂停；发布先完成则 `canceled=false`、不得撤销提交。发起时非选中空间返回 `PROFILE_CHANGED`。UI 等确认后用现有 `switch(local)` 返回本机；不能把发出取消当已停止。
 - `resume_bootstrap(profile_id)` 返回 `SyncInfo`：只在当前未发布账号显式解除暂停/失败，重置自动替换预算并合并调度；已经发布时只返回常规状态，不重置游标或再建快照。SSE、前台或背景任务及普通同步触发不自动解除显式暂停。`event_seq` 仍可提示重读加载状态，暂存阶段不能触发可见笔记出现；提交后再通知实际笔记变化。
 
+## 图片附件原生接口（0.2.10 开发分支，本机空间）
+
+以下是本机、账号与恢复空间的原生图片桥接。账号插图需已发布首次引导并确认能力，恢复空间只读。Markdown 不得触发选图。
+
+- `attachment_editor_anchor(profile_id)` 返回 `{selection_revision}`；平台另外捕获笔记或草稿及编辑会话身份。空间切走再切回也会改变这个进程内代次。重新打开进程后须重新获取，不能当成持久会话标识。
+- `state.attachments` 返回 `insert` 和十进制字符串 `revision`。账号另返回待上传 `uploads`、待下载 `downloads` 和带退避或阻塞的 `stalled`。`attachment_retry_downloads(profile_id)` 重新调度已耗尽次数且仍有引用的下载。
+- `import` 的 `attachments` 可选 `complete`（默认）或 `text`。返回 `imported`、未完整复制的 `blocked[{id,reason,digests}]` 和仅文本模式的 `omitted_attachments`。UI 可在原空间锚点下确认仅复制受影响笔记的文字。
+- 原生 `prepare_note_set_export` 接受 `profile_id`、`selection_revision`、`include_deleted`、`deleted_only`、`text_only`，与单篇入口共用分块作业。无图片引用时保持已有 ZIP 清单格式。
+- `MemoApp.insert_local_image(request, input)` 是 UniFFI 方法，桌面 Rust 等价入口为 `insert_local_image_from(request, reader)`。`request` 是 JSON：`profile_id`、`selection_revision`、稳定 UUID `request_id`、`source`、UTF-8 半开区间 `start/end`，已有笔记还带 `id/expected_generation`。回调 `AttachmentInput.read_chunk(maximum)` 返回至多请求长度（最多 64 KiB）的字节、空数组表示 EOF、`None` 表示失败；不得在回调中重入 Core。总输入不超过 64 MiB。响应使用 JSON 信封，成功的 `data` 为 `{note,may_shift_color}`，不含图片或路径。平台须独立锁定编辑会话或拒绝过期选择，旧笔记代次不会覆盖新正文。
+- `local_image_receipt(profile_id,selection_revision,request_id)` 可不重读图片就确认落盘结果。成功回执含 `committed:true,note_id,generation,may_shift_color`；只在原保存代次仍是活动笔记时返回 `note`，否则为 `null`，不得据此覆盖新编辑。尚无回执为 `{committed:false}`。
+- `MemoApp.read_local_image(request)` 只返回与 `profile_id,selection_revision,id,expected_generation,digest` 一致的当前本机正文所引用且已校验的二进制 `LocalImage{bytes,mime,width,height}`，不会取网，也不返回文件路径。预览使用 `local_preview_nodes`（桌面 `prepare_local_preview`）：对已保存快照返回 UTF-16 `start/end`、纯文本 `alt` 和可空的不透明对象授权。`read_local_preview_object`（桌面 `read_preview_object`）复核确切文件代次；失败为 `ATTACHMENT_BUSY` 或 `ATTACHMENT_UNAVAILABLE`。平台还要绑定当前窗口和正文快照、精确匹配节点、限制可见图片并发，不按全局 digest 或 Markdown URL 暴露文件。
+- `prepare_local_note_export(request)` 使用 `profile_id,selection_revision,id,expected_generation,content,text_only` 捕获本机单篇缓冲。草稿省略 `id/expected_generation`，已有笔记仍复核其保存代次，不要求缓冲已提交。返回 `{filename,zip,missing,omitted,over_budget,job}`；缺图或超预算的完整导出没有作业，只有用户显式确认才能用 `text_only` 重试。有作业时仅原生持有，`read_chunk()` 每次至多 64 KiB，空块为结束；取消可 `discard()` 或释放句柄。无附件时仍导出 Markdown；图片 ZIP 使用 manifest v2，不跨桥接传整包或文件路径。
+- 写入归入既有更新屏障。搜索收到 `SEARCH_INDEX_NOT_READY` 时不得回退到原文目录筛选或全文搜索；正常打开和编辑笔记不受影响。
+
+## 笔记分享（默认关闭，待试点）
+
+`state.share_session` 为当前已发布账号空间的临时绑定字符串，空值表示当前不可用。调用方绑定发出请求时的 `profile_id` 和 `share_session`，界面关闭、切空间、退出或换会话后丢弃旧结果。绑定只在进程内有效。
+
+| action | 额外输入 | 返回 |
+| --- | --- | --- |
+| `share_get` | `note_id`，可选 `expected_generation` | `ShareState`。带代次时必须匹配已确认的本地版本与权威 rev。 |
+| `share_list` | 无 | `{shares: ShareState[]}`，当前账号的有效分享。 |
+| `share_write` | `note_id`、`operation`、`request_id`、`expected_version`。创建或重置另需 `expected_generation`、`expected_note_rev`、`expires_in`。 | `ShareState`，同 [HTTP 契约](share.md#4-认证-http-接口)。 |
+
+状态中仅包含分享 URL，无设备凭据。UI 保留 URL 仅供本次交互显示及显式复制。分享调用使用独立退避，取消本地等待后以公开状态或再次查询的结果为准。
+
 ## 原生更新接口（0.1.5）
 
 更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(root,target,version,version_code,application_id)` 使用编译时公钥，公开 `snapshot/check/download/cancel/preferences/defer`；平台 UI 只能提交固定意图。`prepare_install` 返回路径/包身份仅供可信原生安装适配器，不作为 WebView 可调用动作。返回的更新状态与固定错误码见 [自动更新](automatic-updates.md)。

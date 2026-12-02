@@ -4,6 +4,7 @@
 
 | 文档 | 定义内容 |
 |---|---|
+| [attachments.md](attachments.md) | 0.2.10 Markdown 图片草案，基于 `v0.2.9`，覆盖本机与账号同步，协议 2 独立扩展，待实现 |
 | [client-0.2.8.md](client-0.2.8.md) | 0.2.8 候选界面：空间标识与多选工具行、导入导出、低干扰状态摘要、Android 编辑菜单、桌面行号槽 |
 | [client-0.2.7.md](client-0.2.7.md) | 开发中：回收站多选＋批量彻底删除（core 新增 `batch_purge`）、桌面行号、两端标题目录、桌面登录设备加载状态、Android 预览美化；实际结果见版本验证记录 |
 | [client-0.2.3.md](client-0.2.3.md) | 已实施、验收中：桌面设置说明按需展开、设置高度稳定、工具栏图标化、列表多选去重、两端破坏性菜单位置对齐；实际结果见版本验证记录 |
@@ -20,7 +21,7 @@
 | [permanent-deletion.md](permanent-deletion.md) | 0.1.4 单条彻底删除、协议 2、Windows 托盘与桌面列表折叠 |
 | [product-v1.md](product-v1.md) | 三端范围、编辑、账号、本机导入、托盘和产品验收 |
 | [sync-protocol.md](sync-protocol.md) | 版本校验、冲突、重试、分页、恢复代次和客户端状态机 |
-| [sync-bootstrap.md](sync-bootstrap.md) | 首次账号空间的一致快照与增量追赶（协议 2 可选扩展；已定稿，尚未发布） |
+| [sync-bootstrap.md](sync-bootstrap.md) | 首次账号空间的一致快照与增量追赶（0.2.9 已实现，协议 2 可选扩展；部署状态另见验证记录） |
 | [data-model.md](data-model.md) | 实体、存储边界、约束、迁移和术语 |
 | [auth.md](auth.md) | 邀请注册、登录、设备凭据、注销和授权 |
 | [api.md](api.md) / [openapi.yaml](openapi.yaml) | HTTP/SSE 行为说明与机器可读 API |
@@ -35,6 +36,7 @@ v0.1 规划中关于冲突策略、Web 范围、共享前端的旧表述已由�
 
 ## 尚未启用的提案
 
+- [账号笔记分享](share.md)：只读链接、服务端授权生命周期、三端管理及验收契约，默认关闭，待独立评审和试点。
 - 自动更新规范中的 Linux AppImage/DEB 安装适配、跨协议/schema 更新和信任根桥接尚未实现；0.2.2仅增加Linux最新DEB浏览器入口，不启用自动检查/下载/安装。
 
 0.1.6 的行为扩展以 [下一版本规范](client-0.1.6.md) 为准，已在0.1.6实现，实际检查见发布记录，不属于 0.1.5 已实现能力；Web 继续暂缓。

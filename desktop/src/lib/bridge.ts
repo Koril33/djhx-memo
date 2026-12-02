@@ -9,12 +9,28 @@ export class InvokeError extends Error {
 }
 export async function call<T>(request: Request): Promise<T> {
   const raw = await invoke<string>('core_invoke', { requestJson: JSON.stringify(request) });
+  return decodeCore<T>(raw);
+}
+export function decodeCore<T>(raw: string): T {
   const result = JSON.parse(raw) as { ok: boolean; data: T; error: CoreError };
   if (!result.ok) throw new InvokeError(result.error);
   return result.data;
 }
 const errorKeys: Record<string, MessageKey> = {
   IME_COMPOSING: 'finishComposition',
+  ATTACHMENT_UNSUPPORTED_FORMAT: 'attachmentFormat',
+  ATTACHMENT_ANIMATED_UNSUPPORTED: 'attachmentFormat',
+  ATTACHMENT_DECODE_FAILED: 'attachmentReadFailed',
+  ATTACHMENT_READ_FAILED: 'attachmentReadFailed',
+  ATTACHMENT_INPUT_TOO_LARGE: 'attachmentResize',
+  ATTACHMENT_OUTPUT_TOO_LARGE: 'attachmentResize',
+  ATTACHMENT_DECODE_BUDGET_EXCEEDED: 'attachmentResize',
+  ATTACHMENT_INVALID_POSITION: 'attachmentPosition',
+  ATTACHMENT_REFERENCE_LIMIT: 'attachmentLimit',
+  ATTACHMENT_BUSY: 'errorBusy',
+  ATTACHMENTS_NOT_AVAILABLE: 'attachmentUnavailable',
+  ATTACHMENT_UNAVAILABLE: 'attachmentUnavailable',
+  SEARCH_INDEX_NOT_READY: 'searchIndexNotReady',
   IMPORT_INVALID_FILE: 'importInvalid',
   IMPORT_INVALID_ENCODING: 'importInvalid',
   IMPORT_EMPTY: 'importEmpty',
@@ -42,11 +58,17 @@ const errorKeys: Record<string, MessageKey> = {
   LOCAL_GENERATION_CONFLICT: 'errorGeneration',
   PROFILE_CHANGED: 'errorSession',
   SESSION_CHANGED: 'errorSession',
+  SHARE_STATE_CHANGED: 'shareChanged',
+  SHARE_NOTE_UNAVAILABLE: 'shareUnavailable',
+  SHARE_SYNC_PENDING: 'sharePending',
+  SHARE_LIMIT_REACHED: 'shareLimit',
   EXPORT_FAILED: 'errorExport',
 };
 // Native commands expose fixed safe messages. Translate the known surface and never display
 // arbitrary native/server error payloads, which could contain user data or untranslated text.
 const nativeErrorKeys: Record<string, MessageKey> = {
+  ATTACHMENT_READ_FAILED: 'attachmentReadFailed',
+  ATTACHMENT_UNAVAILABLE: 'attachmentUnavailable',
   IMPORT_READ_FAILED: 'importReadFailed',
   NOTE_TOO_LARGE: 'errorLarge',
   '回收站笔记需先恢复才能编辑。': 'errorDeleted',

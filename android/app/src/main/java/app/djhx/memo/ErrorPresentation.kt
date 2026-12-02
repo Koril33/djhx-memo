@@ -7,7 +7,26 @@ private val importErrors = mapOf(
     "IMPORT_EMPTY" to R.string.import_empty,
     "IMPORT_READ_FAILED" to R.string.import_read_failed
 )
-internal fun errorResource(code: String?): Int = importErrors[code] ?: coreErrorResource(code)
+private val attachmentErrors = mapOf(
+    "ATTACHMENT_READ_FAILED" to R.string.image_read_failed,
+    "ATTACHMENT_INPUT_TOO_LARGE" to R.string.image_input_too_large,
+    "ATTACHMENT_UNSUPPORTED_FORMAT" to R.string.image_format_failed,
+    "ATTACHMENT_ANIMATED_UNSUPPORTED" to R.string.image_format_failed,
+    "ATTACHMENT_DECODE_BUDGET_EXCEEDED" to R.string.image_resize_needed,
+    "ATTACHMENT_OUTPUT_TOO_LARGE" to R.string.image_resize_needed,
+    "ATTACHMENT_REFERENCE_LIMIT" to R.string.image_reference_limit,
+    "ATTACHMENT_DECODE_FAILED" to R.string.image_read_failed,
+    "ATTACHMENT_ENCODE_FAILED" to R.string.image_read_failed,
+    "ATTACHMENT_BUSY" to R.string.image_busy,
+    "SEARCH_INDEX_NOT_READY" to R.string.search_index_building
+)
+private val shareErrors = mapOf(
+    "SHARE_STATE_CHANGED" to R.string.share_changed,
+    "SHARE_NOTE_UNAVAILABLE" to R.string.share_unavailable,
+    "SHARE_SYNC_PENDING" to R.string.share_pending,
+    "SHARE_LIMIT_REACHED" to R.string.share_limit
+)
+internal fun errorResource(code: String?): Int = importErrors[code] ?: attachmentErrors[code] ?: shareErrors[code] ?: coreErrorResource(code)
 private fun coreErrorResource(code: String?): Int = when (code) {
     "NOTE_PURGED" -> R.string.note_purged
     "PURGE_PENDING" -> R.string.purge_pending

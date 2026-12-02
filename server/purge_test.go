@@ -208,14 +208,14 @@ func TestPermanentDeletionMigrationFromBaseline(t *testing.T) {
 		t.Fatal(e)
 	}
 	var version int
-	if e = s.db.QueryRow("PRAGMA user_version").Scan(&version); e != nil || version != 2 {
+	if e = s.db.QueryRow("PRAGMA user_version").Scan(&version); e != nil || version != 5 {
 		t.Fatal(version, e)
 	}
 	legacy, e := scanNote(s.db.QueryRow("SELECT "+noteColumns+" FROM notes WHERE user_id=? AND id=?", userID, noteID))
 	if e != nil || legacy.Content != "preserved trash" || !legacy.Deleted || legacy.Purged || legacy.Rev != "7" {
 		t.Fatal("upgrade did not preserve existing note", e)
 	}
-	if _, e = s.db.Exec("PRAGMA user_version=3"); e != nil {
+	if _, e = s.db.Exec("PRAGMA user_version=6"); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.Close(); e != nil {

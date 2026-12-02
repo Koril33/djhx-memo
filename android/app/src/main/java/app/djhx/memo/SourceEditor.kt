@@ -62,6 +62,7 @@ internal fun SourceEditor(
     },
     onComposition: (Boolean) -> Unit = {},
     onEdit: (String) -> Unit,
+    imageSelectionSource: ImageSelectionSource? = null,
     outlineTarget: MemoModel.OutlineTarget? = null,
     onOutlineTargetConsumed: () -> Unit = {}
 ) {
@@ -246,6 +247,7 @@ internal fun SourceEditor(
             },
             update = { viewport ->
                 val editor = viewport.getChildAt(0) as EditText
+                imageSelectionSource?.editor = editor
                 if (findHost.value == null) findHost.value = SourceFindHost(editor, viewport, findColor)
                 if (!visible || !enabled) viewport.fling(0)
                 viewport.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE

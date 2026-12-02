@@ -212,9 +212,10 @@ pub(crate) fn title(value: &str) -> String {
         .unwrap_or("")
         .trim();
     let stripped = first.trim_start_matches('#').trim();
-    if stripped.is_empty() {
-        "无标题".into()
-    } else {
-        stripped.chars().take(80).collect()
+    match crate::attachments::first_image_title(value, first) {
+        Some(alt) if !alt.is_empty() => alt,
+        Some(_) => "无标题".into(),
+        None if stripped.is_empty() => "无标题".into(),
+        None => stripped.chars().take(80).collect(),
     }
 }

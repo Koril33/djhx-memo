@@ -62,7 +62,12 @@ type APIError struct {
 // Error returns only the stable code, never a request body or credential.
 func (e *APIError) Error() string { return e.Code }
 func apiError(code string) *APIError {
-	return &APIError{Code: code, Message: code, Retryable: code == "SERVER_BUSY" || code == "INTERNAL_ERROR" || code == "RATE_LIMITED"}
+	retryable := false
+	switch code {
+	case "SERVER_BUSY", "INTERNAL_ERROR", "RATE_LIMITED", "ATTACHMENT_UPLOAD_TIMEOUT", "ATTACHMENT_STORAGE_FULL":
+		retryable = true
+	}
+	return &APIError{Code: code, Message: code, Retryable: retryable}
 }
 
 // Result is one ordered push outcome. Fields depend on Status.
