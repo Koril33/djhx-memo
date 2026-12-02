@@ -117,6 +117,10 @@ AND (n.user_id,n.id)>(?,?) ORDER BY n.user_id,n.id LIMIT 16`, user, noteID)
 				break
 			}
 			if matches {
+				// A repaired index cannot reconstruct continuous absence during the gap.
+				if _, err = tx.ExecContext(ctx, "DELETE FROM attachment_gc_observations WHERE user_id=?", item.user); err != nil {
+					break
+				}
 				if err = replaceAttachmentReferences(ctx, tx, item.user, item.note, item.refs); err != nil {
 					break
 				}
@@ -188,6 +192,9 @@ func parseAttachmentReferences(content string) attachmentReferences {
 func replaceAttachmentReferences(ctx context.Context, tx *sql.Tx, user string, note Note, refs attachmentReferences) error {
 	if note.Purged {
 		_, err := tx.ExecContext(ctx, "DELETE FROM attachment_note_index WHERE user_id=? AND note_id=?", user, note.ID)
+		return err
+	}
+	if err := invalidateGCObservations(ctx, tx, user, note.Content, refs.complete); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO attachment_note_index(user_id,note_id,revision,complete)

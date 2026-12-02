@@ -21,7 +21,7 @@ import (
 	memo "git.djhx.site/koril/djhx-memo/server"
 )
 
-var version = "0.1.7-dev"
+var version = "0.1.8-dev"
 var commit = "unknown"
 
 func main() {
@@ -33,7 +33,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-index|attachments-backup|attachments-verify|attachments-restore|share-count|share-revoke|share-clean [flags]")
+		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-index|attachments-backup|attachments-verify|attachments-restore|attachments-auto-gc|share-count|share-revoke|share-clean [flags]")
 	}
 	command := args[0]
 	if command == "version" {
@@ -75,6 +75,16 @@ func run(args []string) error {
 	if (attachmentServing || *attachmentUsers != "" || *attachmentUploads) &&
 		(!attachmentServing || !filepath.IsAbs(*attachmentRoot) || *attachmentUsers == "") {
 		return errors.New("attachment serving requires an absolute private directory and explicit account scope")
+	}
+	if command == "attachments-auto-gc" {
+		gcCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		marked, retired, err := memo.CollectAttachmentsOffline(gcCtx, *database, *epochFile, *attachmentRoot, *archive)
+		if err != nil {
+			return errors.New("offline GC failed or paused; inspect backup, lock, root binding and reference index")
+		}
+		fmt.Printf("attachments-auto-gc marked=%d retired=%d\n", marked, retired)
+		return nil
 	}
 	switch command {
 	case "attachments-backup", "attachments-verify", "attachments-restore":
@@ -220,6 +230,10 @@ func run(args []string) error {
 		})
 		if e != nil {
 			return e
+		}
+		if e = api.RecordGCInstance(*epochFile); e != nil {
+			_ = api.Shutdown(ctx)
+			return errors.New("unable to record live attachment instance")
 		}
 		server := &http.Server{Addr: *listen, Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 		stopped := make(chan os.Signal, 1)

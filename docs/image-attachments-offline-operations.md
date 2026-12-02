@@ -33,7 +33,13 @@ test -f "$RECOVERY/restored-001/restore.ready"
 
 ## 正式启用前的门槛
 
-按[附件生命周期](../spec/attachment-lifecycle.md)验证服务端 schema 2→3→4→5 和成套归档。独立鉴权、同步、迁移评审，生产反代时限与限额，实际异地恢复和停写窗口需分别验收。维护者放行后才切换并单独对指定账号放量。GC 关闭。
+按[附件生命周期](../spec/attachment-lifecycle.md)验证服务端 schema 2→3→4→5 和成套归档。独立鉴权、同步、迁移评审，生产反代时限与限额，实际异地恢复和停写窗口需分别验收。维护者放行后才切换并单独对指定账号放量。当时 GC 关闭。
+
+## Schema 6：无人值守回收
+
+服务端升级、客户端不变。先保留旧版可恢复的成套备份；升级后启动真实实例一次以写入私有实例见证，再验证备份、解密与恢复。部署者决定启用时，给 **`djhx-memo-paired-backup.service`** 安装 [示例 drop-in](../server/deploy/attachment-auto-gc.conf.example)，搭配本版[备份脚本](../server/deploy/backup-paired-cloud.sh)和既有 timer。不是给 `serve` 加参数，也不是开放公共 GC 路由。默认关闭。
+
+任务停写并持锁。备份脚本核验成套归档、加密并持久发布后才调用 `attachments-auto-gc`；只输出 `marked`（新开始观察）与 `retired`（本轮逻辑退休）数量。每周检查一次，每轮最多新标记 256 个、退休 256 个；不是删除引用后七天准时到账。失败时检查备份、实例路径及服务恢复状态，不要手动删除 `blob-*`、修改观察时间或移植见证。移除 drop-in 并重新加载 systemd 可停止后续回收，不撤销已提交的退休。降级到不支持 schema 6 的程序须走成套恢复，不能只换回旧二进制。参见[规范](../spec/attachment-auto-gc.md)及[隔离验收](attachment-auto-gc-validation.md)。
 
 - 停服并留存 schema 2 备份后，运行 `memo-server attachments-index --db <库> --epoch-file <epoch>` 追加迁移并补建现有笔记索引。核对 `incomplete=0`。
 - Linux 使用 `serve --attachments-dir <绝对私有目录> --attachments-users <逗号分隔账号UUID>` 开放名单内读取。添加 `--attachments-uploads` 才开放上传。正式监听保持回环并经受信代理提供 HTTPS。暂停上传或关闭能力时，保留配对库、对象文件与成套归档。
