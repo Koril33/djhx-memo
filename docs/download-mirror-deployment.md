@@ -9,6 +9,22 @@
 - GitHub Actions使用原签名身份构建草稿；只有Release公开后catalog工作流才生成目录、官网与镜像部署包。CI没有服务器SSH凭据，不自动公开Release或部署。
 - Linux只在浏览器打开最新amd64DEB。个人源latest为短缓存302，GitHub使用正式Release的固定名别名；两者都不形成客户端安装句柄。
 
+## 官网改版与同版本重发
+
+在维护者的 Git Bash/Linux 仓库中运行**已含本修正**的脚本，`origin` 应指向已审核的 Gitea 仓库：
+
+```bash
+export DJHX_DEPLOY_SSH_TARGET='<部署账号>@memo.djhx.site'
+bash scripts/deploy-website.sh v0.2.12 --site-only
+```
+
+- `--site-only` 是禁止完整推广的保护开关：Release `current.json` 与线上文件字节不同时，在 SSH/上传前退出。普通 `bash scripts/deploy-website.sh <tag>` 在两者完全相同时也自动进入 `site-only`，不是按版本号跳过签名目录变更。
+- 仅静态模式需要 Git、Node.js 22.12+、npm 和已信任的 SSH 主机密钥。从最新 `origin/main` 固定提交归档官网及许可，在临时目录用锁文件和**线上** `downloads.json` 构建，不读取未提交页面，也不使用旧 Release 包内的 HTML。确认前核对来源提交、tag、主机及模式。
+- 服务端沿用完整部署锁，重新比较线上清单和签名目录原始字节；任何不符都在切换前停止。只切换站点软链，保留指向原 feed 的 `updates` 软链；不安装包、不写镜像/latest、不重签、不 reload Nginx。已相同则不切换。切换后通过公网比对静态文件、current 和健康检查，失败回切前一站点。
+- 新签名目录仍走 CI 部署包、验签和严格递增序号。部署前同时检查新版桌面/手机示例、三个实际下载链接和 tag 对应的 Release 入口；旧模板或错版链接会被拒绝。**后续客户端 tag 必须来自已包含官网改版的审核后主线**，同步同一提交到 GitHub 再打 tag。不要移动历史 tag 或覆盖原 Release 附件来更新首页。
+
+**0.2.12 生产验证（2026-12-02）**：官网从 Gitea `e06e943` 构建，读取线上 `0.2.12` 下载清单；15 个静态文件通过公网字节比对，切换至 `20261202T142331Z-v0.2.12-site-only`，原站点保留。普通命令随后重跑，实际返回 `Identical static site already live; no switch.`。中英文浏览器检查通过，三端版本化包 HEAD 200，latest DEB 302 指向对应包，`/healthz` 正常。切换前后 `downloads.json`、current（序号 23）、latest 配置的 SHA-256 均未改变；未改 Release、Nginx 或客户端/服务端。未在生产注入断网/回滚故障。
+
 ## 服务器首次准备
 
 维护者在授权的部署窗口核对磁盘容量、备份/保留预算、Python3.9+、curl/sha256sum/flock/GNU mv、Nginx与SSH/sudo环境。Python工具按块计算哈希，不依赖仅3.11提供的file_digest。部署路径只接受无空格的绝对目录，默认`/var/www`；变更路径时同时调整Nginx配置。
@@ -17,7 +33,7 @@ Windows Git Bash本机按实际可运行性选择`python3`、`python`、`py -3`�
 
 SSH/SCP统一使用15秒连接超时、15秒保活间隔及最多3次无响应断开；主机密钥保持严格验证。创建私有暂存、上传和暂存哈希校验最多尝试3次，失败的文件在同一暂存目录重传，校验通过前不切换站点。三次仍失败则停止并保留远端暂存用于排查。正式sudo推广只执行一次，不因网络回执丢失自动重放；此时先核对服务器实际current/站点/资产状态，再决定向前修复，不能回退防回放序号。
 
-远程脚本通过`PYTHONDONTWRITEBYTECODE=1`禁止Python在上传者的私有暂存中生成root缓存，以便成功后仍由上传账号清理。若错误阶段为`clean remote staging`，正式推广可能已经完成，先核对站点/current及路径，再只清理该次已核实的暂存；不要直接重跑相同序号。工具检查为`python scripts/test-deploy-website.py`（Windows需将`DJHX_TEST_BASH`指向Git Bash），7项回归覆盖Python选择、上传重试/耗尽、推广不重放、stdin口令保密及真实发布器导入不生成缓存。
+远程脚本通过`PYTHONDONTWRITEBYTECODE=1`禁止Python在上传者的私有暂存中生成root缓存，以便成功后仍由上传账号清理。若错误阶段为`clean remote staging`，正式推广可能已经完成，先核对站点/current及路径，再只清理该次已核实的暂存；不要直接重跑相同序号。工具检查为`python scripts/test-deploy-website.py`（Windows需将`DJHX_TEST_BASH`指向Git Bash），回归覆盖静态模式选择、旧模板/错版拒绝、Python选择、上传重试/耗尽、推广不重放、stdin口令保密及真实发布器导入不生成缓存。
 
 2026-11-22本机工具回归：Git Bash的`python3`解析到WindowsApps占位程序，运行无输出、退出49，实际`python`为3.11.2；旧脚本在下载后的首个`python3`处受`set -e`影响退出。修复后通过3项无网络/SSH的回归（跳过占位程序、缺少可用Python先报错、显式含空格路径），并以真实v0.2.2部署包完成下载、解包、镜像哈希和Rust目录/资产验证（sequence13），在确认处回答`no`后退出，未进入sudo或SSH。错误日志只打印阶段/退出码，不打印可能含口令的命令。此工具修复不修改已发布tag、安装包或CI工作流，使用最新仓库中的脚本即可。
 

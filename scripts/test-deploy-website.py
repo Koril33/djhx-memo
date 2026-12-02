@@ -27,7 +27,7 @@ def shell_path(path):
 
 
 class DeployPreflightTests(unittest.TestCase):
-    def run_fixture(self, unavailable=False, explicit=False, upload_mode=None):
+    def run_fixture(self, unavailable=False, explicit=False, upload_mode=None, site_only=False):
         self.assertTrue(BASH, 'Bash is required; on Windows set DJHX_TEST_BASH to Git Bash')
         temporary_root = ROOT / '.local'
         temporary_root.mkdir(exist_ok=True)
@@ -63,7 +63,8 @@ class DeployPreflightTests(unittest.TestCase):
             result = subprocess.run(
                 [BASH, '--noprofile', '--norc', '-c',
                  'export PATH="$1:/usr/bin:/bin"; shift; exec bash "$@"', 'deploy-test',
-                 shell_path(binary), shell_path(ROOT / 'scripts/deploy-website.sh'), 'v0.2.2'],
+                 shell_path(binary), shell_path(ROOT / 'scripts/deploy-website.sh'), 'v0.2.2',
+                 *(['--site-only'] if site_only else [])],
                 env=env, input=('yes\n' + test_secret + '\n').encode() if upload_mode else None,
                 capture_output=True, timeout=30,
             )
@@ -71,6 +72,10 @@ class DeployPreflightTests(unittest.TestCase):
             result.stderr = result.stderr.decode('utf-8', errors='replace')
             self.assertFalse((fixture / 'remote-called').exists())
             self.assertEqual(list((fixture / 'tmp').iterdir()), [])
+            if upload_mode == 'guarded':
+                self.assertFalse((fixture / 'scp-count').exists())
+                self.assertFalse((fixture / 'ssh-options').exists())
+                return result
             if upload_mode:
                 self.assertNotIn(test_secret, result.stdout + result.stderr)
                 self.assertTrue((fixture / 'scp-count').exists(), result.stdout + result.stderr)
@@ -101,18 +106,37 @@ class DeployPreflightTests(unittest.TestCase):
         bundle = fixture / 'bundle'
         mirror.stage('v0.2.2', assets, bundle / 'downloads')
         (bundle / 'site').mkdir()
-        (bundle / 'site/index.html').write_text('synthetic site', encoding='utf-8')
+        subprocess.run([sys.executable, str(ROOT / 'scripts/build-downloads-manifest.py'), '--tag', 'v0.2.2',
+                        '--output', str(bundle / 'site/downloads.json')], check=True, capture_output=True)
+        platforms = json.loads((bundle / 'site/downloads.json').read_text())['platforms']
+        links = ''.join(f'<a data-platform="{p}" href="https://memo.djhx.site/downloads/releases/v0.2.2/{entry["asset"]}"></a>'
+                        for p, entry in platforms.items())
+        home = links + '<a data-release-link href="https://github.com/Koril33/djhx-memo/releases/tag/v0.2.2"></a>'
+        (bundle / 'site/index.html').write_text(home + '<textarea id="desktop-editor"></textarea><textarea id="phone-editor"></textarea>', encoding='utf-8')
         (bundle / 'updates/stable').mkdir(parents=True)
         envelope = {'payload_base64': base64.b64encode(json.dumps({'sequence': '13'}).encode()).decode()}
         (bundle / 'updates/stable/current.json').write_text(json.dumps(envelope), encoding='utf-8')
         with tarfile.open(fixture / 'bundle.tar.gz', 'w:gz') as archive:
             for name in ['site', 'updates', 'downloads']:
                 archive.add(bundle / name, arcname=name)
-        command('gh', '''while [[ "$#" -gt 0 ]]; do
+        command('gh', '''arguments=" $* "
+while [[ "$#" -gt 0 ]]; do
  if [[ "$1" == --dir ]]; then destination="$2"; break; fi
  shift
 done
-cp "$FIXTURE_ROOT/bundle.tar.gz" "$destination/deploy-bundle-0.2.2.tar.gz"''')
+if [[ "$arguments" == *' --pattern current.json '* ]]; then
+ cp "$FIXTURE_ROOT/bundle/updates/stable/current.json" "$destination/current.json"
+else cp "$FIXTURE_ROOT/bundle.tar.gz" "$destination/deploy-bundle-0.2.2.tar.gz"; fi''')
+        command('curl', '''if [[ "$FIXTURE_UPLOAD_MODE" == same ]]; then
+ if [[ "$*" == *site/downloads.json* ]]; then cp "$FIXTURE_ROOT/bundle/site/downloads.json" "${@: -1}"
+ else cp "$FIXTURE_ROOT/bundle/updates/stable/current.json" "${@: -1}"; fi
+else printf 'previous catalog' > "${@: -1}"; fi''')
+        with tarfile.open(fixture / 'source.tar', 'w') as archive:
+            archive.add(bundle / 'site', arcname='website')
+        command('git', '''case "$3" in
+ fetch) exit 0;; rev-parse) echo fixture-commit;; archive) cat "$FIXTURE_ROOT/source.tar";; *) exit 2;; esac''')
+        command('npm', '''case "$1" in
+ ci) exit 0;; run) mkdir dist; cp index.html downloads.json dist/;; *) exit 2;; esac''')
         command('cargo', 'exit 0')
         command('scp', '''count=0
 if [[ -f "$FIXTURE_ROOT/scp-count" ]]; then count=$(cat "$FIXTURE_ROOT/scp-count"); fi
@@ -134,7 +158,7 @@ fi''')
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertTrue(downloaded)
         self.assertIn('==> local Python:', result.stdout)
-        self.assertIn('download bundle', result.stderr)
+        self.assertIn('download release catalog', result.stderr)
         self.assertIn('exit 42', result.stderr)
         self.assertNotIn('sudo password', result.stdout + result.stderr)
 
@@ -148,7 +172,7 @@ fi''')
         result, downloaded = self.run_fixture(unavailable=True, explicit=True)
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertTrue(downloaded)
-        self.assertIn('download bundle', result.stderr)
+        self.assertIn('download release catalog', result.stderr)
 
     def test_interrupted_upload_retries_and_keeps_sudo_input_private(self):
         result, uploads, promoted = self.run_fixture(upload_mode='flaky')
@@ -170,6 +194,28 @@ fi''')
         self.assertEqual(uploads, 3)
         self.assertTrue(promoted)
         self.assertIn('remote deployment', result.stderr)
+
+    def test_identical_catalog_uses_static_entry_only(self):
+        result, uploads, promoted = self.run_fixture(upload_mode='same')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('mode: site-only', result.stdout)
+        self.assertEqual(uploads, 2)  # site + comparison receipt, then entry script
+        self.assertTrue(promoted)
+
+    def test_site_only_never_falls_back_to_full_promotion(self):
+        result = self.run_fixture(upload_mode='guarded', site_only=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('refusing full promotion', result.stderr)
+
+    def test_site_guard_rejects_old_page_and_wrong_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            self.prepare_upload_fixture(fixture, lambda *_: None)
+            site = fixture / 'bundle/site'
+            check = [sys.executable, str(ROOT / 'scripts/check-deploy-site.py'), str(site)]
+            self.assertNotEqual(subprocess.run(check + ['v0.2.3'], capture_output=True).returncode, 0)
+            (site / 'index.html').write_text('<p>previous homepage</p>')
+            self.assertNotEqual(subprocess.run(check + ['v0.2.2'], capture_output=True).returncode, 0)
 
     def test_remote_python_imports_leave_staging_free_of_bytecode(self):
         temporary_root = ROOT / '.local'
