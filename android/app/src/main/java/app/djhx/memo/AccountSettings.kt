@@ -46,9 +46,17 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
         "profiles"
     )?.objects().orEmpty().any { it.optString("kind") == "account" }
     val needsAuth = isAccount && model.state.optJSONObject("sync")?.optString("state") == "auth_required"
-    val imageUsage = if (tab == "spaces" && isAccount && profileId != null && !needsAuth &&
-        model.state.optJSONObject("attachments")?.optBoolean("insert") == true
-    ) rememberImageUsagePanel(model, profileId) else null
+    val local = profile?.optString("kind") == "local"
+    val imageUsage = if (tab == "spaces" && profileId != null && (
+            local || isAccount && !needsAuth &&
+                model.state.optJSONObject("attachments")?.optBoolean("insert") == true
+            )
+    ) {
+        rememberImageUsagePanel(model, profileId, local)
+    } else {
+        null
+    }
+    val spacesScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val shareBinding = model.shareBinding()
     var shareManager by remember(shareBinding) { mutableStateOf(false) }
 
@@ -77,11 +85,18 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
     }
     LaunchedEffect(tab, isAccount) { if (tab == "devices" && isAccount) model.loadDevices() }
     LocalizedDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (shareManager) shareManager = false else onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                if (shareManager && shareBinding != null) {
+                    SharePanel(
+                        model,
+                        ShareTarget(shareBinding, title = shortProfileLabel(profile))
+                    ) { shareManager = false }
+                    return@Column
+                }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -105,6 +120,7 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                 SettingsTabs(tab, !model.busy) { tab = it }
                 LazyColumn(
                     Modifier.weight(1f),
+                    state = spacesScroll,
                     contentPadding = PaddingValues(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -120,6 +136,24 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                         saved.optString("id") == profileId,
                                         !model.busy
                                     ) { model.switchProfile(saved.getString("id")) }
+                                }
+                            }
+                            if (isAccount) {
+                                item {
+                                    val sync = model.state.optJSONObject("sync")
+                                    Text(cloudLabel(sync))
+                                    if (sync?.nullableString("last_success") == null) {
+                                        Text(
+                                            stringResource(R.string.not_yet_synced)
+                                        )
+                                    } else {
+                                        Text(
+                                            stringResource(
+                                                R.string.last_sync,
+                                                formattedTime(sync.optString("last_success"))
+                                            )
+                                        )
+                                    }
                                 }
                             }
                             if (imageUsage != null) {
@@ -379,9 +413,6 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
             },
             dismissButton = { TextButton(onClick = { revoke = null }) { Text(stringResource(R.string.cancel)) } }
         )
-    }
-    if (shareManager && shareBinding != null) {
-        ShareDialog(model, ShareTarget(shareBinding)) { shareManager = false }
     }
     deviceDetails?.let { entry ->
         MemoAlertDialog(

@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +26,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -68,6 +72,20 @@ internal class AttachmentRendering(
     private val ranges = nodes.groupBy { it.start.toInt() to it.end.toInt() }
 
     fun node(image: MarkdownImage): LocalPreviewNode? = ranges[imageOccurrence(image, source)]?.singleOrNull()
+
+    @Composable
+    fun Standalone(node: LocalPreviewNode) {
+        val width = node.width.toInt()
+        val height = node.height.toInt()
+        val layout = if (width in 1..2048 && height in 1..2048) {
+            Modifier.widthIn(
+                max = with(LocalDensity.current) { width.toDp() }
+            ).fillMaxWidth().aspectRatio(width.toFloat() / height)
+        } else {
+            Modifier
+        }
+        PreviewImage(node, viewport, decode, layout)
+    }
 
     fun inline(node: LocalPreviewNode): InlineTextContent = InlineTextContent(
         Placeholder(7.em, 5.em, PlaceholderVerticalAlign.TextCenter)
@@ -115,7 +133,8 @@ internal fun Modifier.attachmentViewport(viewport: AttachmentViewport): Modifier
 private fun PreviewImage(
     node: LocalPreviewNode,
     viewport: AttachmentViewport,
-    decode: suspend (LocalPreviewObject) -> Bitmap?
+    decode: suspend (LocalPreviewObject) -> Bitmap?,
+    modifier: Modifier = Modifier.fillMaxSize()
 ) {
     var position by remember { mutableStateOf(Rect.Zero) }
     // Layout callbacks update the unscrolled position; scrolling invalidates visibility
@@ -145,7 +164,7 @@ private fun PreviewImage(
         }
     }
     Box(
-        Modifier.fillMaxSize().onGloballyPositioned {
+        modifier.onGloballyPositioned {
             val origin = it.positionInWindow()
             val top = origin.y + viewport.scrollY
             position = Rect(origin.x, top, origin.x + it.size.width, top + it.size.height)

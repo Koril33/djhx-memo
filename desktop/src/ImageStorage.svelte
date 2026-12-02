@@ -1,25 +1,50 @@
 <script lang="ts">
   import { call } from './lib/bridge';
+  import QuotaBar from './QuotaBar.svelte';
   import type { Translator } from './lib/i18n';
   export let profile: string;
+  export let local = false;
   export let t: Translator;
-  type Usage = { pending_bytes: number; pending_limit_bytes: number; cloud: null | { stored_bytes: number; quota_bytes: number; uploads_enabled: boolean } };
+  type Usage =
+    | { local_bytes: number }
+    | {
+        pending_bytes: number;
+        pending_limit_bytes: number;
+        cloud: { stored_bytes: number; quota_bytes: number; uploads_enabled: boolean } | null;
+      };
   let revision = 0;
-  function load(id: string, _revision: number) { return call<Usage>({action:'attachment_usage', profile_id:id}); }
-  $: result = load(profile, revision);
-  const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.floor(n/1024)} KiB` : `${Math.floor(n/1048576*10)/10} MiB`;
-  function remaining(used: number, limit: number) { return t('spaceRemaining', {free:size(Math.max(0,limit-used)), limit:size(limit)}); }
+  function load(id: string, isLocal: boolean, _revision: number) {
+    return call<Usage>({
+      action: isLocal ? 'local_image_usage' : 'attachment_usage',
+      profile_id: id,
+    });
+  }
+  $: result = load(profile, local, revision);
 </script>
+
 <section aria-label={t('imageCapacity')}>
   <h3>{t('imageCapacity')}</h3>
-  {#await result}
-    <p aria-busy="true">…</p>
+  {#await result}<p aria-busy="true">…</p>
   {:then usage}
-    <p>{t('cloudImages')}: {usage.cloud ? remaining(usage.cloud.stored_bytes, usage.cloud.quota_bytes) : t('spaceUnknown')}</p>
-    {#if usage.cloud && !usage.cloud.uploads_enabled}<p>{t('uploadsPaused')}</p>{/if}
-    <p>{t('pendingImages')}: {remaining(usage.pending_bytes, usage.pending_limit_bytes)}</p>
-    <button on:click={() => revision++}>{t('refresh')}</button>
-  {:catch}
-    <p>{t('spaceUnknown')}</p><button on:click={() => revision++}>{t('refresh')}</button>
-  {/await}
+    {#if 'local_bytes' in usage}<p>
+        {t('localImageBytes', { size: `${(usage.local_bytes / 1e6).toFixed(1)} MB` })}
+      </p>
+    {:else}
+      {#if usage.cloud}<QuotaBar
+          {t}
+          label={t('cloudImages')}
+          used={usage.cloud.stored_bytes}
+          limit={usage.cloud.quota_bytes}
+        />
+        {#if !usage.cloud.uploads_enabled}<p>{t('uploadsPaused')}</p>{/if}
+      {:else}<p>{t('cloudImages')}: {t('spaceUnknown')}</p>{/if}
+      <QuotaBar
+        {t}
+        label={t('pendingImages')}
+        used={usage.pending_bytes}
+        limit={usage.pending_limit_bytes}
+      />
+    {/if}
+  {:catch}<p>{t('spaceUnknown')}</p>{/await}
+  <button on:click={() => revision++}>{t('refresh')}</button>
 </section>

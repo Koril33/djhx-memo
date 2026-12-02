@@ -360,6 +360,21 @@ fn local_image_restarts_deduplicates_and_replays_insert_receipt() {
         std::fs::read_dir(root.join("local.blobs")).unwrap().count(),
         1
     );
+    let usage = json!({"action":"local_image_usage","profile_id":"local"});
+    assert_eq!(
+        app.dispatch(&usage).unwrap()["local_bytes"],
+        preview.bytes.len()
+    );
+    assert!(
+        app.dispatch(&json!({"action":"local_image_usage","profile_id":id()}))
+            .is_err()
+    );
+    // An unrelated file in the controlled directory is not a published object.
+    std::fs::write(root.join("local.blobs").join("unpublished-test"), [12; 200]).unwrap();
+    assert_eq!(
+        app.dispatch(&usage).unwrap()["local_bytes"],
+        preview.bytes.len()
+    );
     let mut other = lookup.clone();
     other["digest"] = json!("0".repeat(64));
     assert_eq!(

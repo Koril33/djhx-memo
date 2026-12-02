@@ -2,6 +2,7 @@
   import { createTranslator, type Language, type Translator } from './lib/i18n';
   import type { CodeHighlights } from './lib/code-highlights';
   import { onMount } from 'svelte';
+  import { generatedImageBlob, readClipboardBlob } from './lib/webkitPaste';
   import { LintController, type LintState } from './lib/lint-controller';
   import { ruleDescriptions } from './lib/markdown-lint';
   import {
@@ -45,6 +46,8 @@
   export let highlights: CodeHighlights | undefined = undefined;
   export let composing = false;
   export let readonly = false;
+  export let onPasteImage: ((file: File | (() => Promise<File>) | null) => void) | undefined =
+    undefined;
   export let onEdit: (content: string) => void;
   export let onBlur: () => void;
   export let onComposition: (active: boolean) => void;
@@ -368,6 +371,22 @@
             }
           }),
           EditorView.domEventHandlers({
+            paste(event) {
+              const clip = event.clipboardData;
+              if (
+                !event.isTrusted ||
+                readonly ||
+                !onPasteImage ||
+                !clip ||
+                clip.getData('text/plain')
+              )
+                return false;
+              const files = Array.from(clip.files);
+              if (!files.some((file) => file.type.startsWith('image/'))) return false;
+              event.preventDefault();
+              onPasteImage(files.length === 1 ? files[0] : null);
+              return true;
+            },
             blur: () => {
               onBlur();
             },
@@ -384,6 +403,52 @@
         ],
       }),
     });
+    // Some WebKitGTK versions expose a blank paste followed by insertFromPaste.
+    // Allow exactly that event pair in the same task, before CodeMirror's empty-paste fallback.
+    let emptyPaste = false;
+    const restorePasteStyle = () => {
+      emptyPaste = false;
+      editor.contentDOM.style.removeProperty('-webkit-user-modify');
+    };
+    const blank = (e: ClipboardEvent) => {
+      if (
+        /Linux/.test(navigator.userAgent) &&
+        e.isTrusted &&
+        !readonly &&
+        !editor.composing &&
+        onPasteImage &&
+        editor.hasFocus &&
+        e.clipboardData?.types.length === 0
+      ) {
+        emptyPaste = true;
+        // CodeMirror's plaintext-only CSS strips WebKit's native bitmap marker before beforeinput.
+        // This temporary override never authorizes insertion of HTML into the document.
+        editor.contentDOM.style.setProperty('-webkit-user-modify', 'read-write');
+        setTimeout(restorePasteStyle, 0);
+        e.stopImmediatePropagation();
+      }
+    };
+    const before = (e: InputEvent) => {
+      if (!emptyPaste || !e.isTrusted || e.inputType !== 'insertFromPaste') return;
+      restorePasteStyle();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const d = e.dataTransfer;
+      if (!d || !editor.hasFocus || readonly || editor.composing) return;
+      const plain = d.getData('text/plain');
+      if (plain) {
+        editor.dispatch({ ...editor.state.replaceSelection(plain), userEvent: 'input.paste' });
+        return;
+      }
+      const url = generatedImageBlob(
+        d.getData('text/html'),
+        `${location.protocol}//${location.host}`,
+      );
+      if (url && editor.hasFocus && !readonly && onPasteImage)
+        onPasteImage(() => readClipboardBlob(url));
+    };
+    editor.contentDOM.addEventListener('paste', blank, true);
+    editor.contentDOM.addEventListener('beforeinput', before, true);
     view = editor;
     onView?.(editor);
     onLintApi?.(() => {
@@ -415,6 +480,8 @@
       onView?.(undefined);
       onLintApi?.(undefined);
       onOutlineApi?.(undefined);
+      editor.contentDOM.removeEventListener('paste', blank, true);
+      editor.contentDOM.removeEventListener('beforeinput', before, true);
       editor.destroy();
     };
   });

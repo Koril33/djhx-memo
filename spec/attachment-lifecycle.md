@@ -1,5 +1,7 @@
 # 图片附件的持久化、同步与回收
 
+0.2.12 的粘贴和原生选图共享插入事务，不另建同步队列。公开访问不复制对象、不增配额或延长保留期；移除当前笔记引用后对应公开图片不可读，不等待离线回收。[分享边界](share.md)与私有附件的保留、读取权限分别判断。
+
 状态：0.2.10 候选契约，验收见[合并验证](../docs/releases/0.2.10-validation.md)。以 `v0.2.9`（core 0.2.4、server 0.1.5、协议 2、本机 schema 5 / 服务端 schema 2）为基线。图片引用与平台行为见 [图片附件规范](attachments.md)，HTTP 字段及错误见 [附件 API](attachment-api.md)。本文补充 [数据模型](data-model.md)、[同步协议](sync-protocol.md)、[首次云同步引导](sync-bootstrap.md) 和 [彻底删除契约](permanent-deletion.md)。
 
 ## 1. 所有权与持久化

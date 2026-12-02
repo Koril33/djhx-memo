@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="clipboard_single_image">请一次粘贴一张可读取的静态图片。</string>
+    <string name="image_space_used">%1$s：已用 %2$s / %3$s</string>
+    <string name="local_image_bytes">本机图片占用 %1$s</string>
+    <string name="space_policy">查看空间说明</string>
+    <string name="space_policy_text">回收站笔记仍引用图片。删除笔记或清除设备缓存不会立即释放云空间；可带图片导出笔记。</string>
+    <string name="quota_warning">空间即将用尽</string>
+    <string name="quota_full">空间已满</string>
     <string name="image_storage">图片空间</string>
     <string name="cloud_images">云端图片</string>
     <string name="pending_images_this_device">此设备待上传</string>
@@ -21,14 +28,17 @@
     <string name="done">完成</string>
     <string name="share_note">分享笔记</string>
     <string name="share_manage">管理分享链接</string>
-    <string name="share_create">创建链接</string>
-    <string name="share_rotate">重置链接</string>
+    <string name="not_yet_synced">尚未同步</string>
+    <string name="share_retry">重试</string>
+    <string name="stop_share_confirm">停止后，旧链接无法再读取正文或图片。</string>
+    <string name="share_create">创建分享链接</string>
+    <string name="share_rotate">重新生成链接</string>
     <string name="share_revoke">停止分享</string>
     <string name="share_copy">复制链接</string>
     <string name="share_copied">链接已复制</string>
     <string name="share_loading">正在核对分享状态…</string>
     <string name="share_empty">没有有效的分享链接。</string>
-    <string name="share_confirm">持有链接的人可以查看当前云端版本，也能看到之后同步的修改，并可保存或转发内容。</string>
+    <string name="share_confirm">持链接者能查看、保存或转发当前云端正文和已上传的配图，之后同步的正文和配图也会公开。</string>
     <string name="share_reset_confirm">重置后，旧链接将失效。</string>
     <string name="share_expires">有效期</string>
     <string name="share_days">%1$d 天</string>

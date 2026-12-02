@@ -63,6 +63,7 @@ internal fun SourceEditor(
     onComposition: (Boolean) -> Unit = {},
     onEdit: (String) -> Unit,
     imageSelectionSource: ImageSelectionSource? = null,
+    onPasteImage: ((android.net.Uri?) -> Unit)? = null,
     outlineTarget: MemoModel.OutlineTarget? = null,
     onOutlineTargetConsumed: () -> Unit = {}
 ) {
@@ -75,6 +76,7 @@ internal fun SourceEditor(
     val accentColor = MaterialTheme.colorScheme.primary.toArgb()
     val findColor = if (dark) 0x4DFFC107 else 0x66FFC107
     val callback = rememberUpdatedState(onEdit)
+    val pasteCallback = rememberUpdatedState(onPasteImage)
     val blurCallback = rememberUpdatedState(onBlur)
     val compositionCallback = rememberUpdatedState(onComposition)
     val findHost = remember { mutableStateOf<SourceFindHost?>(null) }
@@ -116,6 +118,15 @@ internal fun SourceEditor(
             factory = { context ->
                 val editor = object : EditText(context) {
                     private var enterHandled = false
+
+                    override fun onTextContextMenuItem(id: Int): Boolean {
+                        if (id == android.R.id.paste && isEnabled && hasFocus()) {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            val clip = clipboard.primaryClip
+                            if (clip != null && consumeClipboardImage(clip, pasteCallback.value)) return true
+                        }
+                        return super.onTextContextMenuItem(id)
+                    }
 
                     /** 折叠选区、无 composing 且光标位于列表项逻辑行末时，应用一次回车续写。 */
                     private fun handleListEnter(): Boolean {
@@ -307,6 +318,15 @@ internal fun SourceEditor(
             },
         )
     }
+}
+
+// Only inspect a clip delivered by a user paste; never dereference HTML, a path or a URL.
+private fun consumeClipboardImage(clip: android.content.ClipData, consume: ((android.net.Uri?) -> Unit)?): Boolean {
+    if (consume == null || !clip.description.hasMimeType("image/*")) return false
+    if ((0 until clip.itemCount).any { !clip.getItemAt(it).text.isNullOrEmpty() }) return false
+    val uri = if (clip.itemCount == 1) clip.getItemAt(0).uri?.takeIf { it.scheme == "content" } else null
+    consume(uri)
+    return true
 }
 
 /** 原生查找条：输入框 + 命中计数 + 上/下一个 + 关闭；查找引擎复用 SourceFindHost。 */
