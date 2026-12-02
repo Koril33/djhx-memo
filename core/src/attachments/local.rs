@@ -9,7 +9,8 @@ use std::io::Read;
 
 const MAX_INPUT: usize = 64 * 1024 * 1024;
 const MAX_OUTPUT: usize = 3 * 1024 * 1024;
-const DECODER_BUDGET: u64 = 144 * 1024 * 1024;
+// Allows a 2560×1440 clipboard screenshot while retaining a hard working-set ceiling.
+const DECODER_BUDGET: u64 = 160 * 1024 * 1024;
 const MAX_NODES: usize = 100;
 
 #[derive(Debug)]
@@ -262,6 +263,10 @@ pub struct LocalPreviewNode {
     pub end: u32,
     /// Plain-text alternative label.
     pub alt: String,
+    /// Validated intrinsic width and height; zero while unpublished locally.
+    pub width: u32,
+    /// Pixel height, not an untrusted Markdown size hint.
+    pub height: u32,
     /// Exact file generation and authorized snapshot, if bytes are registered.
     pub object: Option<std::sync::Arc<LocalPreviewObject>>,
 }
@@ -443,6 +448,39 @@ fn preview_error(err: AppError) -> AttachmentPreviewError {
 }
 
 impl Engine {
+    pub(crate) fn local_image_usage(&self, profile: &Profile, selection: u64) -> Result<Value> {
+        if profile.kind != "local" || profile.read_only {
+            return Err(missing());
+        }
+        let db = db::open(&self.path(profile))?;
+        let mut stmt = db.prepare("SELECT generation,size FROM attachment_objects")?;
+        let mut rows = stmt.query([])?;
+        let mut dir = None;
+        let mut bytes = 0u64;
+        while let Some(row) = rows.next()? {
+            let gen_id: String = row.get(0)?;
+            let size = u64::try_from(row.get::<_, i64>(1)?).map_err(|_| missing())?;
+            if !valid_id(&gen_id) {
+                return Err(missing());
+            }
+            if dir.is_none() {
+                dir = Some(Directory::open(&self.root, &profile.id, false).map_err(|_| missing())?)
+            }
+            let f = dir
+                .as_ref()
+                .ok_or_else(missing)?
+                .read(&format!("blob-{gen_id}"))
+                .map_err(|_| missing())?;
+            if f.metadata().map_err(|_| missing())?.len() != size {
+                return Err(missing());
+            };
+            bytes = bytes.checked_add(size).ok_or_else(missing)?;
+        }
+        if self.selection_revision.load(Ordering::Acquire) != selection {
+            return Err(missing());
+        };
+        Ok(json!({"local_bytes":bytes}))
+    }
     pub(crate) fn attachment_editor_anchor(&self, request: &Value) -> Result<Value> {
         let profile = text(request, "profile_id")?;
         let selection = self.selection_revision.load(Ordering::SeqCst);
@@ -698,6 +736,8 @@ impl Engine {
                 start: u32::try_from(start).map_err(|_| missing())?,
                 end: u32::try_from(end).map_err(|_| missing())?,
                 alt: r.alt,
+                width: metadata.as_ref().map_or(0, |o| o.width),
+                height: metadata.as_ref().map_or(0, |o| o.height),
                 object,
             });
         }

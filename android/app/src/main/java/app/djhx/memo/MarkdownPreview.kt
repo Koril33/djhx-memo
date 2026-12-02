@@ -107,6 +107,10 @@ private fun Node.children(): List<Node> = buildList {
     }
 }
 
+internal fun standaloneImage(paragraph: Paragraph): Image? = paragraph.children()
+    .filterNot { it is TextNode && it.literal.isBlank() || it is org.commonmark.node.SoftLineBreak }
+    .singleOrNull() as? Image
+
 private fun blockKind(node: Node): BlockKind = when (node) {
     is Heading -> when (node.level) {
         1 -> BlockKind.H1
@@ -155,7 +159,15 @@ private fun MarkdownBlock(
     Column(Modifier.fillMaxWidth().padding(top = spaceBefore)) {
         when (block) {
             is Heading -> MarkdownText(block, onLink, heading = block.level)
-            is Paragraph -> MarkdownText(block, onLink, dropTask = dropTask, completed = completed)
+            is Paragraph -> {
+                val renderer = LocalAttachmentRendering.current
+                val image = standaloneImage(block)?.let { renderer?.node(it) }
+                if (image != null && renderer != null && !dropTask) {
+                    renderer.Standalone(image)
+                } else {
+                    MarkdownText(block, onLink, dropTask = dropTask, completed = completed)
+                }
+            }
             is FencedCodeBlock -> {
                 val code = block.literal.removeSuffix("\n")
                 CodeBlock(

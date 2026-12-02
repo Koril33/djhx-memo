@@ -597,6 +597,16 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         onComposition = model::composing,
                         onEdit = model::edit,
                         imageSelectionSource = imageSelectionSource,
+                        onPasteImage = { uri ->
+                            if (uri == null) {
+                                model.reportText(R.string.clipboard_single_image)
+                            } else if (model.canInsertImage) {
+                                model.beginImage(
+                                    imageSelectionSource.selection(model.content),
+                                    uri
+                                ) {}
+                            }
+                        },
                         outlineTarget = model.outlineTarget,
                         onOutlineTargetConsumed = model::consumeOutlineTarget
                     )
@@ -647,14 +657,18 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             confirmButton = {
                 TextButton(onClick = {
                     val source = model.finishLeaveImages(false)
-                    if (source != null) scope.launch {
-                        model.export(source)?.let { exporter.launch(it.getString("filename")) }
+                    if (source != null) {
+                        scope.launch {
+                            model.export(source)?.let { exporter.launch(it.getString("filename")) }
+                        }
                     }
                 }) { Text(stringResource(R.string.export_zip)) }
             },
             dismissButton = {
                 TextButton(onClick = { model.finishLeaveImages(false) }) { Text(stringResource(R.string.cancel)) }
-                TextButton(onClick = { model.finishLeaveImages(true) }) { Text(stringResource(R.string.leave_images_continue)) }
+                TextButton(
+                    onClick = { model.finishLeaveImages(true) }
+                ) { Text(stringResource(R.string.leave_images_continue)) }
             }
         )
     }
@@ -1412,7 +1426,7 @@ private fun ConflictInfo(note: JSONObject?) {
 }
 
 @Composable
-private fun cloudLabel(sync: JSONObject?): String = when (sync?.optString("state")) {
+internal fun cloudLabel(sync: JSONObject?): String = when (sync?.optString("state")) {
     "local" -> stringResource(R.string.cloud_local)
     "pending" -> pluralStringResource(R.plurals.cloud_pending, sync.optInt("pending"), sync.optInt("pending"))
     "syncing" -> stringResource(R.string.cloud_syncing)

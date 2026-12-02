@@ -35,4 +35,5 @@
 
 - 优先复用已锁定的 `rustix=1.1.6`（Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT；[上游](https://github.com/bytecodealliance/rustix)）和 `windows-sys=0.61.2`（MIT OR Apache-2.0；[上游](https://github.com/microsoft/windows-rs)）。两者已是锁文件/许可证通知中的传递依赖，此处转为直接平台依赖，不新增包。需用目录句柄及不跟随符号链接的读写，避免仅在字符串路径上事前检查。Windows 的隐私继承应用数据目录 ACL。
 - Linux/Android 同目录使用 `RENAME_NOREPLACE`，Windows 使用不带 replace 选项的 `MoveFileExW` 请求写穿。Android 专用 AVD 的 shell 标签拒绝创建硬链接；不在目标系统报错时回退到覆盖式 rename。文件与可持久提交的目录项先于 SQLite 发布；断电及实际旧 API / 文件系统仍须实测。
+- 0.2.12 桌面沿用同一锁定版本的 `tempfile` 和现有许可通知，用匿名临时文件接收有界、分块的剪贴板数据；应用层不接受前端提供的真实文件路径。
 - 将已在锁文件和许可通知中的 [`tempfile` 3.27.0](https://crates.io/crates/tempfile/3.27.0)（MIT OR Apache-2.0，[上游](https://github.com/Stebalien/tempfile)）转为直接依赖。单篇 ZIP 使用 Core 数据目录内仅由句柄持有的临时文件；5→6 SQLite 备份用同目录临时文件与不替换发布，避免稳定备份名下留有中断的部分数据。不引入新的 crate 或变更锁定版本。

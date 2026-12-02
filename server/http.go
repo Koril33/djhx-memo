@@ -35,6 +35,8 @@ type Config struct {
 	attachmentLab             *attachmentLabConfig
 	// ShareOrigin is the public HTTPS origin. Empty disables sharing.
 	ShareOrigin string
+	// ShareTextOnly suspends public image reads without changing active tokens or private transfers.
+	ShareTextOnly bool
 	// ShareUsers scopes an enabled origin to a pilot. Empty permits all accounts.
 	ShareUsers []string
 }

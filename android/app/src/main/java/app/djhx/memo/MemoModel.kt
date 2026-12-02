@@ -25,8 +25,8 @@ import java.util.UUID
 class MemoModel(application: Application, private val gateway: CoreBridge) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, (application as MemoApplication).gateway)
 
-    internal suspend fun imageUsage(profileId: String): JSONObject =
-        gateway.call("attachment_usage", "profile_id" to profileId) as JSONObject
+    internal suspend fun imageUsage(profileId: String, local: Boolean): JSONObject =
+        gateway.call(if (local) "local_image_usage" else "attachment_usage", "profile_id" to profileId) as JSONObject
 
     internal suspend fun highlightCode(source: String): CodeHighlights {
         val result = gateway.obj("highlight_code", "source" to source)
@@ -69,6 +69,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         private set
     var searchTruncated by mutableStateOf(false)
         private set
+
     /** 请求时捕获的 profile_id → 来源展示文案快照；迟到回执与切空间后整体作废。 */
     var searchSources by mutableStateOf(emptyMap<String, String>())
         private set
@@ -382,7 +383,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
 
     private fun imageEditorMatches(captured: Long): Boolean = canInsertImage && !compositionActive && revision == captured
 
-    internal fun beginImage(selection: ImageSelection?, launch: (String) -> Unit) = action {
+    internal fun beginImage(selection: ImageSelection?, pasted: android.net.Uri? = null, launch: (String) -> Unit) = action {
         if (!canInsertImage || imageEdit != null) return@action
         if (compositionActive) {
             reportText(R.string.finish_composition)
@@ -407,6 +408,10 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
             .put("id", selected?.optString("id") ?: JSONObject.NULL)
             .put("expected_generation", selected?.optString("generation") ?: JSONObject.NULL)
         val operation = ImageEdit(captured, request)
+        if (pasted != null) {
+            applyImage(operation, pasted)
+            return@action
+        }
         imageEdit = operation
         try {
             launch(operation.token)
@@ -420,40 +425,42 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         val operation = imageEdit?.takeIf { it.token == token } ?: return
         imageEdit = null
         if (uri == null || busy || updateLocked) return
-        action {
-            val native = gateway as? CoreGateway ?: return@action
-            val request = operation.request
-            val sameProfile = currentProfileId() == request.optString("profile_id")
-            val stillSaved = !pending && operation.matchesSavedNote(selected)
-            if (!sameProfile || !stillSaved || !imageEditorMatches(operation.revision)) {
-                reportText(R.string.image_position_failed)
-                return@action
-            }
-            val result = try {
-                native.insertImage(request, uri)
-            } catch (error: CoreFailure) {
-                val receipt = gateway.obj(
-                    "local_image_receipt",
-                    "profile_id" to request.getString("profile_id"),
-                    "selection_revision" to request.getString("selection_revision"),
-                    "request_id" to operation.token
-                )
-                if (!receipt.optBoolean("committed")) throw error
-                receipt
-            }
-            val note = result.optJSONObject("note") ?: throw CoreFailure("LOCAL_GENERATION_CONFLICT", "")
-            if (revision != operation.revision || !canInsertImage) return@action
-            selected = note
-            content = note.getString("content")
-            revision++
-            pending = false
-            firstUncommittedAt = 0
-            localStatus = UiText(R.string.save_success)
-            refreshOutline()
-            noteLargeNoteIfNeeded()
-            if (result.optBoolean("may_shift_color")) actionNotice = UiText(R.string.image_color_warning)
-            loadNotes()
+        action { applyImage(operation, uri) }
+    }
+
+    private suspend fun applyImage(operation: ImageEdit, uri: android.net.Uri) {
+        val native = gateway as? CoreGateway ?: return
+        val request = operation.request
+        val sameProfile = currentProfileId() == request.optString("profile_id")
+        val stillSaved = !pending && operation.matchesSavedNote(selected)
+        if (!sameProfile || !stillSaved || !imageEditorMatches(operation.revision)) {
+            reportText(R.string.image_position_failed)
+            return
         }
+        val result = try {
+            native.insertImage(request, uri)
+        } catch (error: CoreFailure) {
+            val receipt = gateway.obj(
+                "local_image_receipt",
+                "profile_id" to request.getString("profile_id"),
+                "selection_revision" to request.getString("selection_revision"),
+                "request_id" to operation.token
+            )
+            if (!receipt.optBoolean("committed")) throw error
+            receipt
+        }
+        val note = result.optJSONObject("note") ?: throw CoreFailure("LOCAL_GENERATION_CONFLICT", "")
+        if (revision != operation.revision || !canInsertImage) return
+        selected = note
+        content = note.getString("content")
+        revision++
+        pending = false
+        firstUncommittedAt = 0
+        localStatus = UiText(R.string.save_success)
+        refreshOutline()
+        noteLargeNoteIfNeeded()
+        if (result.optBoolean("may_shift_color")) actionNotice = UiText(R.string.image_color_warning)
+        loadNotes()
     }
 
     internal var imageExportConfirmation by mutableStateOf<ImageExportConfirmation?>(null)
@@ -838,8 +845,11 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         "account" -> {
             val identity = accountSourceIdentity(profile.optString("username"), profile.optString("label"))
             val host = serverHostDisplay(profile.optString("server_url"))
-            if (identity == null || host == null) context.getString(R.string.search_source_account)
-            else "$identity · $host"
+            if (identity == null || host == null) {
+                context.getString(R.string.search_source_account)
+            } else {
+                "$identity · $host"
+            }
         }
         else -> context.getString(R.string.search_source_local)
     }
@@ -936,7 +946,12 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         refreshOutline()
     }
 
-    fun backToList() = action { if (flush()) { editorOpen = false; closeFind() } }
+    fun backToList() = action {
+        if (flush()) {
+            editorOpen = false
+            closeFind()
+        }
+    }
     fun retrySave() = action { flush() }
 
     fun copyAsNewNote() = action {

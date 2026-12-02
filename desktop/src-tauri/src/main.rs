@@ -22,6 +22,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
 mod attachment;
 mod brand;
+mod paste;
 mod tray_brand;
 mod update;
 
@@ -289,7 +290,10 @@ fn publish_new_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
     publish_new_file_from(target, |output| output.write_all(bytes))
 }
 
-fn publish_new_file_from(target: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<(), String> {
+fn publish_new_file_from(
+    target: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
     let parent = target.parent().ok_or("请选择有效的导出目录。")?;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let stamp = std::time::SystemTime::now()
@@ -319,7 +323,9 @@ fn publish_new_file_from(target: &Path, write: impl FnOnce(&mut fs::File) -> std
         Ok(())
     };
     let result = operation();
-    if created { let _ = fs::remove_file(temporary); }
+    if created {
+        let _ = fs::remove_file(temporary);
+    }
     result.map_err(|error| match error.kind() {
         std::io::ErrorKind::AlreadyExists => {
             "目标文件已存在，请使用新的文件名；已有文件未改动。".into()
@@ -335,12 +341,18 @@ fn choose_and_save(
     extension: &str,
     bytes: &[u8],
 ) -> Result<Option<String>, String> {
-    let Some(path) = choose_export_path(app, name, extension)? else { return Ok(None); };
+    let Some(path) = choose_export_path(app, name, extension)? else {
+        return Ok(None);
+    };
     publish_new_file(&path, bytes)?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
-fn choose_export_path(app: &tauri::AppHandle, name: &str, extension: &str) -> Result<Option<PathBuf>, String> {
+fn choose_export_path(
+    app: &tauri::AppHandle,
+    name: &str,
+    extension: &str,
+) -> Result<Option<PathBuf>, String> {
     let chosen = app
         .dialog()
         .file()
@@ -352,7 +364,9 @@ fn choose_export_path(app: &tauri::AppHandle, name: &str, extension: &str) -> Re
         .set_file_name(name)
         .add_filter(extension, &[extension])
         .blocking_save_file();
-    chosen.map(|file| file.into_path().map_err(|_| "请选择本地文件路径。".into())).transpose()
+    chosen
+        .map(|file| file.into_path().map_err(|_| "请选择本地文件路径。".into()))
+        .transpose()
 }
 
 #[tauri::command]
@@ -398,45 +412,98 @@ async fn rescue_text(app: tauri::AppHandle, content: String) -> Result<Option<St
 
 /// Packages one editor snapshot. No byte payload enters the WebView.
 #[tauri::command]
-async fn export_local_note(app: tauri::AppHandle, state: State<'_, Backend>, request_json: String) -> Result<Option<String>, String> {
+async fn export_local_note(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    request_json: String,
+) -> Result<Option<String>, String> {
     let core = state.core.clone();
     let chinese = state.chinese.load(Ordering::Acquire);
     tauri::async_runtime::spawn_blocking(move || {
         let request: Value = serde_json::from_str(&request_json).map_err(|_| "EXPORT_INVALID")?;
         export_attachment_job(&app, &core, request, chinese, false)
-    }).await.map_err(|_| "EXPORT_FAILED".to_string())?
+    })
+    .await
+    .map_err(|_| "EXPORT_FAILED".to_string())?
 }
 
-fn export_attachment_job(app: &tauri::AppHandle, core: &MemoApp, mut request: Value, chinese: bool, note_set: bool) -> Result<Option<String>, String> {
-        request.as_object_mut().ok_or("EXPORT_INVALID")?.insert("text_only".into(), false.into());
-        let prepare = |request: &Value| {
-            if note_set { core.prepare_note_set_export(request.to_string()) } else { core.prepare_local_note_export(request.to_string()) }
-                .map_err(|_| if chinese { "无法导出所选笔记。" } else { "The selected notes could not be exported." })
-        };
-        let mut result = prepare(&request)?;
-        if result.job.is_none() {
-            let count = result.missing.len();
-            let message = if result.over_budget {
-                if chinese { "图片总大小超过 128 MiB。可以取消，或仅导出文字和附件清单。".to_owned() } else { "Images exceed 128 MiB. Cancel, or export text with an attachment manifest.".to_owned() }
-            } else if chinese { format!("有 {count} 张图片不可用。可以取消并重试，或仅导出文字和附件清单。") }
-            else { format!("{count} images are unavailable. Cancel to retry, or export text with an attachment manifest.") };
-            let (export, cancel) = if chinese { ("仅导出文字", "取消") } else { ("Export text only", "Cancel") };
-            if !app.dialog().message(message).buttons(MessageDialogButtons::OkCancelCustom(export.into(), cancel.into())).blocking_show() {
-                return Ok(None);
-            }
-            request["text_only"] = true.into();
-            result = prepare(&request)?;
+fn export_attachment_job(
+    app: &tauri::AppHandle,
+    core: &MemoApp,
+    mut request: Value,
+    chinese: bool,
+    note_set: bool,
+) -> Result<Option<String>, String> {
+    request
+        .as_object_mut()
+        .ok_or("EXPORT_INVALID")?
+        .insert("text_only".into(), false.into());
+    let prepare = |request: &Value| {
+        if note_set {
+            core.prepare_note_set_export(request.to_string())
+        } else {
+            core.prepare_local_note_export(request.to_string())
         }
-        let job = result.job.ok_or("EXPORT_FAILED")?;
-        let Some(path) = choose_export_path(app, &result.filename, if result.zip { "zip" } else { "md" })? else { return Ok(None); };
-        publish_new_file_from(&path, |output| {
-            loop {
-                let bytes = job.read_chunk().map_err(std::io::Error::other)?;
-                if bytes.is_empty() { return Ok(()); }
-                output.write_all(&bytes)?;
+        .map_err(|_| {
+            if chinese {
+                "无法导出所选笔记。"
+            } else {
+                "The selected notes could not be exported."
             }
-        })?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        })
+    };
+    let mut result = prepare(&request)?;
+    if result.job.is_none() {
+        let count = result.missing.len();
+        let message = if result.over_budget {
+            if chinese {
+                "图片总大小超过 128 MiB。可以取消，或仅导出文字和附件清单。".to_owned()
+            } else {
+                "Images exceed 128 MiB. Cancel, or export text with an attachment manifest."
+                    .to_owned()
+            }
+        } else if chinese {
+            format!("有 {count} 张图片不可用。可以取消并重试，或仅导出文字和附件清单。")
+        } else {
+            format!(
+                "{count} images are unavailable. Cancel to retry, or export text with an attachment manifest."
+            )
+        };
+        let (export, cancel) = if chinese {
+            ("仅导出文字", "取消")
+        } else {
+            ("Export text only", "Cancel")
+        };
+        if !app
+            .dialog()
+            .message(message)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                export.into(),
+                cancel.into(),
+            ))
+            .blocking_show()
+        {
+            return Ok(None);
+        }
+        request["text_only"] = true.into();
+        result = prepare(&request)?;
+    }
+    let job = result.job.ok_or("EXPORT_FAILED")?;
+    let Some(path) =
+        choose_export_path(app, &result.filename, if result.zip { "zip" } else { "md" })?
+    else {
+        return Ok(None);
+    };
+    publish_new_file_from(&path, |output| {
+        loop {
+            let bytes = job.read_chunk().map_err(std::io::Error::other)?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            output.write_all(&bytes)?;
+        }
+    })?;
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 /// Saves the captured Markdown bytes through the existing new-file safety boundary.
@@ -639,6 +706,7 @@ fn main() {
             let tray_available = tray.build(app).is_ok() && tray_host_available();
             if tray_available { tray_brand::watch(app.handle().clone()); }
             app.manage(attachment::Preview::default());
+            app.manage(paste::Paste::default());
             app.manage(Backend {
                 last_left_click: Mutex::new(None),
                 core,
@@ -672,6 +740,7 @@ fn main() {
             export_local_note,
             pick_markdown,
             attachment::pick_local_image,
+            paste::begin_image_paste, paste::image_paste_chunk, paste::finish_image_paste, paste::abandon_image_paste,
             attachment::prepare_local_images,
             frontend_ready,
             request_hide,

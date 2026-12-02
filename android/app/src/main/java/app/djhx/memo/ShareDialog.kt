@@ -82,6 +82,12 @@ internal class ShareGateway(private val gateway: CoreBridge) {
 @Composable
 @Suppress("CyclomaticComplexMethod", "LongMethod")
 internal fun ShareDialog(model: MemoModel, target: ShareTarget, onClose: () -> Unit) {
+    LocalizedDialog(onDismissRequest = onClose) { SharePanel(model, target, onClose) }
+}
+
+@Composable
+@Suppress("CyclomaticComplexMethod", "LongMethod")
+internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var rows by remember(target) { mutableStateOf(emptyList<JSONObject>()) }
@@ -89,6 +95,7 @@ internal fun ShareDialog(model: MemoModel, target: ShareTarget, onClose: () -> U
     var error by remember(target) { mutableStateOf<Int?>(null) }
     var duration by remember(target) { mutableStateOf(604800) }
     var confirmation by remember(target) { mutableStateOf<String?>(null) }
+    var confirmId by remember(target) { mutableStateOf<String?>(null) }
     var copied by remember(target) { mutableStateOf(false) }
 
     suspend fun refresh(row: JSONObject? = null, operation: String? = null) {
@@ -111,88 +118,111 @@ internal fun ShareDialog(model: MemoModel, target: ShareTarget, onClose: () -> U
     }
 
     LaunchedEffect(target) { refresh() }
-    LocalizedDialog(onDismissRequest = onClose) {
-        Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(if (target.noteId == null) R.string.share_manage else R.string.share_note),
+                style = MaterialTheme.typography.titleLarge
+            )
+            target.title?.let {
                 Text(
-                    stringResource(if (target.noteId == null) R.string.share_manage else R.string.share_note),
-                    style = MaterialTheme.typography.titleLarge
+                    it,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-                target.title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-                if (loading) Text(stringResource(R.string.share_loading))
-                error?.let {
-                    Text(stringResource(it), color = MaterialTheme.colorScheme.error)
-                    Text(stringResource(R.string.share_unknown))
-                }
-                if (copied) Text(stringResource(R.string.share_copied))
-                if (!loading && error == null && rows.none { !it.isNull("share") }) {
-                    Text(stringResource(R.string.share_empty))
-                }
-                LazyColumn(
-                    Modifier.weight(1f, fill = false).heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(rows, key = { it.getString("note_id") }) { row ->
-                        val shared = row.optJSONObject("share")
-                        if (target.noteId == null) {
-                            val id = row.getString("note_id")
-                            Text(model.notes.firstOrNull { it.optString("id") == id }?.optString("title") ?: id)
-                        }
-                        if (shared != null) {
-                            Text(shared.getString("url"), style = MaterialTheme.typography.bodySmall)
-                            Text(stringResource(R.string.share_until, formattedTime(shared.getString("expires_at"))))
-                            Row {
-                                TextButton(enabled = !loading, onClick = {
-                                    copyShare(context, shared.getString("url"))
-                                    copied = true
-                                }) { Text(stringResource(R.string.share_copy)) }
-                                TextButton(enabled = !loading, onClick = {
-                                    scope.launch { refresh(row, "revoke") }
-                                }) { Text(stringResource(R.string.share_revoke)) }
+            }
+            if (loading) androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            error?.let {
+                Text(stringResource(it), color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.share_unknown))
+            }
+            if (copied) Text(stringResource(R.string.share_copied))
+            if (!loading && error == null && rows.none { !it.isNull("share") }) {
+                Text(stringResource(R.string.share_empty))
+            }
+            LazyColumn(
+                Modifier.heightIn(min = 180.dp, max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(rows, key = { it.getString("note_id") }) { row ->
+                    val shared = row.optJSONObject("share")
+                    if (target.noteId == null) {
+                        val id = row.getString("note_id")
+                        Text(model.notes.firstOrNull { it.optString("id") == id }?.optString("title") ?: id)
+                    }
+                    if (shared != null) {
+                        Text(shared.getString("url"), style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.share_until, formattedTime(shared.getString("expires_at"))))
+                        Row {
+                            Button(enabled = !loading, onClick = {
+                                copyShare(context, shared.getString("url"))
+                                copied = true
+                            }) { Text(stringResource(R.string.share_copy)) }
+                            TextButton(enabled = !loading, onClick = {
+                                confirmId = row.getString("note_id")
+                                confirmation = "revoke"
+                            }) {
+                                Text(stringResource(R.string.share_revoke), color = MaterialTheme.colorScheme.error)
                             }
                         }
-                        if (target.noteId != null) {
-                            Text(stringResource(R.string.share_expires))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(1, 7, 30).forEach { days ->
-                                    val seconds = days * 86400
-                                    FilterChip(
-                                        selected = duration == seconds,
-                                        enabled = !loading,
-                                        onClick = { duration = seconds },
-                                        label = { Text(stringResource(R.string.share_days, days)) }
-                                    )
-                                }
-                            }
-                            val mode = confirmation
-                            if (mode != null) {
-                                Text(stringResource(R.string.share_confirm))
-                                if (mode == "rotate") Text(stringResource(R.string.share_reset_confirm))
-                                Button(
+                    }
+                    if (confirmation == "revoke" && confirmId == row.getString("note_id")) {
+                        Text(stringResource(R.string.stop_share_confirm))
+                        TextButton(enabled = !loading, onClick = { scope.launch { refresh(row, "revoke") } }) {
+                            Text(stringResource(R.string.share_revoke), color = MaterialTheme.colorScheme.error)
+                        }
+                    } else if (target.noteId != null) {
+                        Text(stringResource(R.string.share_expires))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(1, 7, 30).forEach { days ->
+                                val seconds = days * 86400
+                                FilterChip(
+                                    selected = duration == seconds,
                                     enabled = !loading,
-                                    onClick = { scope.launch { refresh(row, mode) } }
-                                ) {
-                                    val label = if (mode == "rotate") R.string.share_rotate else R.string.share_create
-                                    Text(stringResource(label))
+                                    onClick = { duration = seconds },
+                                    label = { Text(stringResource(R.string.share_days, days)) }
+                                )
+                            }
+                        }
+                        val mode = confirmation
+                        if (mode != null) {
+                            Text(stringResource(R.string.share_confirm))
+                            if (mode == "rotate") Text(stringResource(R.string.share_reset_confirm))
+                            Button(
+                                enabled = !loading,
+                                onClick = { scope.launch { refresh(row, mode) } }
+                            ) {
+                                val label = if (mode == "rotate") R.string.share_rotate else R.string.share_create
+                                Text(stringResource(label))
+                            }
+                        } else {
+                            val action = if (shared == null) "create" else "rotate"
+                            if (shared == null) {
+                                Button(enabled = !loading, onClick = { confirmation = action }) {
+                                    Text(stringResource(R.string.share_create))
                                 }
                             } else {
-                                val action = if (shared == null) "create" else "rotate"
-                                Button(
-                                    enabled = !loading,
-                                    onClick = { confirmation = action }
-                                ) {
-                                    val label = if (shared == null) R.string.share_create else R.string.share_rotate
-                                    Text(stringResource(label))
+                                TextButton(enabled = !loading, onClick = { confirmation = action }) {
+                                    Text(stringResource(R.string.share_rotate))
                                 }
                             }
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (error != null) {
                     TextButton(enabled = !loading, onClick = { scope.launch { refresh() } }) {
-                        Text(stringResource(R.string.share_refresh))
+                        Text(stringResource(R.string.share_retry))
                     }
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.done)) }
+                }
+                if (confirmation != null) {
+                    TextButton(
+                        onClick = { confirmation = null }
+                    ) { Text(stringResource(R.string.cancel)) }
+                } else {
+                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                 }
             }
         }

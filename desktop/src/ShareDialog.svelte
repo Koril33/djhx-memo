@@ -1,76 +1,66 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { call, errorText } from './lib/bridge';
   import { createTranslator, type Language } from './lib/i18n';
   import { formatTime, type Preferences } from './lib/preferences';
   import type { Note, ShareState, ShareTarget } from './lib/types';
-
   export let target: ShareTarget;
   export let language: Language;
   export let timeZone: Preferences['timeZone'];
   export let notes: Note[];
+  export let subtitle = '';
   export let onClose: () => void;
-
   $: t = createTranslator(language);
   const binding = { profile_id: target.profile, share_session: target.session };
   let rows: ShareState[] = [];
-  let busy = true;
   let closed = false;
-  let failed = false;
+  let busy = true;
   let error = '';
   let copied = false;
   let lifetime = 604800;
-  let confirmation: 'create' | 'rotate' | null = null;
-
-  async function requestRows(): Promise<ShareState[]> {
-    const note = target.note;
-    if (note) {
-      return [
-        await call<ShareState>({
-          action: 'share_get',
-          ...binding,
-          note_id: note.id,
-          expected_generation: note.generation,
-        }),
-      ];
-    }
-    return (await call<{ shares: ShareState[] }>({ action: 'share_list', ...binding })).shares;
-  }
-
-  async function refresh(): Promise<void> {
+  type Op = 'create' | 'rotate' | 'revoke';
+  let confirm: { row: ShareState; op: Op } | null = null;
+  async function load() {
     busy = true;
-    failed = false;
     error = '';
-    copied = false;
-    confirmation = null;
+    confirm = null;
     try {
-      const current = await requestRows();
-      if (!closed) rows = current;
-    } catch (cause) {
+      const note = target.note;
+      const next = note
+        ? [
+            await call<ShareState>({
+              action: 'share_get',
+              ...binding,
+              note_id: note.id,
+              expected_generation: note.generation,
+            }),
+          ]
+        : (await call<{ shares: ShareState[] }>({ action: 'share_list', ...binding })).shares;
+      if (!closed) rows = next;
+    } catch (e) {
       if (!closed) {
-        failed = true;
         rows = [];
-        error = errorText(cause, language);
+        error = errorText(e, language);
       }
     } finally {
       if (!closed) busy = false;
     }
   }
-
-  async function write(row: ShareState, operation: 'create' | 'rotate' | 'revoke'): Promise<void> {
+  async function write() {
+    if (!confirm || busy) return;
+    const { row, op } = confirm;
     busy = true;
+    confirm = null;
     copied = false;
-    confirmation = null;
-    error = '';
     try {
-      await call<ShareState>({
+      await call({
         action: 'share_write',
         ...binding,
         note_id: row.note_id,
-        operation,
+        operation: op,
         request_id: crypto.randomUUID(),
         expected_version: row.version,
-        ...(operation === 'revoke'
+        ...(op === 'revoke'
           ? {}
           : {
               expected_note_rev: row.note_rev,
@@ -78,136 +68,145 @@
               expires_in: lifetime,
             }),
       });
-      if (!closed) await refresh();
-    } catch (cause) {
+      if (!closed) await load();
+    } catch (e) {
       if (!closed) {
-        failed = true;
         rows = [];
-        error = errorText(cause, language);
+        error = errorText(e, language);
+        busy = false;
       }
-    } finally {
-      if (!closed) busy = false;
     }
   }
-
-  async function copy(url: string): Promise<void> {
+  async function copy(url: string) {
     try {
       await navigator.clipboard.writeText(url);
       if (!closed) copied = true;
-    } catch (cause) {
-      if (!closed) error = errorText(cause, language);
+    } catch (e) {
+      if (!closed) error = errorText(e, language);
     }
   }
-
+  const key = (op: Op) =>
+    op === 'create' ? 'shareCreate' : op === 'revoke' ? 'shareRevoke' : 'shareRotate';
   onMount(() => {
-    void refresh();
+    void load();
   });
   onDestroy(() => {
     closed = true;
-    rows = [];
   });
 </script>
 
-<h2 id="share-heading">{t(target.note ? 'shareNote' : 'shareManage')}</h2>
-{#if target.note}<p class="title">{target.note.title}</p>{/if}
-{#if error}<p role="alert">{error}</p>{/if}
-{#if failed}<p>{t('shareUnknown')}</p>{/if}
-{#if copied}<p role="status">{t('shareCopied')}</p>{/if}
-{#if !busy && !failed && rows.every((row) => !row.share)}
-  <p>{t('shareEmpty')}</p>
-{/if}
-<div class="rows" aria-busy={busy}>
-  {#each rows as row (row.note_id)}
-    <article>
-      {#if !target.note}
-        <strong>{notes.find((note) => note.id === row.note_id)?.title ?? row.note_id}</strong>
-      {/if}
-      {#if row.share}
-        <p class="link">{row.share.url}</p>
-        <p>
-          {t('shareUntil', { time: formatTime(row.share.expires_at, language, timeZone, '—') })}
-        </p>
-        <div class="actions">
-          <button
-            disabled={busy}
-            on:click={() => {
-              if (row.share) void copy(row.share.url);
-            }}
-          >
-            {t('shareCopy')}
-          </button>
-          <button disabled={busy} on:click={() => write(row, 'revoke')}>{t('shareRevoke')}</button>
-        </div>
-      {/if}
-      {#if target.note}
-        <label
-          >{t('shareExpires')}
-          <select bind:value={lifetime} disabled={busy}>
-            <option value={86400}>{t('shareDays', { days: 1 })}</option>
-            <option value={604800}>{t('shareDays', { days: 7 })}</option>
-            <option value={2592000}>{t('shareDays', { days: 30 })}</option>
-          </select>
-        </label>
-        {#if confirmation}
-          <p>{t('shareConfirm')}</p>
-          {#if confirmation === 'rotate'}<p>{t('shareResetConfirm')}</p>{/if}
-          <button
-            disabled={busy}
-            on:click={() => {
-              if (confirmation) void write(row, confirmation);
-            }}
-          >
-            {t(confirmation === 'rotate' ? 'shareRotate' : 'shareCreate')}
-          </button>
-        {:else}
-          <button
-            disabled={busy}
-            on:click={() => {
-              confirmation = row.share ? 'rotate' : 'create';
-            }}
-          >
-            {t(row.share ? 'shareRotate' : 'shareCreate')}
-          </button>
-        {/if}
-      {/if}
-    </article>
-  {/each}
-</div>
-<div class="actions bottom">
-  <button disabled={busy} on:click={refresh}>{t('shareRefresh')}</button>
-  <button on:click={onClose}>{t('cancel')}</button>
+<div class="shell">
+  <header>
+    <h2 id="share-heading">{t(target.note ? 'shareNote' : 'shareManage')}</h2>
+    <p title={target.note?.title ?? subtitle}>{target.note?.title ?? subtitle}</p>
+  </header>
+  <section class="body" aria-busy={busy}>
+    {#if busy}<div class="skeleton" role="status" aria-label={t('shareLoading')}></div>
+    {:else if error}<p role="alert">{error}</p>
+      <button on:click={load}>{t('retry')}</button>
+    {:else if confirm}
+      <p>{confirm.op === 'revoke' ? t('stopShareConfirm') : t('shareConfirm')}</p>
+      {#if confirm.op === 'rotate'}<p>{t('shareResetConfirm')}</p>{/if}
+    {:else}
+      {#if !rows.length}<p>{t('shareEmpty')}</p>{/if}
+      {#each rows as row (row.note_id)}<article>
+          {#if !target.note}<strong
+              >{notes.find((n) => n.id === row.note_id)?.title ?? row.note_id}</strong
+            >{/if}
+          {#if row.share}<p class="link">{row.share.url}</p>
+            <small
+              >{t('shareUntil', {
+                time: formatTime(row.share.expires_at, language, timeZone, '—'),
+              })}</small
+            >
+            <div class="actions">
+              <button class="primary-button" on:click={() => row.share && copy(row.share.url)}
+                >{t('shareCopy')}</button
+              ><button class="danger" on:click={() => (confirm = { row, op: 'revoke' })}
+                >{t('shareRevoke')}</button
+              >
+            </div>
+          {:else}<p>{t('shareEmpty')}</p>{/if}
+          {#if target.note}<fieldset>
+              <legend>{t('shareExpires')}</legend>{#each [1, 7, 30] as days}<button
+                  aria-pressed={lifetime === days * 86400}
+                  on:click={() => (lifetime = days * 86400)}>{t('shareDays', { days })}</button
+                >{/each}
+            </fieldset>
+            <button
+              class:primary-button={!row.share}
+              on:click={() => (confirm = { row, op: row.share ? 'rotate' : 'create' })}
+              >{t(row.share ? 'shareRotate' : 'shareCreate')}</button
+            >{/if}
+        </article>{/each}{#if copied}<p role="status">{t('shareCopied')}</p>{/if}{/if}
+  </section>
+  <footer>
+    {#if confirm}<button on:click={() => (confirm = null)}>{t('cancel')}</button><button
+        class:danger={confirm.op === 'revoke'}
+        class:primary-button={confirm.op !== 'revoke'}
+        on:click={write}>{t(key(confirm.op))}</button
+      >{:else}<button on:click={onClose}>{t('close')}</button>{/if}
+  </footer>
 </div>
 
 <style>
-  .rows {
+  .shell {
+    width: min(28rem, 100%);
+    max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .body {
+    min-height: min(15rem, 35vh);
     max-height: 55vh;
     overflow: auto;
   }
-  article {
-    padding: 0.65rem 0;
-    border-bottom: 1px solid var(--border);
+  header p {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin: 0.3rem 0;
+    color: var(--muted);
   }
-  .link,
-  .title,
-  strong {
-    overflow-wrap: anywhere;
+  h2 {
+    margin: 0;
   }
-  .link {
-    user-select: text;
-  }
-  .actions {
+  .actions,
+  footer,
+  fieldset {
     display: flex;
-    flex-wrap: wrap;
     gap: 0.5rem;
-    margin: 0.5rem 0;
+    flex-wrap: wrap;
+    align-items: center;
   }
-  .bottom {
+  footer {
     justify-content: flex-end;
   }
-  label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0.5rem 0.5rem 0.5rem 0;
+  .danger {
+    color: var(--danger, #bd4646);
+  }
+  fieldset {
+    border: none;
+    margin: 0.75rem 0;
+    padding: 0;
+  }
+  button[aria-pressed='true'] {
+    outline: 2px solid currentColor;
+  }
+  .link {
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  article + article {
+    border-top: 1px solid var(--border);
+    margin-top: 1rem;
+  }
+  .skeleton {
+    background: currentColor;
+    opacity: 0.12;
+    width: 80%;
+    height: 2rem;
+    border-radius: 0.35rem;
   }
 </style>

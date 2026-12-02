@@ -29,6 +29,7 @@ var migrationNames = [...]string{
 	"migrations/004_note_sharing.sql",
 	"migrations/005_attachment_references.sql",
 	"migrations/006_attachment_gc.sql",
+	"migrations/007_share_images.sql",
 }
 
 const attachmentSchemaVersion = 3
