@@ -152,11 +152,17 @@ func (a *attachmentLab) bind(s *Store) error {
 	for {
 		batch, err := f.Readdir(128)
 		for _, info := range batch {
-			entries++
-			if entries > attachmentFileBudget || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 				return errors.New("invalid files in attachment lab directory")
 			}
 			name := info.Name()
+			if name == gcBindingName || name == gcBindingName+".next" {
+				continue
+			}
+			entries++
+			if entries > attachmentFileBudget {
+				return errors.New("attachment root file budget exceeded")
+			}
 			if name == ".attachment-lab.lock" {
 				continue
 			}

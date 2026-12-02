@@ -1,0 +1,5 @@
+# Optional drop-in for djhx-memo-paired-backup.service. Install only after
+# verifying the upgraded schema, backup/restore and isolated GC acceptance.
+[Service]
+Environment=DJHX_ATTACHMENT_AUTO_GC=1
+ReadWritePaths=/var/lib/djhx-memo/attachments
