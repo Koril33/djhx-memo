@@ -890,7 +890,7 @@
     state = null;
     await refreshState(true);
     notify('profileSwitched');
-    return state?.profile.id === id;
+    return (state as AppState | null)?.profile.id === id;
   }
   async function authenticate(): Promise<void> {
     const submittedMode = authMode;
