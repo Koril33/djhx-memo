@@ -26,5 +26,6 @@
 - [ADR-0023：首次云同步采用一致快照与增量追赶（0.2.9 已实现）](0023-sync-snapshot-bootstrap.md)
 - [ADR-0024：Markdown 图片作为独立内容寻址对象（0.2.10 草案）](0024-markdown-image-attachments.md)
 - [ADR-0025：账号笔记以实时只读链接分享（提议）](0025-public-note-sharing.md)
+- [ADR-0026：首版 Web 采用同源账号在线架构](0026-web-client.md)
 
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。

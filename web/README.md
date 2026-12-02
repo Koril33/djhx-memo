@@ -1,7 +1,5 @@
-# web（暂缓）
+# Web 客户端
 
-独立浏览器客户端不在 v1 范围。本目录只保留说明，不初始化框架、WASM、浏览器存储或共享组件包。
+独立浏览器客户端为 0.2.12 基线上的后续专项。首版目标是在官方或自建实例的同源页面登录、在线编辑和管理账号笔记。完整离线库和免登录本机空间另行评估。
 
-Windows/Linux 的 Svelte 与 CodeMirror 前端归 [desktop](../desktop/README.md)，独立 Web 暂缓不影响桌面使用 WebView。未来需要独立 Web 时另立 ADR，再抽取已有稳定组件。
-
-当前范围见 [产品规范](../spec/product-v1.md)。
+行为、架构和开发验证分别见 [Web 首版契约](../spec/web-client.md)、[ADR-0026](../docs/adr/0026-web-client.md) 与 [开发计划](../docs/web-client-development.md)。原生桌面入口见 [desktop](../desktop/README.md)。
