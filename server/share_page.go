@@ -20,7 +20,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-const shareCSS = `html{color-scheme:light dark;font:100%/1.65 system-ui,sans-serif}body{max-width:48rem;margin:2rem auto;padding:0 1.25rem;overflow-wrap:anywhere}pre{overflow:auto;background:color-mix(in srgb,Canvas 90%,CanvasText);padding:1em}footer{margin-top:2rem;border-top:1px solid GrayText;padding-top:1rem}table{border-collapse:collapse}td,th{border:1px solid GrayText;padding:.3rem .6rem}`
+const shareCSS = `html{color-scheme:light dark;font:100%/1.65 system-ui,sans-serif}body{max-width:48rem;margin:2rem auto;padding:0 1.25rem;overflow-wrap:anywhere}pre{overflow:auto;background:color-mix(in srgb,Canvas 90%,CanvasText);padding:1em}footer{margin-top:2rem;border-top:1px solid GrayText;padding-top:1rem}img{max-width:100%;height:auto}table{border-collapse:collapse}td,th{border:1px solid GrayText;padding:.3rem .6rem}`
 const shareOutputLimit = 8 << 20
 const shareMarkdownMarkers = 64 << 10
 
@@ -32,7 +32,7 @@ func redactShareAttachments(source string) string {
 
 var shareCSP = func() string {
 	digest := sha256.Sum256([]byte(shareCSS))
-	return "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; style-src 'sha256-" +
+	return "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; img-src 'self'; style-src 'sha256-" +
 		base64.StdEncoding.EncodeToString(digest[:]) + "'"
 }()
 
@@ -120,7 +120,7 @@ func publicPageLanguage(header string) string {
 	return lang
 }
 
-func publicSharePage(source, lang string) []byte {
+func publicSharePage(source, lang string, imageSets ...map[string]string) []byte {
 	if len(source) > maxContent {
 		return nil
 	}
@@ -135,11 +135,15 @@ func publicSharePage(source, lang string) []byte {
 		}
 		body = template.HTML("<p>" + template.HTMLEscapeString(message) + "</p>")
 	} else {
+		allowed := map[string]bool{}
+		if len(imageSets) == 1 && len(imageSets[0]) > 0 {
+			source, allowed = rewriteShareImages(source, imageSets[0])
+		}
 		var raw shareOutput
 		if shareMarkdown.Convert([]byte(source), &raw) != nil || raw.exceeded {
 			return nil
 		}
-		safe, err := safeShareHTML(&raw.Buffer)
+		safe, err := safeShareHTML(&raw.Buffer, allowed, lang)
 		if err != nil {
 			return nil
 		}
@@ -200,7 +204,7 @@ func shareComplexityExceeded(source string) bool {
 
 // safeShareHTML emits markup from fixed tag and attribute names. Text and attribute
 // values are always re-escaped and no original HTML token is copied to the response.
-func safeShareHTML(src io.Reader) (template.HTML, error) {
+func safeShareHTML(src io.Reader, allowed map[string]bool, lang string) (template.HTML, error) {
 	tokens := html.NewTokenizer(src)
 	tokens.SetMaxBuf(shareOutputLimit)
 	var out shareOutput
@@ -236,7 +240,23 @@ func safeShareHTML(src io.Reader) (template.HTML, error) {
 				}
 				_, _ = out.Write([]byte(">"))
 			case "img":
-				template.HTMLEscape(&out, []byte(redactShareAttachments(htmlAttr(tag, "alt"))))
+				alt := []byte(redactShareAttachments(htmlAttr(tag, "alt")))
+				if len(alt) == 0 {
+					alt = []byte("[Image unavailable]")
+					if lang == "zh-CN" {
+						alt = []byte("[图片不可用]")
+					}
+				}
+				path := htmlAttr(tag, "src")
+				if allowed[path] {
+					_, _ = out.Write([]byte(`<img loading="lazy" src="`))
+					template.HTMLEscape(&out, []byte(path))
+					_, _ = out.Write([]byte(`" alt="`))
+					template.HTMLEscape(&out, alt)
+					_, _ = out.Write([]byte(`">`))
+				} else {
+					template.HTMLEscape(&out, alt)
+				}
 			case "input":
 				if htmlAttr(tag, "type") == "checkbox" {
 					_, _ = out.Write([]byte(`<input type="checkbox" disabled`))

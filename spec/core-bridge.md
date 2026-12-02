@@ -8,7 +8,9 @@
 
 设置的「空间与账号」为支持附件的当前账号展示云图片空间和此设备待传空间的剩余量／上限（字节换算），提供刷新；不以张数承诺容量。打开页面或手动刷新才查询，不在常规状态轮询中请求网络。本机空间不显示账号配额。响应只展示给发起查询的空间；离线或无法确认云端状态时显示未知，绝不按零用量推算。
 
-只读桥接 `attachment_usage(profile_id)` 要求当前可用账号，与附件工作器共用会话和 epoch 边界。返回 `{pending_bytes,pending_limit_bytes,cloud}`，`cloud` 为 `{stored_bytes,quota_bytes,uploads_enabled}` 或 `null`。本地计量与插图待传预算相同；云端数字来自当次认证 limits 请求，超额时剩余按零展示。关闭上传时明确提示暂停；该视图不启动传输或改变凭据。
+`local_image_usage(profile_id)` 仅接受当前本机空间，返回 `{local_bytes}`：按本 profile 唯一的已登记本地文件代次校验并统计，不读云端，不包含临时文件、备份。错误不应作为零占用。预览节点的 `width/height` 是可信本地对象尺寸；尚无本地对象时可为零。
+
+只读桥接 `attachment_usage(profile_id)` 要求当前可用账号，与附件工作器共用会话和 epoch 边界。返回 `{pending_bytes,pending_limit_bytes,cloud}`，`cloud` 为 `{stored_bytes,quota_bytes,uploads_enabled}` 或 `null`。本地计量与插图待传预算相同；云端数字来自当次认证 limits 请求，0.2.12 改为展示实际已用字节对应的十进制 MB，不因超额截断已用量，进度封顶。关闭上传时明确提示暂停；该视图不启动传输或改变凭据。
 
 ## 入口与凭据
 

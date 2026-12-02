@@ -193,12 +193,12 @@ func (s *Store) shareApply(ctx context.Context, a identity, id, epoch, base stri
 		record.version++
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO note_share_states
-        (user_id,note_id,epoch,version,token,created_at,expires_at,request_id,session_hash,request_hash)
-        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,note_id) DO UPDATE SET
+        (user_id,note_id,epoch,version,token,created_at,expires_at,request_id,session_hash,request_hash,image_grant)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,note_id) DO UPDATE SET
         epoch=excluded.epoch, version=excluded.version, token=excluded.token,
         created_at=excluded.created_at, expires_at=excluded.expires_at, request_id=excluded.request_id,
-        session_hash=excluded.session_hash, request_hash=excluded.request_hash`,
-		a.UserID, id, epoch, record.version, record.token, record.created, record.expires, op.ID, session, fingerprint)
+        session_hash=excluded.session_hash, request_hash=excluded.request_hash, image_grant=excluded.image_grant`,
+		a.UserID, id, epoch, record.version, record.token, record.created, record.expires, op.ID, session, fingerprint, record.token.Valid)
 	if err != nil {
 		return shareState{}, err
 	}

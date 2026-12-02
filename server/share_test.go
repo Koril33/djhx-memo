@@ -209,7 +209,7 @@ func TestCombinedSchemaFiveUpgradeRollbackAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatal("retry did not complete the 2→3→4→5→6 migration")
 	}
 	for i, name := range migrationNames {

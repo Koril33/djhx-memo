@@ -646,11 +646,24 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             assert_eq!(response.status().as_u16(), 200);
             let markup = response.text().unwrap();
             assert!(markup.contains("Fixture image"));
-            assert!(
-                !markup.contains(&digest)
-                    && !markup.contains("/v1/attachments/")
-                    && !markup.contains("<img")
-            );
+            assert!(!markup.contains(&digest) && !markup.contains("/v1/attachments/"));
+            // New grants publish an opaque, note-scoped URL, never a private object address.
+            let src = markup
+                .split_once("<img ")
+                .unwrap()
+                .1
+                .split_once("src=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let handle = src.strip_prefix(&format!("{}/i/", public.path())).unwrap();
+            assert_eq!(handle.len(), 32);
+            assert!(handle.bytes().all(|b| b.is_ascii_hexdigit()));
+            let image = reqwest::blocking::get(format!("{}{src}", service.url)).unwrap();
+            assert_eq!(image.status().as_u16(), 200);
+            assert_eq!(image.bytes().unwrap().as_ref(), bytes.as_slice());
 
             let other_reader = Client::new();
             other_reader.login(name, &proxy.url);

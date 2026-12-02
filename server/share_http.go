@@ -16,7 +16,7 @@ import (
 
 const shareCapability = "note_share_v1"
 
-var sharePath = regexp.MustCompile(`^/s/([0-9A-Za-z]{12})$`)
+var sharePath = regexp.MustCompile(`^/s/([0-9A-Za-z]{12})(?:/i/([0-9a-f]{32}))?$`)
 
 type shareService struct {
 	base     string
@@ -25,6 +25,7 @@ type shareService struct {
 	buckets  map[string]shareBucket
 	inFlight chan struct{}
 	render   chan struct{}
+	images   chan struct{}
 }
 
 type shareBucket struct {
@@ -47,7 +48,7 @@ func newShareService(base string, users []string) (*shareService, error) {
 	}
 	service := &shareService{
 		base: "https://" + u.Host, users: make(map[string]bool), buckets: make(map[string]shareBucket),
-		inFlight: make(chan struct{}, 16), render: make(chan struct{}, 4),
+		inFlight: make(chan struct{}, 16), render: make(chan struct{}, 4), images: make(chan struct{}, 4),
 	}
 	for _, user := range users {
 		if !uuidPattern.MatchString(user) {
@@ -63,6 +64,9 @@ func (a *shareService) enabled(user string) bool {
 }
 
 func (a *shareService) take(key string, rate, burst float64) bool {
+	return a.takeUnits(key, rate, burst, 1)
+}
+func (a *shareService) takeUnits(key string, rate, burst, cost float64) bool {
 	now := time.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -82,9 +86,9 @@ func (a *shareService) take(key string, rate, burst float64) bool {
 	}
 	entry.tokens = min(burst, entry.tokens+now.Sub(entry.last).Seconds()*rate)
 	entry.last = now
-	allowed := entry.tokens >= 1
+	allowed := entry.tokens >= cost
 	if allowed {
-		entry.tokens--
+		entry.tokens -= cost
 	}
 	a.buckets[key] = entry
 	return allowed
@@ -271,6 +275,10 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
+	if match[2] != "" {
+		s.publicImage(ctx, w, r, match[1], match[2], fail)
+		return
+	}
 	user, source, err := s.store.sharedContent(ctx, match[1], s.cfg.Epoch, r.Method == http.MethodHead)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !a.enabled(user) {
 		fail(http.StatusNotFound)
@@ -298,7 +306,18 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 			}
 			<-a.render
 		}()
-		finished <- publicSharePage(source, lang)
+		paths := map[string]string{}
+		if !s.cfg.ShareTextOnly && s.attachments != nil && s.attachments.enabled(identity{UserID: user}) && !shareComplexityExceeded(source) {
+			images, e := s.publishedShareImages(ctx, match[1], user, source)
+			if e != nil {
+				finished <- nil
+				return
+			}
+			for d, m := range images {
+				paths[d] = shareImagePath(match[1], m.gen)
+			}
+		}
+		finished <- publicSharePage(source, lang, paths)
 	}()
 	select {
 	case page := <-finished:

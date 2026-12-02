@@ -21,7 +21,7 @@ import (
 	memo "git.djhx.site/koril/djhx-memo/server"
 )
 
-var version = "0.1.8-dev"
+var version = "0.1.9-dev"
 var commit = "unknown"
 
 func main() {
@@ -51,6 +51,7 @@ func run(args []string) error {
 	registerAttempts := flags.Int("register-attempts", 5, "registration attempts per IP per hour")
 	bootstrapDir := flags.String("bootstrap-dir", "", "exclusive private runtime directory for temporary snapshot pages")
 	bootstrapUsers := flags.String("bootstrap-users", "", "explicit account UUID list or all for snapshot bootstrap (default off)")
+	shareTextOnly := flags.Bool("share-text-only", false, "suspend public share images without disabling private attachments")
 	shareOrigin := flags.String("share-origin", "", "public HTTPS origin for read-only note sharing (empty disables)")
 	shareUsers := flags.String("share-users", "", "comma-separated user IDs allowed to share (empty allows all when enabled)")
 	shareUser := flags.String("share-user", "", "account UUID for local sharing administration")
@@ -224,7 +225,7 @@ func run(args []string) error {
 		api, e := memo.New(store, memo.Config{
 			Epoch: epoch, DevHTTP: *devHTTP, TrustedProxies: trusted, RegistrationDisabled: *registrationDisabled,
 			LoginFailures: *loginFailures, RegisterAttempts: *registerAttempts, BootstrapDir: *bootstrapDir,
-			BootstrapUsers: pilot, ShareOrigin: *shareOrigin, ShareUsers: sharePilot,
+			BootstrapUsers: pilot, ShareOrigin: *shareOrigin, ShareTextOnly: *shareTextOnly, ShareUsers: sharePilot,
 			AttachmentsDir: *attachmentRoot, AttachmentsUsers: attachmentPilot,
 			AttachmentsUploadsEnabled: *attachmentUploads,
 		})

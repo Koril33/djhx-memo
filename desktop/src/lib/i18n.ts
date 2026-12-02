@@ -6,19 +6,38 @@ export const messages = {
   imageCapacity: { 'zh-CN': '图片空间', en: 'Image storage' },
   cloudImages: { 'zh-CN': '云端图片', en: 'Cloud images' },
   pendingImages: { 'zh-CN': '此设备待上传', en: 'Upload queue on this device' },
+  shareLoading: { 'zh-CN': '正在读取分享状态', en: 'Loading share status' },
+  neverSynced: { 'zh-CN': '尚未同步', en: 'Not yet synced' },
+  stopShareConfirm: {
+    'zh-CN': '停止后，旧链接无法再读取正文或图片。',
+    en: 'The old link will no longer serve the note or its images.',
+  },
+  pasteSingleImage: {
+    'zh-CN': '请一次粘贴一张静态图片。',
+    en: 'Paste one static image at a time.',
+  },
+  spaceUsed: { 'zh-CN': '已用 {used} / {limit}', en: '{used} used / {limit}' },
+  localImageBytes: { 'zh-CN': '本机图片占用 {size}', en: 'Local images use {size}' },
+  spacePolicy: { 'zh-CN': '查看空间说明', en: 'About image space' },
+  spacePolicyText: {
+    'zh-CN': '回收站笔记仍引用图片。删除笔记或清理设备缓存不会立即释放云空间；可带图片导出笔记。',
+    en: 'Trashed notes still reference images. Deleting notes or clearing a device cache does not immediately free cloud space. Notes can be exported with images.',
+  },
+  quotaWarning: { 'zh-CN': '空间即将用尽', en: 'Nearly full' },
+  quotaFull: { 'zh-CN': '空间已满', en: 'Full' },
   spaceRemaining: { 'zh-CN': '剩余 {free} / 共 {limit}', en: '{free} free of {limit}' },
   spaceUnknown: { 'zh-CN': '用量暂不可用', en: 'Usage unavailable' },
   uploadsPaused: { 'zh-CN': '云端上传已暂停', en: 'Cloud uploads paused' },
   shareManage: { 'zh-CN': '管理分享链接', en: 'Manage share links' },
-  shareCreate: { 'zh-CN': '创建链接', en: 'Create link' },
-  shareRotate: { 'zh-CN': '重置链接', en: 'Reset link' },
+  shareCreate: { 'zh-CN': '创建分享链接', en: 'Create share link' },
+  shareRotate: { 'zh-CN': '重新生成链接', en: 'Regenerate link' },
   shareRevoke: { 'zh-CN': '停止分享', en: 'Stop sharing' },
   shareCopy: { 'zh-CN': '复制链接', en: 'Copy link' },
   shareCopied: { 'zh-CN': '链接已复制', en: 'Link copied' },
   shareEmpty: { 'zh-CN': '没有有效的分享链接。', en: 'No active share links.' },
   shareConfirm: {
-    'zh-CN': '持有链接的人可以查看当前云端版本，也能看到之后同步的修改，并可保存或转发内容。',
-    en: 'Anyone with the link can view the current cloud version and future synced edits, and can save or forward the content.',
+    'zh-CN': '持链接者能查看、保存或转发当前云端正文和已上传的配图，之后同步的正文和配图也会公开。',
+    en: 'Anyone with the link can view, save or forward the cloud note and its uploaded images, including future synced text and images.',
   },
   shareResetConfirm: {
     'zh-CN': '重置后，旧链接将失效。',
@@ -938,22 +957,48 @@ export const messages = {
   attachmentInsert: { 'zh-CN': '插入图片', en: 'Insert image' },
   attachmentLoad: { 'zh-CN': '加载图片', en: 'Load image' },
   imageCopyIncomplete: { 'zh-CN': '少量笔记仍待复制', en: 'Some notes could not be copied' },
-  imageCopyHelp: { 'zh-CN': '{notes} 篇笔记未能完整复制，已识别 {images} 张无法随附的图片。可稍后重试或仅复制这些笔记的 Markdown。', en: '{notes} notes could not be copied in full. {images} images were identified as unavailable. Retry later or copy the Markdown only.' },
+  imageCopyHelp: {
+    'zh-CN':
+      '{notes} 篇笔记未能完整复制，已识别 {images} 张无法随附的图片。可稍后重试或仅复制这些笔记的 Markdown。',
+    en: '{notes} notes could not be copied in full. {images} images were identified as unavailable. Retry later or copy the Markdown only.',
+  },
   imageCopyText: { 'zh-CN': '仅复制文字', en: 'Copy text only' },
   attachmentTransfers: { 'zh-CN': '图片传输', en: 'Image transfers' },
-  attachmentQueue: { 'zh-CN': '{uploads} 待上传，{downloads} 待下载，{stalled} 项等待重试或处理', en: '{uploads} to upload, {downloads} to download, {stalled} awaiting retry or attention' },
+  attachmentQueue: {
+    'zh-CN': '{uploads} 待上传，{downloads} 待下载，{stalled} 项等待重试或处理',
+    en: '{uploads} to upload, {downloads} to download, {stalled} awaiting retry or attention',
+  },
   leaveImagesTitle: { 'zh-CN': '有图片等待上传', en: 'Images are waiting to upload' },
-  leaveImagesHelp: { 'zh-CN': '有 {count} 张图片尚未确认云端副本。可先导出含回收站的笔记，或继续并将图片保留在此设备。', en: '{count} images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.' },
+  leaveImagesHelp: {
+    'zh-CN':
+      '有 {count} 张图片尚未确认云端副本。可先导出含回收站的笔记，或继续并将图片保留在此设备。',
+    en: '{count} images have no confirmed cloud copy. Export notes including Trash, or continue and keep the images on this device.',
+  },
   leaveImagesContinue: { 'zh-CN': '继续离开', en: 'Continue leaving' },
   attachmentRetry: { 'zh-CN': '重试图片下载', en: 'Retry image downloads' },
   attachmentUnavailable: { 'zh-CN': '图片暂不可用', en: 'Image unavailable' },
   attachmentReadFailed: { 'zh-CN': '无法读取所选图片。', en: 'Could not read the selected image.' },
   attachmentFormat: { 'zh-CN': '请选择静态 JPEG 或 PNG。', en: 'Choose a static JPEG or PNG.' },
-  attachmentResize: { 'zh-CN': '图片超出大小或处理上限，请缩小后重试。', en: 'Image exceeds the size or processing limit. Resize it and retry.' },
-  attachmentPosition: { 'zh-CN': '无法在此位置插图，请检查编辑内容或选择普通正文。', en: 'Cannot insert an image here. Choose a position in ordinary Markdown text.' },
-  attachmentLimit: { 'zh-CN': '图片节点太多或正文过于复杂。', en: 'Too many images or the Markdown is too complex.' },
-  attachmentColor: { 'zh-CN': '图片已保存，去除颜色描述后可能略有色差。', en: 'Image saved. Removing its color information may change how it looks.' },
-  searchIndexNotReady: { 'zh-CN': '搜索索引尚未就绪，仍可打开和编辑笔记。', en: 'The search index is not ready. You can still open and edit notes.' },
+  attachmentResize: {
+    'zh-CN': '图片超出大小或处理上限，请缩小后重试。',
+    en: 'Image exceeds the size or processing limit. Resize it and retry.',
+  },
+  attachmentPosition: {
+    'zh-CN': '无法在此位置插图，请检查编辑内容或选择普通正文。',
+    en: 'Cannot insert an image here. Choose a position in ordinary Markdown text.',
+  },
+  attachmentLimit: {
+    'zh-CN': '图片节点太多或正文过于复杂。',
+    en: 'Too many images or the Markdown is too complex.',
+  },
+  attachmentColor: {
+    'zh-CN': '图片已保存，去除颜色描述后可能略有色差。',
+    en: 'Image saved. Removing its color information may change how it looks.',
+  },
+  searchIndexNotReady: {
+    'zh-CN': '搜索索引尚未就绪，仍可打开和编辑笔记。',
+    en: 'The search index is not ready. You can still open and edit notes.',
+  },
   taskUncheck: {
     'zh-CN': '取消完成',
     en: 'Mark incomplete',
@@ -1188,7 +1233,8 @@ export const englishSingularMessages = {
   noteCountSuffix: ' ({count} note)',
   importCount: 'Copy {count} local note to',
   importSubmit: 'Import {count} local note',
-  leaveImagesHelp: '{count} image has no confirmed cloud copy. Export notes including Trash, or continue and keep the image on this device.',
+  leaveImagesHelp:
+    '{count} image has no confirmed cloud copy. Export notes including Trash, or continue and keep the image on this device.',
 } as const satisfies Record<CountMessageKey, string>;
 const englishPluralRules = new Intl.PluralRules('en');
 export function createTranslator(language: Language): Translator {
