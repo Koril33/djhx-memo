@@ -34,8 +34,12 @@ test('isolates browser sessions, native credentials and account notes', async ({
   expect(authCookies[0].path).toBe(authCookies[0].secure ? '/' : '/web-api');
   const [cookie] = authCookies;
   expect(cookie.httpOnly).toBe(true);
-  expect(['Lax', 'Strict']).toContain(cookie.sameSite);
-  if (testOrigin().startsWith('https:')) expect(cookie.secure).toBe(true);
+  if (testOrigin().startsWith('https:')) {
+    expect(cookie.sameSite).toBe('Strict');
+    expect(cookie.secure).toBe(true);
+  } else {
+    expect(['Lax', 'Strict']).toContain(cookie.sameSite);
+  }
 
   status(await request.get('/web-api/notes'), 401);
   status(await request.get('/v1/sync/status'), 401);

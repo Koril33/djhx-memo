@@ -23,6 +23,7 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 | PROTOCOL_UNSUPPORTED | 426 | 否 | 提示升级，本地继续可用 |
 | RATE_LIMITED | 429 | 是 | 等待 Retry-After；登录不自动反复提交密码 |
 | SERVER_BUSY | 503 | 是 | 退避重试，操作 ID 不变 |
+| ATTACHMENT_INDEX_INCOMPLETE | 503 | 是 | 无法在预算内安全生成图片搜索投影；退避重试，不回退到可能泄露私有图片目标的原始片段 |
 | INTERNAL_ERROR | 500 | 是 | 保留操作，退避重试，以 request_id 排查 |
 
 所有未说明的 5xx 视为临时错误，网络超时视为结果未知，原 op_id 重试。冲突是成功保存副本的业务结果 `status=conflict`，不作为 HTTP 409。already_deleted 是成功确认。

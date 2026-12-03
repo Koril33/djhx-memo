@@ -268,6 +268,31 @@ export function status(signal?: AbortSignal) {
   return json<SyncStatus>('/v1/sync/status', { signal });
 }
 
+function decimal(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9]{1,20}$/.test(value);
+}
+
+function validWriteResult(input: NoteWrite, first: WriteResult): boolean {
+  switch (first?.status) {
+    case 'accepted':
+    case 'already_deleted':
+      return first.note_id === input.id && decimal(first.rev) && decimal(first.seq);
+    case 'conflict':
+      return (
+        first.note_id === input.id &&
+        decimal(first.rev) &&
+        decimal(first.seq) &&
+        first.conflict_note_id !== input.id &&
+        decimal(first.conflict_rev) &&
+        decimal(first.conflict_seq)
+      );
+    case 'error':
+      return !!first.error?.code;
+    default:
+      return false;
+  }
+}
+
 async function writeNote(path: string, input: NoteWrite): Promise<WriteResult> {
   const op_id = input.opId ?? crypto.randomUUID();
   const result = await json<{ epoch: string; results: WriteResult[] }>(
@@ -290,6 +315,7 @@ async function writeNote(path: string, input: NoteWrite): Promise<WriteResult> {
     throw new ApiError('INVALID_WRITE_RESPONSE', 502, true);
   }
   if (first.error) throw new ApiError(first.error.code, 409, first.error.retryable);
+  if (!validWriteResult(input, first)) throw new ApiError('INVALID_WRITE_RESPONSE', 502, true);
   return first;
 }
 

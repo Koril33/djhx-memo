@@ -223,7 +223,10 @@ func (s *Server) webNotePage(ctx context.Context, a identity, deleted, limit int
 		if query != "" && (count > webQueryRows || size > webQueryBytes) {
 			return nil, apiError("PAYLOAD_TOO_LARGE")
 		}
-		summary, hit := summarizeWebNote(note, query)
+		summary, hit, complete := summarizeWebNote(note, query)
+		if query != "" && !complete {
+			return nil, apiError("ATTACHMENT_INDEX_INCOMPLETE")
+		}
 		if !hit || (boundary.ID != "" && compareWebKeys(summary.key, boundary) <= 0) {
 			continue
 		}
@@ -280,18 +283,19 @@ var webPrivateURI = regexp.MustCompile(`(?i)djhx:attachment/sha256/[0-9a-f]{64}(
 
 // Keep ordinary Markdown searchable as source, but use only the alt text of
 // actual private image nodes. Never expose private destination strings in a
-// title, search match, or snippet.
-func webProjection(source string) string {
+// title, search match, or snippet. The second result reports whether the
+// projection could be produced within budget.
+func webProjection(source string) (string, bool) {
 	refs := parseAttachmentReferences(source)
 	if !refs.complete {
-		return ""
+		return "", false
 	}
 	if len(refs.images) != 0 {
 		var out strings.Builder
 		cursor := 0
 		for _, image := range refs.images {
 			if image.start < cursor {
-				return ""
+				return "", false
 			}
 			out.WriteString(source[cursor:image.start])
 			out.WriteString(source[image.start+2 : image.labelEnd-1])
@@ -310,11 +314,21 @@ func webProjection(source string) string {
 		}
 		source = strings.Join(lines, "\n")
 	}
-	return webPrivateURI.ReplaceAllString(source, "")
+	return webPrivateURI.ReplaceAllString(source, ""), true
 }
 
-func summarizeWebNote(note Note, query string) (webNoteSummary, bool) {
-	content := webProjection(note.Content)
+func summarizeWebNote(note Note, query string) (webNoteSummary, bool, bool) {
+	content, complete := webProjection(note.Content)
+	if !complete {
+		// Keep the note listed (empty title/snippet) but let the caller refuse
+		// search rather than silently treating it as a non-match.
+		seq, _ := counter(note.Seq)
+		return webNoteSummary{
+			ID: note.ID, Deleted: note.Deleted, Rev: note.Rev, Seq: note.Seq,
+			CreatedAt: note.CreatedAt, UpdatedAt: note.UpdatedAt, Conflict: note.Conflict,
+			key: webPageKey{0, seq, note.ID},
+		}, true, false
+	}
 	seq, _ := counter(note.Seq)
 	title := noteTitle(content)
 	start, end, score, count := 0, 0, 0, 0
@@ -322,7 +336,7 @@ func summarizeWebNote(note Note, query string) (webNoteSummary, bool) {
 		folded := webFold(content)
 		first := strings.Index(folded, query)
 		if first < 0 {
-			return webNoteSummary{}, false
+			return webNoteSummary{}, false, true
 		}
 		start, end = first, first+len(query)
 		count = strings.Count(folded, query)
@@ -359,7 +373,7 @@ func summarizeWebNote(note Note, query string) (webNoteSummary, bool) {
 		ID: note.ID, Title: title, TitleSegments: webSegments(title, query), Snippet: snippet, Segments: webSegments(snippet, query), HitCount: count,
 		Deleted: note.Deleted, Rev: note.Rev, Seq: note.Seq, CreatedAt: note.CreatedAt, UpdatedAt: note.UpdatedAt, Conflict: note.Conflict,
 		key: webPageKey{score, seq, note.ID},
-	}, true
+	}, true, true
 }
 
 func webSegments(value, query string) []webSegment {

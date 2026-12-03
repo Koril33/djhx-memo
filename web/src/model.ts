@@ -12,16 +12,21 @@ export interface Draft {
   storageKey?: string;
 }
 
-interface StoredDraft extends Omit<Draft, 'sessionTag' | 'savedAt' | 'storageKey'> {
+interface StoredDraft {
   accountId: string;
+  id: string;
   tabId: string;
-  sessionFingerprint?: string;
+  session: string;
+  baseRev: string;
+  epoch: string;
+  content: string;
+  opId?: string;
+  frozenContent?: string;
   savedAt: number;
   bytes: number;
 }
 
 const storeName = 'drafts';
-const maxAge = 7 * 24 * 60 * 60 * 1000;
 const maxBytes = 8 * 1024 * 1024;
 const maxDrafts = 32;
 const encoder = new TextEncoder();
@@ -42,12 +47,16 @@ function queue<T>(operation: () => Promise<T>): Promise<T> {
 function database(): Promise<IDBDatabase> {
   if (opening) return opening;
   opening = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('djhx-memo.web.unconfirmed', 1);
+    // Version 2 keys drafts by session so a re-login cannot overwrite or delete
+    // another session's unconfirmed copy. The pre-release store is rebuilt.
+    const request = indexedDB.open('djhx-memo.web.unconfirmed', 2);
     request.onupgradeneeded = () => {
-      const records = request.result.createObjectStore(storeName, {
-        keyPath: ['accountId', 'id', 'tabId'],
+      const records = request.result;
+      if (records.objectStoreNames.contains(storeName)) records.deleteObjectStore(storeName);
+      const store = records.createObjectStore(storeName, {
+        keyPath: ['accountId', 'id', 'tabId', 'session'],
       });
-      records.createIndex('account', 'accountId');
+      store.createIndex('account', 'accountId');
     };
     request.onsuccess = () => {
       request.result.onversionchange = () => {
@@ -66,12 +75,30 @@ function database(): Promise<IDBDatabase> {
 }
 
 async function fingerprint(tag?: string) {
-  if (!tag) return undefined;
-  const hash = await crypto.subtle.digest(
-    'SHA-256',
-    encoder.encode(`djhx memo draft receipt\n${tag}`),
-  );
+  if (!tag) return '';
+  const hash = await crypto.subtle.digest('SHA-256', encoder.encode(`djhx memo draft receipt\n${tag}`));
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+function encodeKey(tabId: string, session: string): string {
+  return `${tabId}\u0000${session}`;
+}
+
+function decodeKey(storageKey: string): { tabId: string; session: string } {
+  const separator = storageKey.indexOf('\u0000');
+  if (separator > 0) return { tabId: storageKey.slice(0, separator), session: storageKey.slice(separator + 1) };
+  return { tabId: storageKey, session: '' };
+}
+
+async function currentKey(): Promise<{ tabId: string; session: string }> {
+  return { tabId: tab(), session: await fingerprint(boundSessionTag()) };
+}
+
+function entry(accountId: string, draft: Draft, tabId: string, session: string): StoredDraft {
+  const { sessionTag: _sessionTag, storageKey: _storageKey, ...fields } = draft;
+  const bytes =
+    encoder.encode(fields.content).length + encoder.encode(fields.frozenContent ?? '').length;
+  return { ...fields, accountId, tabId, session, bytes, savedAt: Date.now() };
 }
 
 async function editRecords<T>(
@@ -87,13 +114,7 @@ async function editRecords<T>(
     let problem: unknown;
     read.onsuccess = () => {
       try {
-        const active: StoredDraft[] = [];
-        const cutoff = Date.now() - maxAge;
-        for (const record of read.result as StoredDraft[]) {
-          if (record.savedAt < cutoff) store.delete([accountId, record.id, record.tabId]);
-          else active.push(record);
-        }
-        result = process(active, store);
+        result = process(read.result as StoredDraft[], store);
       } catch (error) {
         problem = error;
         tx.abort();
@@ -109,53 +130,64 @@ async function project(records: StoredDraft[]): Promise<Draft[]> {
   const current = boundSessionTag();
   const comparable = await fingerprint(current);
   return records.map(
-    ({ sessionFingerprint, accountId: _accountId, tabId, bytes: _bytes, ...draft }) => ({
+    ({ session, accountId: _accountId, tabId, bytes: _bytes, ...draft }) => ({
       ...draft,
-      storageKey: tabId,
+      storageKey: encodeKey(tabId, session),
       sessionTag:
-        current && comparable === sessionFingerprint && boundSessionTag() === current
-          ? current
-          : undefined,
+        current && comparable === session && boundSessionTag() === current ? current : undefined,
     }),
   );
 }
 
 export const drafts = {
   write(accountId: string, draft: Draft): Promise<void> {
-    const { sessionTag, storageKey: _storageKey, ...fields } = draft;
-    const tabId = tab();
-    const savedAt = Date.now();
     return queue(async () => {
-      const sessionFingerprint = await fingerprint(sessionTag);
-      const bytes =
-        encoder.encode(fields.content).length + encoder.encode(fields.frozenContent ?? '').length;
-      const entry: StoredDraft = {
-        ...fields,
-        accountId,
-        tabId,
-        sessionFingerprint,
-        bytes,
-        savedAt,
-      };
+      const key = await currentKey();
+      const record = entry(accountId, draft, key.tabId, key.session);
       await editRecords(accountId, (records, store) => {
-        const others = records.filter((row) => row.id !== draft.id || row.tabId !== tabId);
+        const others = records.filter(
+          (row) => row.id !== draft.id || row.tabId !== key.tabId || row.session !== key.session,
+        );
         if (
           others.length >= maxDrafts ||
-          others.reduce((sum, row) => sum + row.bytes, bytes) > maxBytes
+          others.reduce((sum, row) => sum + row.bytes, record.bytes) > maxBytes
         ) {
           throw new Error('Account draft storage limit reached');
         }
-        store.put(entry);
+        store.put(record);
       });
     });
   },
 
-  remove(accountId: string, noteId: string, storageKey = tab()): Promise<void> {
-    return queue(() =>
-      editRecords(accountId, (_records, store) => {
-        store.delete([accountId, noteId, storageKey]);
-      }),
-    );
+  remove(accountId: string, noteId: string, storageKey?: string): Promise<void> {
+    return queue(async () => {
+      const key = storageKey ? decodeKey(storageKey) : await currentKey();
+      await editRecords(accountId, (_records, store) => {
+        store.delete([accountId, noteId, key.tabId, key.session]);
+      });
+    });
+  },
+
+  discard(accountId: string, draft: Draft): Promise<void> {
+    if (!draft.storageKey) return Promise.resolve();
+    return this.remove(accountId, draft.id, draft.storageKey);
+  },
+
+  replace(accountId: string, fromNoteId: string, draft: Draft): Promise<void> {
+    return queue(async () => {
+      const key = await currentKey();
+      const record = entry(accountId, draft, key.tabId, key.session);
+      await editRecords(accountId, (records, store) => {
+        // The superseded and the migrated drafts move in one transaction so a
+        // page close between them cannot drop the continued text.
+        store.delete([accountId, fromNoteId, key.tabId, key.session]);
+        const others = records.filter(
+          (row) => row.id !== draft.id || row.tabId !== key.tabId || row.session !== key.session,
+        );
+        if (others.length >= maxDrafts) throw new Error('Account draft storage limit reached');
+        store.put(record);
+      });
+    });
   },
 
   async list(accountId: string): Promise<Draft[]> {
