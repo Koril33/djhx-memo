@@ -5,6 +5,7 @@
 | 文档 | 定义内容 |
 |---|---|
 | [web-client.md](web-client.md) / [web-openapi.yaml](web-openapi.yaml) | Web 专项首版：同源账号登录、权威笔记读写、浏览器交互和验收 |
+| [client-0.2.13.md](client-0.2.13.md) | **已实现，验收/开放中**：Web 账号端加固（草稿会话隔离、回执持久化、分享确认绑定）与 server 0.1.10 导出/搜索/附件边界 |
 | [client-0.2.12.md](client-0.2.12.md) | **候选分支已实现，仍在三端验收**：Android 图文排版、剪贴板插图、带图分享与空间设置改版 |
 | [website-home.md](website-home.md) | 静态官网首页双语、下载入口和交互式应用示例 |
 | [attachment-auto-gc.md](attachment-auto-gc.md) | 云图片离线无人值守回收：连续观察、成套备份、实例绑定与按代次删除 |

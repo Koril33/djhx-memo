@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "djhx-memo-desktop"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "base64 0.23.1",
  "djhx-memo-core",

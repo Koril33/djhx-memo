@@ -2,7 +2,7 @@
 # 构建 Linux amd64 服务端并随包提供部署资料；不访问云服务器。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-memo_version=0.1.9
+memo_version=0.1.10
 memo_revision=$(git rev-parse HEAD)
 memo_name="djhx-memo-server-$memo_version-linux-amd64"
 memo_package="$PWD/dist/server/$memo_name"
