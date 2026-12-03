@@ -41,10 +41,10 @@ describe('browser API adapter', () => {
     mockFetch.mockResolvedValueOnce(
       Response.json({
         epoch,
-        results: [{ op_id: write.opId, status: 'accepted', note_id: noteId, rev: '3' }],
+        results: [{ op_id: write.opId, status: 'accepted', note_id: noteId, rev: '3', seq: '9' }],
       }),
     );
-    await expect(saveNote(write)).resolves.toMatchObject({ status: 'accepted', rev: '3' });
+    await expect(saveNote(write)).resolves.toMatchObject({ status: 'accepted', rev: '3', seq: '9' });
     const [attempt, retry] = mockFetch.mock.calls.slice(-2).map(([, init]) => init);
     expect(attempt?.body).toBe(retry?.body);
     expect(JSON.parse(String(retry?.body)).ops[0]).toMatchObject({

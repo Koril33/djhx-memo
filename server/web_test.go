@@ -71,6 +71,7 @@ func (env webTestEnv) request(t *testing.T, method, path, origin string, cookie 
 		request.AddCookie(cookie)
 	}
 	request.Header.Set("X-Memo-Protocol", "2")
+	request.Header.Set(attachmentEpochHeader, env.epoch)
 	if tag != "" {
 		request.Header.Set(webSessionHeader, tag)
 	}
@@ -311,6 +312,64 @@ func TestWebSearchScopedCursorStrictDeletionAndSelectedExport(t *testing.T) {
 	status, _, _ = env.request(t, "GET", "/web-api/notes/"+first, "", aCookie, a.Tag, nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("purged body available: %d", status)
+	}
+}
+
+func TestWebExportRequiresMatchingEpoch(t *testing.T) {
+	env := setupWebTest(t)
+	a, aCookie, _ := env.webAccount(t, "exporter")
+	env.push(t, "/web-api/v1/sync/push", a, aCookie, Operation{uuid(), uuid(), "0", "# 导出\n\n正文", false})
+	do := func(epochHeader string) int {
+		request, err := http.NewRequest("GET", env.server.URL+"/web-api/export?deleted=true", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("X-Memo-Protocol", "2")
+		request.Header.Set(webSessionHeader, a.Tag)
+		if epochHeader != "" {
+			request.Header.Set(attachmentEpochHeader, epochHeader)
+		}
+		request.AddCookie(aCookie)
+		response, err := env.client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if do("") != http.StatusBadRequest {
+		t.Fatal("missing epoch header accepted by text export")
+	}
+	if do(uuid()) != http.StatusConflict {
+		t.Fatal("mismatched epoch header accepted by text export")
+	}
+	if do(env.epoch) != http.StatusOK {
+		t.Fatal("matching epoch header rejected by text export")
+	}
+}
+
+func TestWebProjectionBudget(t *testing.T) {
+	var source strings.Builder
+	for range 2049 {
+		source.WriteString("![x](djhx:attachment/sha256/" + strings.Repeat("a", 64) + ")\n")
+	}
+	if _, complete := webProjection(source.String()); complete {
+		t.Fatal("budget-exceeded projection reported complete")
+	}
+}
+
+func TestWebSearchRejectsIncompleteProjection(t *testing.T) {
+	env := setupWebTest(t)
+	a, aCookie, _ := env.webAccount(t, "projection")
+	var source strings.Builder
+	source.WriteString("# needle\n\n")
+	for range 2049 {
+		source.WriteString("![x](djhx:attachment/sha256/" + strings.Repeat("a", 64) + ")\n")
+	}
+	env.push(t, "/web-api/v1/sync/push", a, aCookie, Operation{uuid(), uuid(), "0", source.String(), false})
+	status, _, _ := env.request(t, "GET", "/web-api/notes?query="+url.QueryEscape("needle"), "", aCookie, a.Tag, nil)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("incomplete projection search returned %d", status)
 	}
 }
 

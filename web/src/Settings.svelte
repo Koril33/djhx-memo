@@ -27,6 +27,8 @@
   export let noteId: string | null = null;
   export let noteTitle = '';
   export let noteTitles: ReadonlyMap<string, string>;
+  export let shareAnchor: { id: string; rev: string } | null = null;
+  export let onOpenShareNote: (noteId: string) => void;
   export let onClose: () => void;
   export let onLogout: () => void;
   export let onSessionLost: () => void;
@@ -43,6 +45,8 @@
   let notice = '';
   let expiration = 604800;
   let generation = 0;
+  let unknown = new Set<string>();
+  let anchorMismatch = false;
   $: t = createTranslator(language);
 
   function words(zh: string, en: string): string {
@@ -70,7 +74,11 @@
         const next = noteId
           ? [await getShare(noteId, session.epoch)]
           : await listShares(session.epoch);
-        if (alive && call === generation) shares = next;
+        if (alive && call === generation) {
+          shares = next;
+          unknown = new Set();
+          anchorMismatch = !!noteId && !!shareAnchor && next[0]?.note_rev !== shareAnchor.rev;
+        }
       } else if (current === 'account' && allowImages) {
         const next = await attachmentLimits(session.epoch);
         if (alive && call === generation) quota = next;
@@ -114,6 +122,19 @@
   }
 
   async function share(row: Share, action: 'create' | 'rotate' | 'revoke'): Promise<void> {
+    if (action !== 'revoke' && !noteId && !row.share) {
+      // Creating a link grants current-and-future image access; confirm the
+      // actual note and revision before issuing it.
+      onOpenShareNote(row.note_id);
+      return;
+    }
+    if (anchorMismatch) {
+      failure = words(
+        '笔记已在其他设备更新，请返回查看后再分享。',
+        'This note changed on another device. Review it before sharing.',
+      );
+      return;
+    }
     const message =
       action === 'revoke'
         ? words(
@@ -122,18 +143,19 @@
           )
         : action === 'rotate'
           ? words(
-              '生成新链接后，旧链接与配图将无法访问。',
-              'The old link and its images will stop working after rotation.',
+              '生成新链接后，旧链接与配图将无法访问。后续同步的正文与图片同样对持链接者可见。',
+              'The old link and its images will stop working after rotation. Content and images synced later are also visible to link holders.',
             )
           : words(
-              '持有链接的人可在到期前读取笔记。',
-              'Anyone with the link can read the note until it expires.',
+              '持有链接的人可在到期前读取笔记，后续同步的正文与图片同样可见。',
+              'Anyone with the link can read the note until it expires, including content and images synced later.',
             );
     if (!confirm(message)) return;
     const call = ++generation;
     busy = true;
     failure = '';
     notice = '';
+    unknown.add(row.note_id);
     try {
       const next = await manageShare(row.note_id, session.epoch, {
         action,
@@ -142,11 +164,15 @@
         ...(action === 'revoke' ? {} : { expected_note_rev: row.note_rev, expires_in: expiration }),
       });
       if (!alive || call !== generation) return;
+      unknown.delete(row.note_id);
       shares = (shares ?? []).flatMap((item) =>
         item.note_id === next.note_id ? (noteId || next.share ? [next] : []) : [item],
       );
     } catch (error) {
-      if (alive && call === generation) failure = onError(error);
+      if (alive && call === generation) {
+        unknown.add(row.note_id);
+        failure = onError(error);
+      }
     } finally {
       if (alive && call === generation) busy = false;
     }
@@ -369,6 +395,12 @@
         >
       </div>
       {#if busy && !shares}<p class="quiet" role="status">{t('shareLoading')}</p>{/if}
+      {#if anchorMismatch}<p class="error-message">
+          {words(
+            '笔记已在其他设备更新，请返回查看后再分享。',
+            'This note changed on another device. Review it before sharing.',
+          )}
+        </p>{/if}
       {#if shares}
         <ul class="management-list share-list" data-testid="share-list">
           {#each shares as row (row.note_id)}
@@ -398,26 +430,32 @@
                   <button
                     class="small-button"
                     type="button"
-                    on:click={() => row.share && void copy(row.share.url)}
+                    disabled={unknown.has(row.note_id)}
+                    on:click={() => row.share && !unknown.has(row.note_id) && void copy(row.share.url)}
                     ><Icon name="copy" size={17} />{t('shareCopy')}</button
                   >
                   <button
                     class="small-button"
                     type="button"
-                    disabled={busy}
-                    on:click={() => void share(row, 'rotate')}>{t('shareRotate')}</button
+                    disabled={busy || unknown.has(row.note_id)}
+                    on:click={() =>
+                      noteId ? void share(row, 'rotate') : onOpenShareNote(row.note_id)}
+                    >{t('shareRotate')}</button
                   >
                   <button
                     class="small-button danger"
                     type="button"
-                    disabled={busy}
+                    disabled={busy || unknown.has(row.note_id)}
                     on:click={() => void share(row, 'revoke')}>{t('shareRevoke')}</button
                   >
+                  {#if unknown.has(row.note_id)}<span class="quiet">
+                      {words('状态未确认，请刷新后重试。', 'State unconfirmed. Refresh and retry.')}
+                    </span>{/if}
                 {:else}<button
                     class="primary-button"
                     data-testid="create-share"
                     type="button"
-                    disabled={busy}
+                    disabled={busy || unknown.has(row.note_id)}
                     on:click={() => void share(row, 'create')}>{t('shareCreate')}</button
                   >{/if}
               </div>

@@ -11,6 +11,10 @@ func (s *Server) webExport(w http.ResponseWriter, r *http.Request, a identity) {
 		writeError(w, r, apiError("INVALID_REQUEST"))
 		return
 	}
+	if err := s.webEpoch(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	selection := exportSelection{web: true}
 	mode := ""
 	for key, values := range params {
@@ -41,4 +45,15 @@ func (s *Server) webExport(w http.ResponseWriter, r *http.Request, a identity) {
 		}
 	}
 	s.exportNotes(w, r, a, selection, mode)
+}
+
+func (s *Server) webEpoch(r *http.Request) error {
+	values := r.Header.Values(attachmentEpochHeader)
+	if len(values) != 1 || !uuidPattern.MatchString(values[0]) {
+		return apiError("INVALID_REQUEST")
+	}
+	if values[0] != s.cfg.Epoch {
+		return apiError("SYNC_EPOCH_MISMATCH")
+	}
+	return nil
 }

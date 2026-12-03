@@ -211,6 +211,11 @@ func writeExport(w http.ResponseWriter, f *os.File) error {
 	if e != nil {
 		return e
 	}
+	// Bound the send separately from the database work; a slow client must not
+	// hold the export file or the query slot indefinitely.
+	if ctl, err := http.NewResponseController(w); err == nil {
+		_ = ctl.SetWriteDeadline(time.Now().Add(75 * time.Second))
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="djhx-memo-export.zip"`)
 	w.Header().Set("Content-Length", num(stat.Size()))

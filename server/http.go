@@ -218,7 +218,7 @@ func httpStatus(code string) int {
 		return 426
 	case "RATE_LIMITED":
 		return 429
-	case "SERVER_BUSY", "ATTACHMENTS_DISABLED", "ATTACHMENT_GC_DISABLED":
+	case "SERVER_BUSY", "ATTACHMENTS_DISABLED", "ATTACHMENT_GC_DISABLED", "ATTACHMENT_INDEX_INCOMPLETE":
 		return 503
 	default:
 		return 500

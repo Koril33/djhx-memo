@@ -36,6 +36,7 @@
     type Session,
   } from './api';
   import { drafts, type Draft } from './model';
+  import { operations, type PendingOp } from './operations';
   import { prepareBrowserImage } from './browser-images';
   import NotebookEditor from './NotebookEditor.svelte';
   import Settings from './Settings.svelte';
@@ -136,8 +137,11 @@
   let recoveryDrafts: Draft[] = [];
   let showDrafts = false;
   let syncDetails = false;
+  let saveBlocked = false;
+  let shareAnchor: { id: string; rev: string } | null = null;
   const pendingChanges = new Map<string, PendingDelete>();
   const pendingPurges = new Map<string, string>();
+  const deletingIds = new Set<string>();
   $: language = resolveLanguage(preferences.language, systemLanguage);
   $: t = createTranslator(language);
   $: mark = brandNames[language];
@@ -239,6 +243,14 @@
     );
   }
 
+  function conflictTitle(conflict: Note['conflict']): string {
+    if (!conflict) return t('conflictHelp');
+    const device = conflict.source_device_name || conflict.source_device_id;
+    return device
+      ? `${t('conflictHelp')} · ${device} · ${time(conflict.detected_at)}`
+      : `${t('conflictHelp')} · ${time(conflict.detected_at)}`;
+  }
+
   function time(value: string | null): string {
     return formatTime(value, language, preferences.timeZone, t('noRecord'));
   }
@@ -290,6 +302,9 @@
     actionError = '';
     notice = '';
     storageError = '';
+    saveBlocked = false;
+    shareAnchor = null;
+    deletingIds.clear();
     pendingChanges.clear();
     pendingPurges.clear();
     authError = message;
@@ -316,6 +331,7 @@
     void refreshStatus();
     connectEvents(next);
     await readDrafts(next);
+    await reconcileOperations(next);
     if (profile === next && deepLink) {
       const target = deepLink;
       deepLink = undefined;
@@ -397,7 +413,8 @@
   }
 
   async function signOut(): Promise<void> {
-    if (!profile) return;
+    const active = profile;
+    if (!active) return;
     if (
       !(await flush()) &&
       !confirm(
@@ -408,13 +425,18 @@
       )
     )
       return;
+    if (profile !== active) return;
     try {
       await logout();
+      if (profile !== active) return;
       sessionNotices?.postMessage('changed');
       endSession();
     } catch (error) {
-      actionError = handleError(error);
-      settings = null;
+      // A delayed result for a superseded session must never clear the new one.
+      if (profile === active) {
+        actionError = handleError(error);
+        settings = null;
+      }
     }
   }
 
@@ -620,10 +642,11 @@
   }
 
   function edit(content: string): void {
-    if (!doc || doc.note?.deleted || needsRecovery) return;
+    if (!doc || doc.note?.deleted || needsRecovery || deletingIds.has(doc.id)) return;
     doc.content = content.replace(/\r\n?/g, '\n');
     doc = doc;
     saveError = '';
+    saveBlocked = false;
     if (!composing) void storeDraft(doc);
     scheduleSave();
   }
@@ -715,7 +738,17 @@
         }
         saveError = '';
         doc = target;
-        if (id !== sourceId) await drafts.remove(active.user_id, sourceId).catch(() => {});
+        if (id !== sourceId) {
+          // Persist under the new id and clear the superseded old draft in one
+          // transaction so continued text cannot be lost between the two writes.
+          await drafts.replace(active.user_id, sourceId, {
+            id: target.id,
+            baseRev: target.rev,
+            content: target.content,
+            epoch: active.epoch,
+            sessionTag: active.session_tag,
+          }).catch(() => {});
+        }
         if (target.recovery) {
           const recovered = target.recovery;
           await drafts.remove(active.user_id, recovered.id, recovered.storageKey).catch(() => {});
@@ -727,7 +760,16 @@
         await storeDraft(target, active);
         void refreshList();
       } catch (error) {
-        if (profile === active && doc === target) saveError = handleError(error);
+        if (profile === active && doc === target) {
+          saveError = handleError(error);
+          if (error instanceof ApiError && !error.retryable) {
+            // A definitive rejection must not be replayed unchanged. Keep the
+            // text recoverable and let a corrected edit produce a new op_id.
+            target.frozen = undefined;
+            saveBlocked = true;
+            void storeDraft(target, active);
+          }
+        }
         return false;
       }
     }
@@ -738,6 +780,7 @@
     stopTimers();
     if (!doc || !profile || (doc.content === doc.confirmed && !doc.frozen))
       return Promise.resolve(true);
+    if (saveBlocked) return Promise.resolve(false);
     if (composing || needsRecovery) return Promise.resolve(false);
     if (savingDocument === doc && saveInFlight) return saveInFlight;
     const target = doc;
@@ -761,6 +804,42 @@
     } catch {
       /* Storage failures surface when a draft is written. */
     }
+  }
+
+  async function reconcileOperations(active: Session): Promise<void> {
+    let pending: PendingOp[];
+    try {
+      pending = await operations.list(active.user_id);
+    } catch {
+      return;
+    }
+    if (profile !== active || !pending.length) return;
+    const stale = pending.filter((op) => op.epoch !== active.epoch);
+    if (stale.length) {
+      notice = words(
+        '有较早会话的删除操作尚未确认，请核对列表后重试。',
+        'Some deletions from an earlier session are unconfirmed. Check the list and retry.',
+      );
+    }
+    for (const op of pending) {
+      if (op.epoch !== active.epoch) continue;
+      try {
+        if (op.kind === 'purge') {
+          await purgeNote({ id: op.id, baseRev: op.baseRev, epoch: active.epoch, opId: op.opId });
+        } else {
+          await setDeleted({
+            id: op.id, baseRev: op.baseRev, epoch: active.epoch,
+            opId: op.opId, deleted: op.deleted, content: op.content,
+          });
+        }
+        await operations.remove(active.user_id, op.opId).catch(() => {});
+      } catch (error) {
+        if (profile === active && error instanceof ApiError && error.code === 'NOTE_PURGED')
+          await operations.remove(active.user_id, op.opId).catch(() => {});
+        // Other outcomes keep the receipt for the next reconcile.
+      }
+    }
+    void refreshList();
   }
 
   async function recover(draft: Draft): Promise<void> {
@@ -855,11 +934,17 @@
       const target =
         !strictUndo && action !== 'purge' && current?.id === original.id ? current : original;
       const key = `${target.id}:${target.rev}:${action}`;
+      if (action !== 'purge') deletingIds.add(target.id);
       try {
         if (action === 'purge') {
           const opId = pendingPurges.get(key) ?? crypto.randomUUID();
           pendingPurges.set(key, opId);
+          await operations.put(active.user_id, {
+            kind: 'purge', id: target.id, baseRev: target.rev, epoch: active.epoch,
+            opId, content: '', deleted: true,
+          });
           await purgeNote({ id: target.id, baseRev: target.rev, epoch: active.epoch, opId });
+          await operations.remove(active.user_id, opId).catch(() => {});
           pendingPurges.delete(key);
           completed.push({ note: target, deleted: true });
         } else {
@@ -877,11 +962,16 @@
               content: note.content,
             };
             pendingChanges.set(key, data);
+            await operations.put(active.user_id, {
+              kind: 'delete', id: data.id, baseRev: data.baseRev, epoch: data.epoch,
+              opId: data.opId, content: data.content, deleted: data.deleted,
+            });
           }
           if (profile !== active) break;
           const result = await setDeleted(data);
           if (result.error || result.status === 'conflict' || !result.rev)
             throw Error('stale change');
+          await operations.remove(active.user_id, data.opId).catch(() => {});
           pendingChanges.delete(key);
           completed.push({ note: { ...target, rev: result.rev, deleted }, deleted: !deleted });
         }
@@ -899,6 +989,8 @@
                   '部分操作未完成，笔记可能已在其他设备上修改。请刷新后重试。',
                   'Some actions did not complete. Notes may have changed on another device. Refresh and retry.',
                 );
+      } finally {
+        if (action !== 'purge') deletingIds.delete(target.id);
       }
     }
     if (profile === active) {
@@ -1127,8 +1219,30 @@
   }
 
   async function openSettings(tab: Tab = 'account', note = false): Promise<void> {
-    if (note && (!(await flush()) || !doc || doc.rev === '0')) return;
+    if (note) {
+      const originalId = doc?.id;
+      if (!(await flush()) || !doc || doc.rev === '0') return;
+      if (doc.id !== originalId) {
+        actionError = words(
+          '笔记已产生冲突副本，请先处理后再分享。',
+          'This note opened a conflict copy. Resolve it before sharing.',
+        );
+        return;
+      }
+      shareAnchor = { id: doc.id, rev: doc.rev };
+    } else {
+      shareAnchor = null;
+    }
     settings = { tab, noteId: note ? (doc?.id ?? null) : null };
+  }
+
+  async function openShareNote(noteId: string): Promise<void> {
+    settings = null;
+    if (!(await flush())) return;
+    if (!doc || doc.id !== noteId) await openNote({ id: noteId });
+    else mobileEditor = true;
+    await tick();
+    if (doc?.id === noteId && profile) void openSettings('share', true);
   }
 
   function keys(event: KeyboardEvent): void {
@@ -1356,6 +1470,14 @@
                   type="button"
                   on:click={() => downloadText(entry.content, titleFrom(entry.content))}
                   >{t('exportCurrent')}</button
+                ><button
+                  class="small-button danger"
+                  type="button"
+                  on:click={() => {
+                    const active = profile;
+                    if (!active) return;
+                    void drafts.discard(active.user_id, entry).then(() => void readDrafts(active));
+                  }}>{words('丢弃', 'Discard')}</button
                 >
               </div>
             </li>{/each}
@@ -1541,7 +1663,9 @@
                       >{:else if note.snippet}<span class="note-excerpt">{note.snippet}</span>{/if}
                     <span class="row-meta"
                       >{time(note.updated_at)}
-                      {#if note.conflict}<span class="conflict-label">{t('conflictCopy')}</span
+                      {#if note.conflict}<span
+                          class="conflict-label"
+                          title={conflictTitle(note.conflict)}>{t('conflictCopy')}</span
                         >{/if}{#if query.trim() && searchScope === 'all'}<span
                           >{note.deleted ? t('trash') : t('allNotes')}</span
                         >{/if}</span
@@ -1604,7 +1728,7 @@
                 {#if doc.note?.deleted}<span class="conflict-label">{t('trash')}</span>{/if}
                 {#if doc.conflict || doc.note?.conflict}<span
                     class="conflict-label"
-                    title={t('conflictHelp')}>{t('conflictCopy')}</span
+                    title={conflictTitle(doc.note?.conflict ?? null)}>{t('conflictCopy')}</span
                   >{/if}
                 {#if sendImageBusy}<span>{words('正在上传图片…', 'Uploading image…')}</span>{/if}
               </div>
@@ -1688,7 +1812,7 @@
               {allowImages}
               {imageSerial}
               canUploadImages={!!uploadLimit?.uploads_enabled && !sendImageBusy}
-              readOnly={!!doc.note?.deleted || needsRecovery}
+              readOnly={!!doc.note?.deleted || needsRecovery || deletingIds.has(doc.id)}
               onChange={edit}
               onBlur={() => void flush()}
               onComposition={composition}
@@ -1754,6 +1878,8 @@
         noteTitles={labels}
         {allowShare}
         {allowImages}
+        {shareAnchor}
+        onOpenShareNote={openShareNote}
         onPreference={preference}
         onClose={() => (settings = null)}
         onLogout={() => void signOut()}

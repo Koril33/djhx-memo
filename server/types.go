@@ -64,7 +64,7 @@ func (e *APIError) Error() string { return e.Code }
 func apiError(code string) *APIError {
 	retryable := false
 	switch code {
-	case "SERVER_BUSY", "INTERNAL_ERROR", "RATE_LIMITED", "ATTACHMENT_UPLOAD_TIMEOUT", "ATTACHMENT_STORAGE_FULL":
+	case "SERVER_BUSY", "INTERNAL_ERROR", "RATE_LIMITED", "ATTACHMENT_UPLOAD_TIMEOUT", "ATTACHMENT_STORAGE_FULL", "ATTACHMENT_INDEX_INCOMPLETE":
 		retryable = true
 	}
 	return &APIError{Code: code, Message: code, Retryable: retryable}
