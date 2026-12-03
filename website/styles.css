@@ -225,7 +225,9 @@ main {
 }
 .primary-download { gap: 10px; padding: 8px 22px; border-radius: 14px 0 0 14px; font-size: 16px; }
 .platform-toggle {
-  flex: 0 0 50px;
+  /* Include the arrow's full width when the split button is sized to its contents. */
+  width: 50px;
+  flex: none;
   justify-content: center;
   border-radius: 0 14px 14px 0;
   border-left: 1px solid rgb(128 128 128 / 40%);
@@ -469,6 +471,7 @@ textarea {
 
 @media (max-width: 440px) {
   .site-header, .nav { gap: 8px; }
+  .primary-download { padding-inline: 14px; }
   .page { padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right)); }
   .downloads[data-enhanced] .download-menu {
     max-width: calc(100vw - max(20px, env(safe-area-inset-left)) - max(20px, env(safe-area-inset-right)));
