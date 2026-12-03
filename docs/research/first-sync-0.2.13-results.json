@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-03",
+  "source_tag": "v0.2.13",
+  "source_commit": "050752d6629682a53e00c1ef6159a29996296ea0",
+  "production_readonly": {
+    "target_snapshot_enabled": false,
+    "snapshot_allowlist_count": 2,
+    "current_rows": 50,
+    "deleted_rows_including_purged": 42,
+    "purged_rows": 38,
+    "current_content_utf8_bytes": 16455,
+    "history_entries": 7898,
+    "history_snapshot_json_utf8_bytes": 14485069
+  },
+  "synthetic_fixture": {
+    "current_rows": 50,
+    "history_entries": 7898,
+    "content": "synthetic_only",
+    "server_storage": "Ubuntu VM tmpfs",
+    "injected_delay_per_sync_request_ms": 200,
+    "bandwidth_shaping": false,
+    "percentile_measurement": false
+  },
+  "samples": [
+    {"platform":"Windows host core","path":"legacy","delay_ms":200,"login_ms":170,"sync_ms":33865,"list_ms":5},
+    {"platform":"Windows host core","path":"snapshot","delay_ms":200,"login_ms":134,"sync_ms":1121,"list_ms":9},
+    {"platform":"Windows host core","path":"snapshot","delay_ms":0,"login_ms":77,"sync_ms":129,"list_ms":7},
+    {"platform":"Windows 10 VM UI","path":"legacy","delay_ms":200,"login_ms":179,"stable_list_dom_ms":36730,"cards":50},
+    {"platform":"Windows 10 VM UI","path":"snapshot","delay_ms":200,"login_ms":110,"stable_list_dom_ms":1603,"cards":50},
+    {"platform":"Android API35 x86_64 JNI","path":"legacy","delay_ms":200,"login_ms":355,"sync_ms":38462,"list_ms":19},
+    {"platform":"Android API35 x86_64 JNI","path":"snapshot","delay_ms":200,"login_ms":318,"sync_ms":1215,"list_ms":6},
+    {"platform":"Android API35 x86_64 JNI","path":"snapshot","delay_ms":0,"login_ms":321,"sync_ms":253,"list_ms":6}
+  ],
+  "first_windows_core_http": {
+    "legacy":{"requests":160,"pull_requests":158,"response_body_bytes":14597578,"proxy_elapsed_sum_ms":33357.0},
+    "snapshot":{"requests":5,"pull_requests":1,"response_body_bytes":93050,"proxy_elapsed_sum_ms":1061.2}
+  },
+  "verification": {
+    "windows_core_content_and_ids": true,
+    "windows_core_formal_cursor": "7898",
+    "windows_core_shadow_revisions": true,
+    "windows_core_outbox_and_staging_empty": true,
+    "android_instrumentation_tests_passed": 1,
+    "production_configuration_changed": false,
+    "personal_account_login_performed": false,
+    "production_post_enable_measurement_performed": false
+  }
+}
