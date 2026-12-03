@@ -467,7 +467,8 @@
         void refreshList();
         const opened = doc;
         if (
-          opened?.note &&
+          opened &&
+          opened.rev !== '0' &&
           !composing &&
           !saving &&
           opened.content === opened.confirmed &&
