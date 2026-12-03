@@ -14,13 +14,13 @@
 ## 2. 同源路由与会话
 
 - Web 由实例显式启用。`/app/` 托管页面和资源，`/web-api/` 独立处理浏览器会话和数据。官网、公开分享 `/s/` 和设备 Bearer API `/v1` 保持独立；浏览器会话不得授权原生 API 或影响公开分享判断。实例不启用 Web 时，Web 数据和认证路由不开放。
-- Web 签发独立设备会话。设备口令仅通过 HTTPS 提交。服务端以 `HttpOnly`、`Secure`、`SameSite` 的主机限定 Cookie 承载会话凭据；Cookie 只发送到 Web API 所需路径。浏览器响应和脚本均不接触原生 Bearer token。敏感凭据不得进入 URL、应用存储、日志和缓存，账号 JSON、附件、导出及会话响应使用 `Cache-Control: no-store`。
+- Web 签发独立设备会话。生产设备口令仅通过 HTTPS 提交。服务端以 `__Host-` 前缀、`HttpOnly`、`Secure`、`SameSite=Strict`、`Path=/` 且无 `Domain` 的 Cookie 承载会话凭据。仅 `/web-api` 认证读取该 Cookie，其他路径的代理规则移除 Cookie。浏览器响应和脚本均不接触原生 Bearer token。敏感凭据不得进入 URL、应用存储、日志和缓存，账号 JSON、附件、导出及会话响应使用 `Cache-Control: no-store`。
 - 会话响应提供用于识别确切浏览器会话的 `session_tag`。私有请求发送 `X-Memo-Web-Session`，服务端与实际 Cookie 会话比对，用于跨标签页账号切换防串号与会话绑定。使用不同账号登录或重新登录会产生新的绑定。非安全方法还必须验证与配置完全一致的 `Origin`，包括登录、注册和注销。浏览器会话的变更请求同时校验会话绑定和防跨站请求条件。不开放跨域；显式开发模式只允许约定的 loopback 来源，生产必须使用 HTTPS。
 - 注销、过期或设备被吊销按[鉴权要求](auth.md)停止访问和实时连接。前端取消旧会话未发任务，忽略旧响应并清除旧账号画面；发出的请求可能已提交。重登或恢复先查询服务端确认新身份与 epoch，尚未确定结果的写入只能按原会话和 epoch 核对。
 
 ## 3. 浏览器专用 API
 
-路径以下均以 `/web-api` 为根。接口字段遵守实例账号隔离、既有 wire 类型和[标准错误格式](error-codes.md)。账号由服务端会话推导，资源 ID 与游标无法变更账号。
+路径以下均以 `/web-api` 为根。接口字段遵守实例账号隔离、既有 wire 类型和[标准错误格式](error-codes.md)。账号由服务端会话推导，资源 ID 与游标无法变更账号。完整路径、方法和 wire 格式见 [Web OpenAPI](web-openapi.yaml)。
 
 | 方法与路径 | 行为 |
 | --- | --- |
@@ -28,10 +28,11 @@
 | `GET /session`、`POST /logout` | 读取当前会话及其绑定，缺会话给结构化 401；注销成功返回 204 |
 | `GET /notes?deleted=false\|true\|all&query=&limit=&cursor=` | 从当前权威笔记分页列出或搜索，返回 `{notes, next_cursor}`；`next_cursor` 为不透明字符串或 `null` |
 | `GET /notes/{uuid}` | 返回该账号的权威 Note；正文传输限制与原契约一致；不存在、跨账号和已彻底删除统一 404 |
-| `POST /notes/undo` | 对普通删除回执中的同一笔记及确切删除 `rev` 执行严格恢复；逐项检查，版本变化时失败且不生成副本 |
+| `POST /notes/set-deleted` | 逐项使用 Push 的请求和回执形状。要求当前权威 `rev` 与正文完全相符并改变删除状态，否则返回逐项错误 `WEB_NOTE_CHANGED`，不生成冲突副本。同操作标识的有效重试复用已有回执。普通删除撤销使用原操作回执中的确切 `rev` 提交逆操作 |
+| `GET /export` | 从账号权威当前快照下载 ZIP。`deleted=false/true/all` 指定范围，或使用至多 100 个不同 `note_id` 选择明确范围，两者互斥。附件导出可选 `attachments=complete/text`，省略则采用协议 ZIP v1 |
 | `/v1/...` | 显式选择的设备状态、同步写入、彻底删除、实时通知、附件、分享与导出接口；兼容既有请求体、协议/epoch 请求头和响应语义，改由 Web 会话验证 |
 
-列表最小字段为 `id/title/snippet/segments/deleted/rev/seq/created_at/updated_at/conflict`。限制查询与分页大小，页序使用服务端字段与稳定 ID 次序，游标绑定账号、查询条件及恢复 epoch。分页期间发生变更时可重取并合并去重；不能把分页游标用作同步 cursor。搜索不得把查询当作 SQL 或 FTS 运算符。导出只使用账号授权范围内的服务端当前快照或用户明确选定的笔记。
+列表字段为 `id/title/title_segments/snippet/segments/hit_count/deleted/rev/seq/created_at/updated_at/conflict`，片段由 `text/hit` 组成。每页 1 至 100 条，默认 50。查询最多 128 个 Unicode 字符，按字面子串及 ASCII 大小写不敏感匹配，搜索预算耗尽明确报错。结果先按相关性排序，再按服务端 `seq` 倒序和 ID 升序排序；无查询时仅使用后两项。游标绑定会话、账号、查询条件及恢复 epoch。分页期间发生变更时可重取并合并去重，Web 分页游标与同步 cursor 互不通用。
 
 ## 4. 保存、跨端更新和浏览器恢复
 

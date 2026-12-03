@@ -1,0 +1,209 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  account,
+  authenticate,
+  operation,
+  send,
+  status,
+  testContextOptions,
+  writeHeaders,
+  type Session,
+} from './support';
+
+async function loginUI(page: Page) {
+  await page.goto('/app/');
+  const user = account();
+  await page.getByTestId('auth-user').fill(user.username);
+  await page.getByTestId('auth-password').fill(user.password);
+  await page.getByTestId('auth-submit').click();
+  await expect(page.getByTestId('new-note')).toBeVisible();
+}
+
+function nextSave(page: Page, text: string) {
+  return page.waitForResponse((response) => {
+    const request = response.request();
+    if (new URL(response.url()).pathname !== '/web-api/v1/sync/push' || request.method() !== 'POST')
+      return false;
+    const submitted = request.postDataJSON() as { ops: { content: string }[] };
+    return submitted.ops.some(({ content }) => content === text);
+  });
+}
+
+test('signs in, saves Markdown and previews tasks without loading external images', async ({
+  page,
+}) => {
+  await loginUI(page);
+  await page.getByTestId('new-note').click();
+  const title = `浏览器笔记 ${randomBytes(6).toString('hex')}`;
+  const rawHTML = '<em>Trusted as text only</em>';
+  const source = `# ${title}\n\n- [ ] Verify CJK 字词\n\n${rawHTML}\n\n![External](https://image.example.invalid/never.png)`;
+  let externalAttempt = false;
+  await page.route('https://image.example.invalid/**', async (route) => {
+    externalAttempt = true;
+    await route.abort();
+  });
+
+  const saved = nextSave(page, source);
+  await page.getByTestId('editor-source').locator('.cm-content').fill(source);
+  const response = await saved;
+  expect(response.status()).toBe(200);
+  expect((await response.json()).results[0].status).toBe('accepted');
+  await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+
+  await page.getByTestId('preview-mode').click();
+  const preview = page.getByTestId('note-preview');
+  await expect(preview.getByRole('heading', { name: title })).toBeVisible();
+  await expect(preview.getByText(rawHTML, { exact: true })).toBeVisible();
+  await expect(preview.locator('em')).toHaveCount(0);
+  await expect(preview.locator('img[src*="image.example.invalid"]')).toHaveCount(0);
+  expect(externalAttempt).toBe(false);
+
+  const task = preview.getByRole('checkbox');
+  await expect(task).not.toBeChecked();
+  const completed = nextSave(page, source.replace('- [ ]', '- [x]'));
+  await task.click();
+  const changed = await completed;
+  expect((await changed.json()).results[0].status).toBe('accepted');
+  await expect(task).toBeChecked();
+});
+
+test('searches account text and moves a note to and from trash', async ({ context, page }) => {
+  const signal = `e2e${randomBytes(7).toString('hex')}`;
+  const title = `笔记功能验收 ${signal}`;
+  const session = await authenticate(context);
+  const [result] = await send(context.request, session, [
+    operation(randomUUID(), '0', `# ${title}\n\n${signal}`),
+  ]);
+  expect(result.status).toBe('accepted');
+  await page.goto('/app/');
+  await expect(page.getByTestId('search-notes')).toBeVisible();
+  await page.getByTestId('search-notes').fill(signal);
+  const row = page.getByTestId('note-row').filter({ hasText: title });
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await page.getByTestId('note-actions').click();
+  await page.getByTestId('delete-note').click();
+  await expect(page.getByTestId('undo-delete')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.getByTestId('show-trash').click();
+  await expect(row).toBeVisible();
+  await page.getByTestId('undo-delete').click();
+  await expect(row).toHaveCount(0);
+  await page.getByTestId('show-trash').click();
+  await expect(row).toBeVisible();
+});
+
+test('lists browser devices and returns to sign-in after another device revokes this session', async ({
+  browser,
+  context,
+  page,
+}) => {
+  await loginUI(page);
+  const info = await context.request.get('/web-api/session');
+  status(info, 200);
+  const local = (await info.json()) as Session;
+  await page.getByTestId('account-settings').click();
+  await page.getByTestId('devices-tab').click();
+  await expect(page.getByTestId('device-list')).toBeVisible();
+
+  const managing = await browser.newContext(testContextOptions());
+  try {
+    const peer = await authenticate(managing);
+    status(
+      await managing.request.delete(`/web-api/v1/devices/${local.device_id}`, {
+        headers: writeHeaders(peer),
+      }),
+      204,
+    );
+    status(await context.request.get('/web-api/session'), 401);
+    await page.reload();
+    await expect(page.getByTestId('login-form')).toBeVisible();
+    await expect(page.getByTestId('new-note')).toHaveCount(0);
+  } finally {
+    await managing.close();
+  }
+});
+
+test('imports one UTF-8 Markdown file and downloads its exact source', async ({ page }) => {
+  await loginUI(page);
+  const source = `# 导入 ${randomBytes(6).toString('hex')}\n\nMarkdown 文本 📝\n`;
+  const saved = nextSave(page, source);
+  await page.getByTestId('import-file').setInputFiles({
+    name: 'synthetic.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(source),
+  });
+  expect((await (await saved).json()).results[0].status).toBe('accepted');
+  await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+  await page.getByTestId('note-actions').click();
+  const downloading = page.waitForEvent('download');
+  await page.getByTestId('export-note').click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/\.md$/);
+  expect(await readFile(await download.path(), 'utf8')).toBe(source);
+});
+
+test('keeps an unconfirmed account draft across refresh and replays the same operation', async ({
+  page,
+}) => {
+  await loginUI(page);
+  await page.getByTestId('new-note').click();
+  const source = `# 未确认 ${randomBytes(6).toString('hex')}\n\n能够恢复`;
+  let originalBody = '';
+  const pushPath = '**/web-api/v1/sync/push';
+  await page.route(pushPath, async (route) => {
+    originalBody = route.request().postData() ?? '';
+    await route.abort();
+  });
+  await page.getByTestId('editor-source').locator('.cm-content').fill(source);
+  await expect(page.getByTestId('save-status')).toHaveText(/Save failed|保存失败/i);
+  expect(originalBody.length).toBeGreaterThan(0);
+  await page.unroute(pushPath);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.reload();
+  await page.getByTestId('view-drafts').click();
+  await page.getByRole('button', { name: /Open draft|打开恢复稿/ }).click();
+  const confirmed = nextSave(page, source);
+  await page.getByTestId('editor-source').locator('.cm-content').press('Control+s');
+  const response = await confirmed;
+  expect(response.request().postData()).toBe(originalBody);
+  expect((await response.json()).results[0].status).toBe('accepted');
+});
+
+test('uploads a selected picture, previews it privately and exports a single-note ZIP', async ({
+  page,
+}) => {
+  test.skip(
+    process.env.DJHX_WEB_TEST_EXPECT_SHARING !== '1',
+    'Enable attachments in the isolated harness',
+  );
+  await loginUI(page);
+  await page.getByTestId('new-note').click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByTestId('attach-image').click();
+  const uploading = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' && response.url().includes('/attachments/sha256/'),
+  );
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQTlrzHwAELgI5+NDgWAAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  await (await chooser).setFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: image });
+  expect([200, 201]).toContain((await uploading).status());
+  await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+  await page.getByTestId('preview-mode').click();
+  const previews = page.getByTestId('note-preview').locator('img.attachment-image-content');
+  await expect(previews).toHaveCount(1);
+  await expect
+    .poll(() => previews.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBe(1);
+  await page.getByTestId('note-actions').click();
+  const downloading = page.waitForEvent('download');
+  await page.getByTestId('export-note').click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+  expect((await readFile(await download.path())).subarray(0, 2).toString()).toBe('PK');
+});

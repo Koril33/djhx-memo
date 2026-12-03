@@ -756,6 +756,7 @@ struct Service {
     url: String,
     port: u16,
     child: Option<Child>,
+    web_enabled: bool,
 }
 impl Service {
     fn new() -> Self {
@@ -776,6 +777,7 @@ impl Service {
             url: format!("http://127.0.0.1:{port}"),
             port,
             child: None,
+            web_enabled: false,
         };
         service.start();
         service
@@ -847,6 +849,9 @@ impl Service {
                 .arg(self.root.0.join("attachments"))
                 .args(["--attachments-users", users, "--attachments-uploads"]);
         }
+        if self.web_enabled {
+            child.arg("--web-origin").arg(&self.url);
+        }
         let child = child.spawn().unwrap();
         self.child = Some(child);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -890,6 +895,82 @@ impl Drop for Service {
         self.stop();
     }
 }
+
+#[test]
+#[ignore = "requires DJHX_SERVER_BIN; exercises the actual browser API and Rust core"]
+fn browser_and_core_edit_the_same_account() {
+    let mut service = Service::new();
+    service.stop();
+    service.web_enabled = true;
+    service.start();
+    let native = Client::new();
+    native.register(&service, "web_core_fixture", &service.url);
+    let native_note = native.create("# Rust core\n\n初始内容");
+    let note_id = native_note["id"].as_str().unwrap();
+    native.sync();
+
+    let http = reqwest::blocking::Client::new();
+    let login = http
+        .post(format!("{}/web-api/login", service.url))
+        .header("Origin", &service.url)
+        .json(&json!({
+            "username":"web_core_fixture", "password":"integration fixture password",
+            "device_name":"Browser fixture", "device_id":uid(),
+        }))
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let cookie = login.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let session: Value = login.json().unwrap();
+    assert!(session.get("token").is_none());
+    let tag = session["session_tag"].as_str().unwrap();
+    let read = || -> Value {
+        http.get(format!("{}/web-api/notes/{note_id}", service.url))
+            .header("Cookie", &cookie)
+            .header("X-Memo-Web-Session", tag)
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .unwrap()
+    };
+    let write =
+        |rev: &Value, source: &str| -> Value {
+            http.post(format!("{}/web-api/v1/sync/push", service.url))
+            .header("Cookie", &cookie).header("Origin", &service.url)
+            .header("X-Memo-Web-Session", tag).header("X-Memo-Protocol", "2")
+            .json(&json!({"epoch":session["epoch"], "ops":[{
+                "op_id":uid(), "note_id":note_id, "base_rev":rev, "content":source, "deleted":false,
+            }]}))
+            .send().unwrap().error_for_status().unwrap().json().unwrap()
+        };
+    let seen = read();
+    assert_eq!(seen["content"], "# Rust core\n\n初始内容");
+    let accepted = write(&seen["rev"], "# Browser\n\n已提交");
+    assert_eq!(accepted["results"][0]["status"], "accepted");
+    native.sync();
+    assert_eq!(native.get(note_id)["content"], "# Browser\n\n已提交");
+    native.save(note_id, "# Rust core\n\n另一端的版本");
+    native.sync();
+
+    let concurrent = write(&accepted["results"][0]["rev"], "# Browser\n\n并发草稿");
+    assert_eq!(concurrent["results"][0]["status"], "conflict");
+    assert_eq!(read()["content"], "# Rust core\n\n另一端的版本");
+    native.sync();
+    let copy_id = concurrent["results"][0]["conflict_note_id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(native.get(copy_id)["content"], "# Browser\n\n并发草稿");
+}
+
 struct Client {
     root: Temporary,
     credentials: Credentials,

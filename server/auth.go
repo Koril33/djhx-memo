@@ -62,6 +62,7 @@ type authRequest struct {
 	DeviceID   string `json:"device_id"`
 	DeviceName string `json:"device_name"`
 	InviteCode string `json:"invite_code,omitempty"`
+	web        bool
 }
 
 func validAuth(a authRequest, register bool) bool {
@@ -84,10 +85,14 @@ func validIdentity(ctx context.Context, q querier, a identity, now string) error
 	return nil
 }
 func (s *Store) authenticate(ctx context.Context, token string) (identity, error) {
-	var a identity
 	if len(token) != 43 {
-		return a, apiError("AUTH_REQUIRED")
+		return identity{}, apiError("AUTH_REQUIRED")
 	}
+	return s.authenticateDevice(ctx, token)
+}
+
+func (s *Store) authenticateDevice(ctx context.Context, token string) (identity, error) {
+	var a identity
 	a.TokenHash = hash(token)
 	e := s.db.QueryRowContext(ctx, "SELECT user_id,id,name FROM devices WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?", a.TokenHash, stamp(s.now())).Scan(&a.UserID, &a.DeviceID, &a.Name)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -100,10 +105,19 @@ func (s *Store) authenticate(ctx context.Context, token string) (identity, error
 	_, e = s.db.ExecContext(ctx, "UPDATE devices SET last_seen_at=? WHERE id=? AND user_id=? AND token_hash=? AND revoked_at IS NULL AND (last_seen_at IS NULL OR last_seen_at<?)", stamp(s.now()), a.DeviceID, a.UserID, a.TokenHash, stamp(s.now().Add(-time.Minute)))
 	return a, e
 }
+
+func deviceToken(web bool) string {
+	token := randomToken()
+	if web {
+		return webCredentialPrefix + token
+	}
+	return token
+}
+
 func (s *Store) register(ctx context.Context, a authRequest, epoch string) (Session, error) {
 	var session Session
 	phc := passwordHash(a.Password)
-	token := randomToken()
+	token := deviceToken(a.web)
 	now := stamp(s.now())
 	expires := stamp(s.now().Add(90 * 24 * time.Hour))
 	userID := uuid()
@@ -170,7 +184,7 @@ func (s *Store) login(ctx context.Context, a authRequest, epoch, dummyHash strin
 	if !found || !ok {
 		return session, apiError("AUTH_INVALID_CREDENTIALS")
 	}
-	token := randomToken()
+	token := deviceToken(a.web)
 	now := stamp(s.now())
 	expires := stamp(s.now().Add(90 * 24 * time.Hour))
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -253,26 +267,28 @@ func (s *Store) ResetPassword(ctx context.Context, username, password string) er
 	return tx.Commit()
 }
 func (s *Store) revoke(ctx context.Context, a identity, id string) error {
+	_, err := s.revokeCredential(ctx, a, id)
+	return err
+}
+
+func (s *Store) revokeCredential(ctx context.Context, a identity, id string) (string, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer func() { _ = tx.Rollback() }()
 	// Authentication can precede a concurrent login. Recheck the captured
 	// actor token in the same transaction as the revocation, including logout.
 	if e = validIdentity(ctx, tx, a, stamp(s.now())); e != nil {
-		return e
+		return "", e
 	}
-	r, e := tx.ExecContext(ctx, "UPDATE devices SET revoked_at=COALESCE(revoked_at,?) WHERE user_id=? AND id=?", stamp(s.now()), a.UserID, id)
+	var token string
+	e = tx.QueryRowContext(ctx, "UPDATE devices SET revoked_at=COALESCE(revoked_at,?) WHERE user_id=? AND id=? RETURNING token_hash", stamp(s.now()), a.UserID, id).Scan(&token)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", apiError("NOT_FOUND")
+	}
 	if e != nil {
-		return e
+		return "", e
 	}
-	n, e := r.RowsAffected()
-	if e != nil {
-		return e
-	}
-	if n == 0 {
-		return apiError("NOT_FOUND")
-	}
-	return tx.Commit()
+	return token, tx.Commit()
 }

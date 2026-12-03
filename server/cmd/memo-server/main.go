@@ -45,6 +45,8 @@ func run(args []string) error {
 	epochFile := flags.String("epoch-file", "./runtime/epoch", "independent epoch metadata path")
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	devHTTP := flags.Bool("dev-http", false, "explicitly permit development HTTP")
+	webOrigin := flags.String("web-origin", "", "same-origin HTTPS browser address (empty disables Web)")
+	webDir := flags.String("web-dir", "", "built Web assets directory for /app/")
 	proxies := flags.String("trusted-proxies", "127.0.0.1/32,::1/128", "comma-separated trusted proxy CIDRs (empty disables forwarding)")
 	registrationDisabled := flags.Bool("registration-disabled", false, "disable invitation registration")
 	loginFailures := flags.Int("login-failures", 5, "failed login threshold per IP/account per 15 minutes")
@@ -70,6 +72,9 @@ func run(args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if command != "serve" && (*webOrigin != "" || *webDir != "") {
+		return errors.New("Web options are only accepted by serve")
 	}
 	ctx := context.Background()
 	attachmentServing := command == "serve" && *attachmentRoot != ""
@@ -228,6 +233,7 @@ func run(args []string) error {
 			BootstrapUsers: pilot, ShareOrigin: *shareOrigin, ShareTextOnly: *shareTextOnly, ShareUsers: sharePilot,
 			AttachmentsDir: *attachmentRoot, AttachmentsUsers: attachmentPilot,
 			AttachmentsUploadsEnabled: *attachmentUploads,
+			WebOrigin:                 *webOrigin, WebDir: *webDir,
 		})
 		if e != nil {
 			return e

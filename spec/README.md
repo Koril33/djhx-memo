@@ -4,7 +4,7 @@
 
 | 文档 | 定义内容 |
 |---|---|
-| [web-client.md](web-client.md) | Web 专项首版开发目标：同源账号登录、权威笔记读取与写入、浏览器交互和验收 |
+| [web-client.md](web-client.md) / [web-openapi.yaml](web-openapi.yaml) | Web 专项首版：同源账号登录、权威笔记读写、浏览器交互和验收 |
 | [client-0.2.12.md](client-0.2.12.md) | **候选分支已实现，仍在三端验收**：Android 图文排版、剪贴板插图、带图分享与空间设置改版 |
 | [attachment-auto-gc.md](attachment-auto-gc.md) | 云图片离线无人值守回收：连续观察、成套备份、实例绑定与按代次删除 |
 | [client-0.2.11.md](client-0.2.11.md) | 账号图片容量界面、显式全账号功能范围与生产上传放行边界 |

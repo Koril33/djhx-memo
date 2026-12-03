@@ -39,6 +39,14 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 `share-count` 可用 `--share-user`、`--share-note` 缩小范围，只输出计数。 `share-revoke` 必须指定 `--share-user` 或 `--share-all`，停用范围的链接也可撤销。 `share-clean` 每次清除最多 256 条无效凭据，不清除当前状态版本、签发摘要或任何笔记。命令均使用与服务相同的 `--db` 和 `--epoch-file`。
 
+### Web 账号客户端
+
+默认关闭。先按 [Web 构建说明](../web/README.md)生成静态文件，将 `web/dist/` 复制到服务账号可读的发布目录。在已有 `serve` 参数上追加 `--web-origin https://notes.example.test --web-dir /opt/djhx-memo/web`，`--web-origin` 必须与用户实际访问的 HTTPS 来源完全一致。若选择非默认端口，代理需保留原始 Host 与端口。
+
+在该来源的 HTTPS server block 纳入 [Web 代理样例](deploy/nginx-web.locations.conf)，按本机配置匹配 upstream 端口。`/app/` 和 `/web-api/` 转发到同一 Go 实例。保留既有 `/v1`、`/s/` 与下载路由。验证会话、刷新、图片上传实际分帧及 SSE；禁用 `/web-api/` 的代理缓存和访问日志，公网 HTTP 入口按部署策略跳转 HTTPS。部署时只发布构建产物，对应许可证随 `/app/THIRD_PARTY_NPM_NOTICES.txt` 提供。
+
+自建服务可单独启用 Web，使用同一账号库与设备管理。移除 Web 参数及代理入口即可关闭 Web，原生 API 与数据保留。Web 行为及验收见 [Web 首版契约](../spec/web-client.md) 和 [开发计划](../docs/web-client-development.md)。
+
 ## 管理入口
 
 所有命令均显式使用同一 `--db`、`--epoch-file`（默认分别为 `./data/memo.db`、`./runtime/epoch`），从部署账号执行：

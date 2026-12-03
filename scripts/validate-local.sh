@@ -34,8 +34,14 @@ case "${1:-help}" in
     cd android
     ./gradlew --no-daemon detekt lintDebug testDebugUnitTest assembleDebug assembleRelease
     ;;
+  web)
+    cd web
+    npm run check
+    npm test
+    npm run build
+    ;;
   *)
-    printf '%s\n' '用法：bash scripts/validate-local.sh core|server|integration|desktop|android' 'Android JNI 先执行 android/scripts/build-native.sh；仪器测试另见 android/README.md。'
+    printf '%s\n' '用法：bash scripts/validate-local.sh core|server|integration|desktop|android|web' 'Android JNI 与 Web 浏览器端到端测试见各模块 README。'
     exit 2
     ;;
 esac

@@ -256,10 +256,17 @@ func resultErr(id *string, err *APIError) Result {
 	return Result{OpID: id, Status: "error", Error: err}
 }
 func (s *Store) push(ctx context.Context, a identity, o Operation) (Result, bool, error) {
+	return s.pushWithPolicy(ctx, a, o, false)
+}
+
+func (s *Store) pushWithPolicy(ctx context.Context, a identity, o Operation, strict bool) (Result, bool, error) {
 	id := o.OpID
 	result := Result{OpID: &id}
 	raw, _ := json.Marshal(o)
 	fingerprint := hash(string(raw))
+	if strict {
+		fingerprint = hash("web:set-deleted:" + string(raw))
+	}
 	refs := parseAttachmentReferences(o.Content)
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -288,6 +295,9 @@ func (s *Store) push(ctx context.Context, a identity, o Operation) (Result, bool
 		return result, false, e
 	}
 	base, _ := counter(o.BaseRev)
+	if strict && (!exists || n.Purged || n.Rev != o.BaseRev || n.Deleted == o.Deleted || n.Content != o.Content) {
+		return resultErr(&id, apiError("WEB_NOTE_CHANGED")), false, nil
+	}
 	if exists && n.Purged {
 		return resultErr(&id, apiError("NOTE_PURGED")), false, nil
 	}
