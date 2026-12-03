@@ -43,8 +43,9 @@ export class EditorSession {
     return this.note ? '已保存到本机' : '空白草稿';
   }
 
-  async open(note: Note | null): Promise<void> {
+  async open(note: Note | null, current: () => boolean = () => true): Promise<boolean> {
     await this.flush();
+    if (!current()) return false;
     this.note = note;
     this.content = note?.content ?? '';
     this.committed = this.content;
@@ -52,6 +53,7 @@ export class EditorSession {
     this.error = null;
     this.generationConflict = false;
     this.changed();
+    return true;
   }
 
   /** Adopt a native image transaction after the current editor has flushed. */

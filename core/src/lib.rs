@@ -559,6 +559,19 @@ impl Engine {
         if action == "devices" {
             return Ok(self.api(&profile, "GET", "/v1/devices", None)?["devices"].clone());
         }
+        if action == "forget_device" {
+            let target = text(request, "id")?;
+            if !valid_id(&target) {
+                return Err(AppError::new("INVALID_REQUEST", "设备标识无效"));
+            }
+            self.api(
+                &profile,
+                "DELETE",
+                &format!("/v1/devices/{target}/record"),
+                None,
+            )?;
+            return Ok(json!({"forgotten":true}));
+        }
         if action == "revoke_device" {
             let target = text(request, "id")?;
             if !valid_id(&target) {

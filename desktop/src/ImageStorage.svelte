@@ -13,7 +13,8 @@
         cloud: { stored_bytes: number; quota_bytes: number; uploads_enabled: boolean } | null;
       };
   let revision = 0;
-  function load(id: string, isLocal: boolean, _revision: number) {
+  function load(id: string, isLocal: boolean, revision: number) {
+    void revision; // Keep explicit reactive invalidation after deleting local images.
     return call<Usage>({
       action: isLocal ? 'local_image_usage' : 'attachment_usage',
       profile_id: id,

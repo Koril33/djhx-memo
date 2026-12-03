@@ -207,7 +207,7 @@ func httpStatus(code string) int {
 		return 403
 	case "NOT_FOUND":
 		return 404
-	case "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE",
+	case "DEVICE_NOT_REVOKED", "DEVICE_ID_UNAVAILABLE", "USERNAME_TAKEN", "OP_ID_REUSED", "CURSOR_INVALID", "SYNC_EPOCH_MISMATCH", "PURGE_CONFLICT", "NOTE_PURGED", "BOOTSTRAP_TOO_LARGE",
 		"SHARE_NOTE_UNAVAILABLE", "SHARE_STATE_CHANGED", "SHARE_LIMIT_REACHED":
 		return 409
 	case "BOOTSTRAP_EXPIRED":
@@ -322,6 +322,19 @@ func (s *Server) serveAuthenticated(w http.ResponseWriter, r *http.Request, a id
 	case r.URL.Path == "/v1/devices" && r.Method == http.MethodGet:
 		s.devices(w, r, a)
 		return
+	case strings.HasPrefix(r.URL.Path, "/v1/devices/") && strings.HasSuffix(r.URL.Path, "/record") && r.Method == http.MethodDelete:
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/devices/"), "/record")
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.URL.RawQuery != "" {
+			e = apiError("INVALID_REQUEST")
+		} else if !uuidPattern.MatchString(id) {
+			e = apiError("NOT_FOUND")
+		} else {
+			e = s.store.forgetDeviceRecord(r.Context(), a, id)
+		}
+		if e == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	case strings.HasPrefix(r.URL.Path, "/v1/devices/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(r.URL.Path, "/v1/devices/")
 		var token string
@@ -616,8 +629,9 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request, a identity) {
 		ExpiresAt  string  `json:"expires_at"`
 		RevokedAt  *string `json:"revoked_at"`
 		Current    bool    `json:"current"`
+		CanRemove  bool    `json:"can_remove"`
 	}
-	rows, e := s.store.db.QueryContext(r.Context(), "SELECT id,name,created_at,last_seen_at,expires_at,revoked_at FROM devices WHERE user_id=? ORDER BY created_at,id", a.UserID)
+	rows, e := s.store.db.QueryContext(r.Context(), "SELECT id,name,created_at,last_seen_at,expires_at,revoked_at FROM devices WHERE user_id=? AND hidden_at IS NULL ORDER BY created_at,id", a.UserID)
 	if e != nil {
 		writeError(w, r, e)
 		return
@@ -629,6 +643,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request, a identity) {
 			break
 		}
 		d.Current = d.ID == a.DeviceID
+		d.CanRemove = d.RevokedAt != nil
 		list = append(list, d)
 	}
 	if e == nil {

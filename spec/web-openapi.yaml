@@ -162,6 +162,20 @@ paths:
       responses:
         "200": { $ref: "openapi.yaml#/paths/~1v1~1devices/get/responses/200" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/devices/{id}/record:
+    delete:
+      summary: 移除已吊销设备记录；保留设备身份和本地笔记
+      operationId: webForgetDeviceRecord
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "204": {description: 已移除；重复成功}
+        "401": {description: 会话失效}
+        "404": {description: 不存在或跨账号}
+        "409": {description: DEVICE_NOT_REVOKED}
   /v1/devices/{id}:
     delete:
       operationId: webRevokeDevice

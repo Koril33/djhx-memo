@@ -131,3 +131,7 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 `UpdateService`新增`set_download_source(source)`、`manual_download_url()`，字段/错误见[core API](core-api.md#022-更新传输入口)。Android直接从后台调用UniFFI，更新偏好等待跨设置页生命周期保持；笔记JSON桥接无新action。
 
 Tauri `update_invoke`新增固定意图`source`（字段`downloadSource`只为memo/github）、`download_page`（Linux最新入口）、`release_page`（固定GitHub发布页）。不接受UI传URL或路径；浏览器打开失败为`UPDATE_BROWSER`。Windows安装仍走已有保存/IME/outbox屏障，Linux浏览器操作不进入安装屏障。
+
+## 已吊销设备记录移除
+
+`forget_device` 输入 `{action:"forget_device",profile_id,id}`，成功 `{forgotten:true}`；仅当前账号空间可调用，UUID非法为 INVALID_REQUEST；服务端 DEVICE_NOT_REVOKED/NOT_FOUND/AUTH_REQUIRED 如实返回，不因移除记录清其他本地空间或凭据。设备数组可选 `can_remove:boolean`，旧服务缺字段表示不提供入口。

@@ -99,6 +99,8 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         private set
     var revokeError by mutableStateOf(false)
         private set
+    var forgetError by mutableStateOf<Int?>(null)
+        private set
     var selecting by mutableStateOf(false)
         private set
     var selection by mutableStateOf(emptySet<String>())
@@ -538,6 +540,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     private var editorProfileId = "local"
     private val observedRedirects = mutableMapOf<String, String>()
     private var devicesSession = 0L
+    internal val deviceSession: Long get() = devicesSession
     private var devicesJob: Job? = null
     private var largeNoteNotified = false
     private var pendingExport: JSONObject? = null
@@ -1146,7 +1149,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         devicesJob?.cancel()
         devicesJob = viewModelScope.launch {
             try {
-                val found = gateway.array("devices").objects()
+                val found = gateway.array("devices", "profile_id" to profile).objects()
                 if (request != devicesSession || profile != currentProfileId()) return@launch
                 devices = found
                 devicesLoading = false
@@ -1164,19 +1167,72 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         }
     }
 
+    private suspend fun refreshDevicesAfterAction(profile: String, session: Long) {
+        try {
+            val refreshed = gateway.array("devices", "profile_id" to profile).objects()
+            if (session == devicesSession && profile == currentProfileId()) devices = refreshed
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (session == devicesSession && profile == currentProfileId()) devicesStale = true
+        }
+    }
+
+    /** 删除已吊销记录，仅影响设备区域；旧列表和旧会话的回执不得复活该行。 */
+    fun forgetDevice(id: String) {
+        val target = devices.find { it.optString("id") == id } ?: return
+        if (revoking || !target.optBoolean("can_remove") || target.isNull("revoked_at")) return
+        val profile = currentProfileId()
+        val session = ++devicesSession
+        devicesJob?.cancel()
+        devicesLoading = false
+        devicesRefreshing = false
+        revoking = true
+        forgetError = null
+        viewModelScope.launch {
+            try {
+                gateway.call("forget_device", "profile_id" to profile, "id" to id)
+                if (session != devicesSession || profile != currentProfileId()) return@launch
+                devices = devices.filterNot { it.optString("id") == id }
+                actionNotice = UiText(R.string.forget_device_done)
+                refreshDevicesAfterAction(profile, session)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: CoreFailure) {
+                if (session != devicesSession || profile != currentProfileId()) return@launch
+                forgetError = if (error.code == "DEVICE_NOT_REVOKED") R.string.device_not_revoked else R.string.forget_device_failed
+                if (error.code == "DEVICE_NOT_REVOKED") refreshDevicesAfterAction(profile, session)
+            } catch (_: Exception) {
+                if (session == devicesSession && profile == currentProfileId()) forgetError = R.string.forget_device_failed
+            } finally {
+                if (session == devicesSession) revoking = false
+            }
+        }
+    }
+
     /** 吊销保留确认对话框与局部互斥；收到服务端成功回执前不显示完成，失败行内提示。 */
     fun revokeDevice(id: String) {
         if (revoking) return
         val profile = currentProfileId()
-        val session = devicesSession
+        val session = ++devicesSession
+        devicesJob?.cancel()
+        devicesLoading = false
+        devicesRefreshing = false
         revoking = true
         revokeError = false
         viewModelScope.launch {
             try {
-                gateway.call("revoke_device", "id" to id)
+                gateway.call("revoke_device", "profile_id" to profile, "id" to id)
                 if (session != devicesSession || profile != currentProfileId()) return@launch
-                devices = runCatching { gateway.array("devices").objects() }.getOrDefault(emptyList())
                 actionNotice = UiText(R.string.revoke_success)
+                try {
+                    val refreshed = gateway.array("devices", "profile_id" to profile).objects()
+                    if (session == devicesSession && profile == currentProfileId()) devices = refreshed
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (session == devicesSession && profile == currentProfileId()) devicesStale = true
+                }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1200,6 +1256,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         devicesStale = false
         revoking = false
         revokeError = false
+        forgetError = null
     }
 
     suspend fun export(allFrom: String? = null): JSONObject? {

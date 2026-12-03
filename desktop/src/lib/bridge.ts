@@ -18,6 +18,7 @@ export function decodeCore<T>(raw: string): T {
 }
 const errorKeys: Record<string, MessageKey> = {
   IME_COMPOSING: 'finishComposition',
+  DEVICE_NOT_REVOKED: 'deviceNotRevoked',
   ATTACHMENT_UNSUPPORTED_FORMAT: 'attachmentFormat',
   ATTACHMENT_ANIMATED_UNSUPPORTED: 'attachmentFormat',
   ATTACHMENT_DECODE_FAILED: 'attachmentReadFailed',

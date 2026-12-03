@@ -71,6 +71,7 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
     }
     var importSource by remember { mutableStateOf<JSONObject?>(null) }
     var revoke by remember { mutableStateOf<JSONObject?>(null) }
+    var forget by remember { mutableStateOf<JSONObject?>(null) }
     var deviceDetails by remember { mutableStateOf<JSONObject?>(null) }
     val profiles = model.state.optJSONArray("profiles")?.objects().orEmpty()
     LaunchedEffect(profileId) {
@@ -283,6 +284,9 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                         )
                                     }
                                 }
+                                model.forgetError?.let { error ->
+                                    item { DevicesErrorRow(error, model::loadDevices) }
+                                }
                                 if (needsAuth) {
                                     // 凭据失效在设备区域内提供重新登录入口，云状态如实反映，保留本地笔记。
                                     item {
@@ -325,7 +329,12 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                                         entry,
                                                         model.revoking,
                                                         { deviceDetails = entry },
-                                                        { revoke = entry }
+                                                        { revoke = entry },
+                                                        {
+                                                            forget = JSONObject(entry.toString())
+                                                                .put("confirm_profile", profileId)
+                                                                .put("confirm_session", model.deviceSession)
+                                                        }
                                                     )
                                                 }
                                             }
@@ -398,6 +407,24 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                     onClick = { importSource = null }
                 ) { Text(stringResource(R.string.skip_import)) }
             }
+        )
+    }
+    forget?.let { entry ->
+        MemoAlertDialog(
+            onDismissRequest = { forget = null },
+            title = { Text(stringResource(R.string.forget_device)) },
+            text = { Text(stringResource(R.string.forget_device_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    forget = null
+                    if (profileId == entry.optString("confirm_profile") && model.deviceSession == entry.optLong("confirm_session")) {
+                        model.forgetDevice(
+                            entry.getString("id")
+                        )
+                    }
+                }) { Text(stringResource(R.string.forget_device)) }
+            },
+            dismissButton = { TextButton(onClick = { forget = null }) { Text(stringResource(R.string.cancel)) } }
         )
     }
     revoke?.let { entry ->
@@ -634,7 +661,8 @@ private fun DeviceEntryRow(
     entry: JSONObject,
     revoking: Boolean,
     onDetails: () -> Unit,
-    onRevoke: () -> Unit
+    onRevoke: () -> Unit,
+    onForget: () -> Unit
 ) {
     val name = entry.optString("name").ifEmpty { stringResource(R.string.device) } +
         if (entry.optBoolean("current")) stringResource(R.string.current_device) else ""
@@ -656,6 +684,14 @@ private fun DeviceEntryRow(
             ),
             !revoking && entry.isNull("revoked_at")
         ) { onRevoke() }
+        if (!entry.isNull("revoked_at") && entry.optBoolean("can_remove")) {
+            MemoIconButton(
+                R.drawable.ic_ui_trash_2,
+                stringResource(R.string.forget_device),
+                !revoking,
+                onClick = onForget
+            )
+        }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }

@@ -16,6 +16,121 @@ fn uid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// Shared DR scenarios exercise the real bridge without losing a pending local edit.
+#[test]
+#[ignore = "requires DJHX_SERVER_BIN or an isolated DJHX_DEVICE_TEST_URL and two invitations"]
+fn device_record_removal_shared_scenarios() {
+    let service = std::env::var("DJHX_DEVICE_TEST_URL")
+        .is_err()
+        .then(Service::new);
+    let url = service
+        .as_ref()
+        .map(|s| s.url.clone())
+        .unwrap_or_else(|| std::env::var("DJHX_DEVICE_TEST_URL").unwrap());
+    let invite = |key: &str| {
+        service
+            .as_ref()
+            .map(Service::invitation)
+            .unwrap_or_else(|| std::env::var(key).expect("isolated device fixture invitation"))
+    };
+    let owner = format!("records_{}", &uid()[..8]);
+    let other = format!("other_{}", &uid()[..8]);
+    let a = Client::new();
+    let b = Client::new();
+    let c = Client::new();
+    for (client, username, key) in [
+        (&a, &owner, "DJHX_DEVICE_TEST_INVITE_A"),
+        (&c, &other, "DJHX_DEVICE_TEST_INVITE_B"),
+    ] {
+        call(
+            &client.app,
+            json!({"action":"register","server_url":url,"username":username,
+            "password":"integration fixture password","device_name":"Record integration",
+            "invite_code":invite(key)}),
+        );
+    }
+    a.sync();
+    c.sync();
+    b.login(&owner, &url);
+    b.sync();
+    let retained = a.create("device removal must retain this pending local edit");
+    let before = a.state()["sync"]["pending"].clone();
+    let target = b.state()["profile"]["device_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_id = c.state()["profile"]["device_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let suite: Value =
+        serde_json::from_str(include_str!("../../spec/conformance/device-removal.json")).unwrap();
+    for case in suite["cases"].as_array().unwrap() {
+        let kind = case["target"].as_str().unwrap();
+        if kind == "revoked" {
+            call(
+                &a.app,
+                json!({"action":"revoke_device","profile_id":a.profile(),"id":target}),
+            );
+        }
+        if kind == "reauthorized" {
+            b.login(&owner, &url);
+        }
+        let id = match kind {
+            "other_account" => other_id.clone(),
+            "missing" => uid(),
+            _ => target.clone(),
+        };
+        let result = envelope(
+            &a.app,
+            json!({"action":"forget_device","profile_id":a.profile(),"id":id}),
+        );
+        if case["http"] == 204 {
+            assert_eq!(result["data"]["forgotten"], true, "{}", case["id"]);
+        } else {
+            assert_eq!(result["error"]["code"], case["code"], "{}", case["id"]);
+        }
+        assert_eq!(
+            a.get(retained["id"].as_str().unwrap())["content"],
+            retained["content"]
+        );
+        assert_eq!(a.state()["sync"]["pending"], before);
+        let devices = call(&a.app, json!({"action":"devices","profile_id":a.profile()}));
+        if kind == "revoked" || kind == "hidden" {
+            assert!(
+                !devices
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["id"] == target)
+            );
+        }
+        if kind == "reauthorized" {
+            assert!(
+                devices
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["id"] == target && d["can_remove"] == false)
+            );
+        }
+    }
+    assert_eq!(
+        envelope(
+            &a.app,
+            json!({"action":"forget_device","profile_id":"local","id":target})
+        )["error"]["code"],
+        "PROFILE_CHANGED"
+    );
+    assert_eq!(
+        envelope(
+            &a.app,
+            json!({"action":"forget_device","profile_id":a.profile(),"id":"invalid"})
+        )["error"]["code"],
+        "INVALID_REQUEST"
+    );
+}
+
 /// SHARE-01/04/05/07 via the real bridge and the Go share and sync endpoints.
 #[test]
 #[ignore = "requires isolated DJHX_SERVER_BIN or DJHX_SHARE_TEST_URL and DJHX_SHARE_TEST_INVITE"]

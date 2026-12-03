@@ -129,7 +129,7 @@
             </div>
           {:else}<p>{t('shareEmpty')}</p>{/if}
           {#if target.note}<fieldset>
-              <legend>{t('shareExpires')}</legend>{#each [1, 7, 30] as days}<button
+              <legend>{t('shareExpires')}</legend>{#each [1, 7, 30] as days (days)}<button
                   aria-pressed={lifetime === days * 86400}
                   on:click={() => (lifetime = days * 86400)}>{t('shareDays', { days })}</button
                 >{/each}

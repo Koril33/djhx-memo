@@ -59,7 +59,14 @@ export interface AppState {
   event_seq: string;
   sync: SyncInfo;
   share_session?: string | null;
-  attachments?: { insert: boolean; revision: string; uploads?: number; downloads?: number; stalled?: number; local_only?: number };
+  attachments?: {
+    insert: boolean;
+    revision: string;
+    uploads?: number;
+    downloads?: number;
+    stalled?: number;
+    local_only?: number;
+  };
   credential_persistent: boolean;
   local_import_count: number;
   redirects?: Record<string, string>;
@@ -82,6 +89,7 @@ export interface Device {
   last_seen_at: string | null;
   expires_at: string;
   revoked_at: string | null;
+  can_remove?: boolean;
   current: boolean;
 }
 export interface RuntimeInfo {

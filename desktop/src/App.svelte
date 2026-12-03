@@ -16,6 +16,7 @@
   import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
   import { attachmentViewport, type ImageNode } from './lib/attachment-preview';
   import { EditorSession } from './lib/editor-session';
+  import { NoteNavigation } from './lib/note-navigation';
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
   import { locateHeadings, type Heading } from './lib/headings';
@@ -422,6 +423,7 @@
   let transitioning = false;
   let booting = true;
   let busy = false;
+  let noteNavigating = false;
   let lifecyclePending = false;
   let notice: Message | null = null;
   let failure: unknown = null;
@@ -461,6 +463,9 @@
     { platform: /Windows/i.test(navigator.userAgent) ? 'Windows' : 'Linux' },
   );
   let devices: Device[] = [];
+  let forgetting: string | null = null;
+  let forgetError: unknown = null;
+  let deviceActionEpoch = 0;
   let devicesLoading = false;
   let devicesRefreshing = false;
   let devicesError: unknown = null;
@@ -644,6 +649,7 @@
           : syncLabel
       : t('opening');
   $: readOnly =
+    (noteNavigating && !editor.composing) ||
     (busy && !editor.composing) ||
     editor.inputLocked ||
     imageInFlight ||
@@ -724,6 +730,7 @@
 
   async function run(work: () => Promise<void>): Promise<void> {
     if (busy || lifecyclePending) return;
+    noteNavigation.cancel();
     busy = true;
     failure = null;
     try {
@@ -769,6 +776,7 @@
     const next = await call<AppState>({ action: 'state' });
     if (request !== stateRequestCounter) return;
     if (state && next.profile.id !== state.profile.id) {
+      noteNavigation.cancel();
       invalidateDevices();
       if (editor.unsaved || editor.saving || editor.composing || editor.error) {
         latestState = next;
@@ -805,7 +813,7 @@
       if (editor.note?.id === source)
         pendingRedirect = { profile: next.profile.id, source, target };
     }
-    if (pendingRedirect) {
+    if (pendingRedirect && !noteNavigating) {
       const redirect = pendingRedirect;
       if (redirect.profile !== next.profile.id || editor.note?.id !== redirect.source)
         pendingRedirect = null;
@@ -841,14 +849,36 @@
       showImport = true;
     }
   }
+  const noteNavigation = new NoteNavigation({
+    prepare: () => editor.flush(),
+    read: ({ profile, id }) => call<Note>({ action: 'get', profile_id: profile, id }),
+    current: (target) =>
+      state?.profile.id === target.profile &&
+      documentKey === target.document &&
+      !busy &&
+      !lifecyclePending &&
+      !activeMismatch &&
+      !transitioning,
+    commit: async (fresh, current) => {
+      if (await editor.open(fresh, current)) {
+        pendingRedirect = null;
+        enterNote();
+        documentKey++;
+        notice = null;
+      }
+    },
+    busy: (active) => {
+      noteNavigating = active;
+    },
+    failed: (error) => {
+      failure = error;
+    },
+  });
   async function selectNote(note: Note): Promise<void> {
-    pendingRedirect = null;
-    await editor.flush();
-    const fresh = await call<Note>({ action: 'get', profile_id: state!.profile.id, id: note.id });
-    await editor.open(fresh);
-    enterNote();
-    documentKey++;
-    notice = null;
+    if (busy || lifecyclePending || transitioning || activeMismatch || !state || imageInFlight)
+      return;
+    if (editor.note?.id === note.id && !noteNavigating) return;
+    await noteNavigation.open({ profile: state.profile.id, id: note.id, document: documentKey });
   }
   async function newNote(): Promise<void> {
     if (state?.sync.bootstrap) return;
@@ -1361,6 +1391,9 @@
     }
   }
   function invalidateDevices(): void {
+    deviceActionEpoch++;
+    forgetting = null;
+    forgetError = null;
     devicesSession++;
     devices = [];
     devicesError = null;
@@ -1373,6 +1406,7 @@
   async function installUpdate(): Promise<void> {
     if (busy || lifecyclePending) throw new Error('UPDATE_BUSY');
     busy = true;
+    noteNavigation.cancel();
     lifecyclePending = true;
     try {
       await editor.finishLifecycle(() => native('install_update'));
@@ -1381,23 +1415,56 @@
       lifecyclePending = false;
     }
   }
+  async function forgetDevice(device: Device): Promise<void> {
+    if (
+      forgetting ||
+      revoking ||
+      !device.can_remove ||
+      !device.revoked_at ||
+      !state ||
+      !window.confirm(t('forgetDeviceConfirm'))
+    )
+      return;
+    const profile = state.profile.id;
+    const epoch = deviceActionEpoch;
+    const current = () => epoch === deviceActionEpoch && state?.profile.id === profile;
+    forgetting = device.id;
+    forgetError = null;
+    try {
+      await call({ action: 'forget_device', profile_id: profile, id: device.id });
+      if (!current()) return;
+      devicesSession++; // A pre-delete list response must not resurrect the row.
+      devices = devices.filter((row) => row.id !== device.id);
+      notify('forgetDeviceDone');
+      await loadDevices(true);
+    } catch (error) {
+      if (current()) {
+        forgetError = error;
+        void loadDevices(true);
+      }
+    } finally {
+      if (current()) forgetting = clearRevoking(forgetting, device.id);
+    }
+  }
   async function revoke(id: string): Promise<void> {
     if (!state?.profile || state.profile.kind !== 'account') return;
     const profileId = state.profile.id;
+    const epoch = deviceActionEpoch;
     const self = devices.find((device) => device.id === id)?.current ?? false;
     revoking = id;
     revokeError = null;
     try {
       await call({ action: 'revoke_device', profile_id: profileId, id });
+      if (epoch !== deviceActionEpoch || state?.profile.id !== profileId) return;
       void loadDevices(true);
       await refreshState(true);
       notify(self ? 'revokedAndRelogin' : 'revokedNotice');
     } catch (error) {
-      revokeError = error;
+      if (epoch === deviceActionEpoch && state?.profile.id === profileId) revokeError = error;
     } finally {
       // loadDevices() advances the shared session before this finally runs, so
       // gate on the revoke id instead of the session: only clear our own flag.
-      revoking = clearRevoking(revoking, id);
+      if (epoch === deviceActionEpoch) revoking = clearRevoking(revoking, id);
     }
   }
   function search(): void {
@@ -1572,6 +1639,7 @@
   }
   async function closeCurrentDocument(): Promise<void> {
     if (transitioning) return;
+    noteNavigation.cancel();
     transitioning = true;
     try {
       await editor.closeDocument();
@@ -1627,6 +1695,10 @@
     enterNote();
     pendingFindQuery = term;
     documentKey++;
+    // A reused EditorView no longer re-registers its find API on every note.
+    await tick();
+    if (findApi && state?.profile.id === hit.profile_id && editor.note?.id === hit.note_id)
+      receiveFindApi(findApi);
     trash = hit.deleted;
     clearListActions();
     await refreshNotes();
@@ -1669,6 +1741,7 @@
         unlisteners.push(
           await listen<{ id: number }>('memo-lifecycle', async (event) => {
             if (lifecyclePending) return;
+            noteNavigation.cancel();
             lifecyclePending = true;
             try {
               await editor.finishLifecycle(() =>
@@ -1717,6 +1790,7 @@
     return cleanup;
   });
   onDestroy(() => {
+    noteNavigation.cancel();
     ++highlightRequest;
     clearTimeout(highlightTimer);
     clearInterval(poll);
@@ -2014,7 +2088,7 @@
             class="note-card"
             class:selected={selecting ? selection.has(note.id) : editor.note?.id === note.id}
             aria-pressed={selecting ? selection.has(note.id) : undefined}
-            on:click={() => (selecting ? toggleSelection(note.id) : run(() => selectNote(note)))}
+            on:click={() => (selecting ? toggleSelection(note.id) : selectNote(note))}
             disabled={busy}
           >
             {#if selecting}<span
@@ -2383,7 +2457,12 @@
             class:concealed={effectiveMode === 'preview'}
             aria-hidden={effectiveMode === 'preview'}
           >
-            {#key documentKey}<Editor
+            {#key state?.profile.id}<Editor
+                documentId={`${state?.profile.id}:${editor.note?.id ?? 'draft'}`}
+                documentGeneration={editor.note?.generation ?? 'draft'}
+                cacheable={!!editor.note &&
+                  !editor.note.deleted &&
+                  editor.note.purge_state !== 'purged'}
                 value={editor.content}
                 highlights={codeHighlights}
                 composing={editor.composing}
@@ -2799,6 +2878,9 @@
               {t('devicesLoading')}
             </div>{:else}<div class="device-list" aria-describedby="devices-help-text">
               {#if revokeError}<div class="inline-error">{t('revokeFailed')}</div>{/if}
+              {#if forgetError}<div class="inline-error">
+                  {errorText(forgetError, language)}
+                </div>{/if}
               {#if devicesError && devices.length === 0}<div class="inline-error">
                   {t('devicesRefreshFailed')}<button on:click={() => void loadDevices()}
                     >{t('retry')}</button
@@ -2832,14 +2914,19 @@
                   </div>
                   <button
                     class="text-button danger"
-                    disabled={revoking !== null || !!device.revoked_at}
+                    disabled={revoking !== null || forgetting !== null || !!device.revoked_at}
                     on:click={() => void revoke(device.id)}
                     >{device.revoked_at
                       ? t('revoked')
                       : revoking === device.id
                         ? t('processing')
                         : t('revoke')}</button
-                  >
+                  >{#if device.revoked_at && device.can_remove === true}<button
+                      class="text-button danger"
+                      disabled={revoking !== null || forgetting !== null}
+                      on:click={() => void forgetDevice(device)}
+                      >{forgetting === device.id ? t('processing') : t('forgetDevice')}</button
+                    >{/if}
                 </div>{:else}{#if !devicesError}<div class="settings-empty">
                     {t('noDevices')}<button on:click={() => void loadDevices()}
                       >{t('reload')}</button
