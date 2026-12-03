@@ -19,6 +19,8 @@
 
 ## 交叉复核与边界
 
+PR #62 合并后的[账号态对齐评审](reviews/web-account-client-0.2.12.md)发现草稿持久性与公开分享确认阻断项；下述开发阶段测试通过不等于生产开放。
+
 独立静态复核检查了账号作用域、Cookie 与原生凭据分流、Origin 和确切会话校验、严格删除的事务前置条件、SSE 旧会话关闭。复核反馈中的 HTTPS 传输与 Web 对外能力广告已修正。Web 与桌面使用同一 Markdown 安全渲染组件，浏览器附件适配按受信任账号接口获取字节，校验摘要和尺寸后显示。
 
 现有 Android `ServerIntegrationTest` 在本分支和原样 `v0.2.12` Go 服务上均停于第 72 行。新账号处于首次引导时实际返回 `import_count=0`，旧测试在首次同步之前断言为 1。两个版本均完成注册。保留原测试断言，这一仪器用例记为基线未通过。[Android 用例](../android/app/src/androidTest/java/app/djhx/memo/ServerIntegrationTest.kt) · [首次引导契约](../spec/sync-bootstrap.md)
