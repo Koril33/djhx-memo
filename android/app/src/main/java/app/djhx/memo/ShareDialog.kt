@@ -8,12 +8,16 @@ import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -158,7 +162,11 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                             Button(enabled = !loading, onClick = {
                                 copyShare(context, shared.getString("url"))
                                 copied = true
-                            }) { Text(stringResource(R.string.share_copy)) }
+                            }) {
+                                MemoIcon(R.drawable.ic_ui_copy, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                                Text(stringResource(R.string.share_copy))
+                            }
                             TextButton(enabled = !loading, onClick = {
                                 confirmId = row.getString("note_id")
                                 confirmation = "revoke"
