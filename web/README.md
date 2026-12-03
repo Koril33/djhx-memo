@@ -1,7 +1,26 @@
-# web（暂缓）
+# Web 客户端
 
-独立浏览器客户端不在 v1 范围。本目录只保留说明，不初始化框架、WASM、浏览器存储或共享组件包。
+Web 在 `v0.2.12` 基线上提供账号笔记的在线编辑与管理。每个官方或自建实例可单独启用同源入口 `/app/`。未提交文本可在同一账号下恢复，完整离线库和免登录本机空间另行评估。
 
-Windows/Linux 的 Svelte 与 CodeMirror 前端归 [desktop](../desktop/README.md)，独立 Web 暂缓不影响桌面使用 WebView。未来需要独立 Web 时另立 ADR，再抽取已有稳定组件。
+行为、架构和开发验证分别见 [Web 首版契约](../spec/web-client.md)、[ADR-0026](../docs/adr/0026-web-client.md) 与 [开发计划](../docs/web-client-development.md)。原生桌面入口见 [desktop](../desktop/README.md)。
 
-当前范围见 [产品规范](../spec/product-v1.md)。
+## 构建与验证
+
+在仓库根目录运行以下命令。Svelte 编辑器与桌面共享源码，需要两份锁文件的依赖。
+
+```bash
+npm --prefix desktop ci
+npm --prefix web ci
+bash scripts/validate-local.sh web
+```
+
+构建输出为 `web/dist/`，含 Web 资源及 `THIRD_PARTY_NPM_NOTICES.txt`。在 Linux 用当前分支构建 Go 服务，按[服务端说明](../server/README.md#web-账号客户端)指向该目录并启动。启用图片或分享需要相应的实例能力配置。
+
+在隔离实例中准备两个合成账号。设置 `DJHX_WEB_TEST_URL`、`DJHX_WEB_TEST_USER`、`DJHX_WEB_TEST_PASSWORD`、`DJHX_WEB_TEST_USER_B`、`DJHX_WEB_TEST_PASSWORD_B`，可用 `DJHX_WEB_TEST_INVITE` 增加一次性注册测试。只在回环自签名测试实例使用 `DJHX_WEB_TEST_SELF_SIGNED=1`。从 `web/` 运行以下命令。
+
+```bash
+npx playwright install chromium firefox webkit
+npm run test:e2e
+```
+
+开发热更新可从 `web/` 运行 `npm run dev`。可将 `DJHX_WEB_DEV_API` 指向隔离的 Go 监听地址，Go 使用 `--dev-http --web-origin http://127.0.0.1:4173`，浏览器访问 `http://127.0.0.1:4173/app/`。发布验收使用正式构建、HTTPS 与实际代理路由。

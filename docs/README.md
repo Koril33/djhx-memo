@@ -29,6 +29,7 @@
 - 云同步首次引导：[设计定稿](sync-snapshot-bootstrap-design.md)、[ADR-0023](adr/0023-sync-snapshot-bootstrap.md)、[正式规范](../spec/sync-bootstrap.md)、[验证计划](sync-snapshot-bootstrap-validation.md)与[0.2.9 候选发布记录](releases/0.2.9-validation.md)。
 - Markdown 图片附件与笔记分享：[附件规范](../spec/attachments.md)、[分享规范](../spec/share.md)、[0.2.10 合并候选验证](releases/0.2.10-validation.md)、[本机图片阶段验证](image-attachments-native-validation.md)及[配对离线运维](image-attachments-offline-operations.md)。
 - 搜索与快捷键：[search-design](search-design.md) / [shortcuts-design](shortcuts-design.md)。
-- 独立 Web 客户端：[可行性评估](research/web-client-feasibility.md)，覆盖账号版方案、原生功能对照和实施前验收门槛。
+- Web 专项：[可行性评估](research/web-client-feasibility.md)、[Web 首版契约](../spec/web-client.md)、[开发与验证计划](web-client-development.md)。
+- 独立 Web 客户端：[可行性评估](research/web-client-feasibility.md)、[开发计划](web-client-development.md)、[验证记录](web-client-validation.md)。
 - 自动更新：[automatic-update-design](automatic-update-design.md)、[update-publishing](update-publishing.md) 与 [调研](research/rust-gui-auto-update-survey.md)。
 - CLI 调研草案：[cli-design](research/cli-design.md) 与 [跨平台编译调研](research/cli-cross-platform-survey.md)（尚未实现，非 spec 契约）。

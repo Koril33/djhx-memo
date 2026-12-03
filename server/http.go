@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,11 @@ type Config struct {
 	ShareTextOnly bool
 	// ShareUsers scopes an enabled origin to a pilot. Empty permits all accounts.
 	ShareUsers []string
+	// WebOrigin explicitly enables the browser API on this HTTPS origin.
+	// Development HTTP is available only for an explicitly configured loopback origin.
+	WebOrigin string
+	// WebDir is the directory containing the built browser assets.
+	WebDir string
 }
 type rateEntry struct {
 	count   int
@@ -46,6 +52,9 @@ type rateEntry struct {
 }
 type stream struct {
 	user   string
+	device string
+	web    bool
+	token  string
 	signal chan struct{}
 	stop   chan struct{}
 }
@@ -63,6 +72,8 @@ type Server struct {
 	bootstrap   *bootstrapCache
 	attachments *attachmentLab
 	shares      *shareService
+	webOrigin   *url.URL
+	webQueries  chan struct{}
 }
 
 // New validates configuration and initializes request limiting and SSE coordination.
@@ -88,6 +99,14 @@ func New(store *Store, cfg Config) (*Server, error) {
 		s.proxy = append(s.proxy, block)
 	}
 	var err error
+	s.webOrigin, err = parseWebOrigin(cfg.WebOrigin, cfg.DevHTTP)
+	if err != nil {
+		return nil, err
+	}
+	if s.webOrigin == nil && cfg.WebDir != "" {
+		return nil, errors.New("Web assets require an explicitly configured Web origin")
+	}
+	s.webQueries = make(chan struct{}, 4)
 	if cfg.AttachmentsDir != "" || len(cfg.AttachmentsUsers) != 0 || cfg.AttachmentsUploadsEnabled {
 		if cfg.attachmentLab != nil {
 			return nil, errors.New("attachment validation configuration supplied twice")
@@ -146,7 +165,11 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 func (s *Server) secure(r *http.Request) bool {
-	if s.cfg.DevHTTP || r.TLS != nil {
+	return s.cfg.DevHTTP || s.secureTransport(r)
+}
+
+func (s *Server) secureTransport(r *http.Request) bool {
+	if r.TLS != nil {
 		return true
 	}
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -180,7 +203,7 @@ func httpStatus(code string) int {
 		return 507
 	case "AUTH_REQUIRED", "AUTH_INVALID_CREDENTIALS":
 		return 401
-	case "INVITE_INVALID", "ATTACHMENT_QUOTA_EXCEEDED":
+	case "INVITE_INVALID", "ATTACHMENT_QUOTA_EXCEEDED", "WEB_ORIGIN_DENIED":
 		return 403
 	case "NOT_FOUND":
 		return 404
@@ -203,7 +226,7 @@ func httpStatus(code string) int {
 }
 func writeError(w http.ResponseWriter, r *http.Request, e error) {
 	a := internal(e)
-	if r.Method == http.MethodHead && attachmentPath(r.URL.Path) {
+	if r.Method == http.MethodHead && attachmentPath(strings.TrimPrefix(r.URL.Path, webPrefix)) {
 		w.Header().Set("X-Memo-Error-Code", a.Code)
 		w.Header().Set("X-Memo-Error-Retryable", strconv.FormatBool(a.Retryable))
 		w.WriteHeader(httpStatus(a.Code))
@@ -236,6 +259,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.publicShare(w, r)
 		return
 	}
+	if r.URL.Path == webPrefix || strings.HasPrefix(r.URL.Path, webPrefix+"/") {
+		s.serveWeb(w, r)
+		return
+	}
+	if r.URL.Path == "/app" || strings.HasPrefix(r.URL.Path, "/app/") {
+		s.serveWebAssets(w, r)
+		return
+	}
 	if r.Header.Get("Origin") != "" {
 		writeError(w, r, apiError("INVALID_REQUEST"))
 		return
@@ -266,6 +297,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, e)
 		return
 	}
+	s.serveAuthenticated(w, r, a, false)
+}
+
+func (s *Server) serveAuthenticated(w http.ResponseWriter, r *http.Request, a identity, web bool) {
+	var e error
 	if (strings.HasPrefix(r.URL.Path, "/v1/sync/") && r.URL.Path != "/v1/sync/status" || r.URL.Path == "/v1/events" || r.URL.Path == "/v1/export" || r.URL.Path == "/v1/notes/purge") && r.Header.Get("X-Memo-Protocol") != "2" {
 		writeError(w, r, apiError("PROTOCOL_UNSUPPORTED"))
 		return
@@ -279,7 +315,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/auth/logout" && r.Method == http.MethodPost:
 		e = s.store.revoke(r.Context(), a, a.DeviceID)
 		if e == nil {
-			s.stopStream(a.DeviceID)
+			s.stopStreams(a.DeviceID, a.TokenHash)
 			w.WriteHeader(204)
 			return
 		}
@@ -288,13 +324,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(r.URL.Path, "/v1/devices/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(r.URL.Path, "/v1/devices/")
+		var token string
 		if !uuidPattern.MatchString(id) {
 			e = apiError("NOT_FOUND")
 		} else {
-			e = s.store.revoke(r.Context(), a, id)
+			token, e = s.store.revokeCredential(r.Context(), a, id)
 		}
 		if e == nil {
-			s.stopStream(id)
+			s.stopStreams(id, token)
 			w.WriteHeader(204)
 			return
 		}
@@ -304,7 +341,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if e == nil {
 			status := map[string]any{"epoch": s.cfg.Epoch, "head_seq": num(h), "protocol_version": 2}
 			var capabilities []string
-			if s.bootstrap.enabled(a) {
+			if !web && s.bootstrap.enabled(a) {
 				capabilities = append(capabilities, "bootstrap_snapshot_v1")
 			}
 			if s.attachments.enabled(a) {
@@ -347,7 +384,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.events(w, r, a)
 		return
 	case r.URL.Path == "/v1/export" && r.Method == http.MethodGet:
-		s.exportHTTP(w, r, a)
+		s.exportHTTP(w, r, a, false)
 		return
 	default:
 		e = apiError("NOT_FOUND")
@@ -383,22 +420,34 @@ func (s *Server) limited(key string, threshold int, window time.Duration, add bo
 }
 func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 	register := r.URL.Path == "/v1/auth/register"
+	session, ok := s.authorize(w, r, register, false)
+	if !ok {
+		return
+	}
+	status := http.StatusOK
+	if register {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, session)
+}
+
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, register, web bool) (Session, bool) {
 	ip := s.clientIP(r)
 	if register {
 		if s.cfg.RegistrationDisabled {
 			writeError(w, r, apiError("INVITE_INVALID"))
-			return
+			return Session{}, false
 		}
 		if limited, retry := s.limited("register:"+ip, s.cfg.RegisterAttempts, time.Hour, true); limited {
 			w.Header().Set("Retry-After", strconv.Itoa(retry))
 			writeError(w, r, apiError("RATE_LIMITED"))
-			return
+			return Session{}, false
 		}
 	}
 	var raw json.RawMessage
 	if e := readJSON(w, r, 16384, &raw); e != nil {
 		writeError(w, r, e)
-		return
+		return Session{}, false
 	}
 	var a authRequest
 	// Login and registration have distinct allowed fields and require every field.
@@ -410,25 +459,25 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(fields) != want {
 		writeError(w, r, apiError("INVALID_REQUEST"))
-		return
+		return Session{}, false
 	}
 	for _, key := range []string{"username", "password", "device_id", "device_name"} {
 		if len(fields[key]) == 0 || bytes.Equal(fields[key], []byte("null")) {
 			writeError(w, r, apiError("INVALID_REQUEST"))
-			return
+			return Session{}, false
 		}
 	}
 	if register && (len(fields["invite_code"]) == 0 || bytes.Equal(fields["invite_code"], []byte("null"))) {
 		writeError(w, r, apiError("INVALID_REQUEST"))
-		return
+		return Session{}, false
 	}
 	if !register && fields["invite_code"] != nil {
 		writeError(w, r, apiError("INVALID_REQUEST"))
-		return
+		return Session{}, false
 	}
 	if e := decode(raw, &a); e != nil || !validAuth(a, register) {
 		writeError(w, r, apiError("INVALID_REQUEST"))
-		return
+		return Session{}, false
 	}
 	keys := []string{"login-ip:" + ip, "login-user:" + a.Username}
 	if !register {
@@ -436,7 +485,7 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 			if limited, retry := s.limited(key, s.cfg.LoginFailures, 15*time.Minute, false); limited {
 				w.Header().Set("Retry-After", strconv.Itoa(retry))
 				writeError(w, r, apiError("RATE_LIMITED"))
-				return
+				return Session{}, false
 			}
 		}
 	}
@@ -447,10 +496,11 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Retry-After", "1")
 		writeError(w, r, apiError("SERVER_BUSY"))
-		return
+		return Session{}, false
 	}
 	var session Session
 	var e error
+	a.web = web
 	if register {
 		session, e = s.store.register(r.Context(), a, s.cfg.Epoch)
 	} else {
@@ -463,16 +513,16 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		writeError(w, r, e)
-		return
+		return Session{}, false
 	}
-	s.stopStream(a.DeviceID)
-	status := 200
-	if register {
-		status = 201
-	}
-	writeJSON(w, status, session)
+	s.stopReplacedStreams(r.Context(), session.UserID, session.DeviceID)
+	return session, true
 }
 func (s *Server) pushHTTP(w http.ResponseWriter, r *http.Request, a identity) {
+	s.pushRequest(w, r, a, false)
+}
+
+func (s *Server) pushRequest(w http.ResponseWriter, r *http.Request, a identity, strict bool) {
 	var req struct {
 		Epoch string            `json:"epoch"`
 		Ops   []json.RawMessage `json:"ops"`
@@ -502,7 +552,7 @@ func (s *Server) pushHTTP(w http.ResponseWriter, r *http.Request, a identity) {
 			results = append(results, resultErr(id, validation))
 			continue
 		}
-		result, changed, e := s.store.push(r.Context(), a, o)
+		result, changed, e := s.store.pushWithPolicy(r.Context(), a, o, strict)
 		if e != nil {
 			result = resultErr(id, internal(e))
 		}
@@ -591,12 +641,39 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request, a identity) {
 	}
 	writeJSON(w, 200, map[string]any{"devices": list})
 }
-func (s *Server) stopStream(id string) {
+func (s *Server) stopStreams(device, token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.streams[id]; ok {
-		close(old.stop)
-		delete(s.streams, id)
+	for id, stream := range s.streams {
+		if stream.device == device && token == stream.token {
+			close(stream.stop)
+			delete(s.streams, id)
+		}
+	}
+}
+
+func (s *Server) stopReplacedStreams(ctx context.Context, user, device string) {
+	// Capture stream generations before reading the authoritative token. A later
+	// login can add a new stream, which was never a candidate for this cleanup.
+	s.mu.Lock()
+	var tokens []string
+	for _, st := range s.streams {
+		if st.device == device {
+			tokens = append(tokens, st.token)
+		}
+	}
+	s.mu.Unlock()
+	if len(tokens) == 0 {
+		return
+	}
+	var current string
+	if err := s.store.db.QueryRowContext(ctx, "SELECT token_hash FROM devices WHERE user_id=? AND id=?", user, device).Scan(&current); err != nil {
+		return
+	}
+	for _, token := range tokens {
+		if token != current {
+			s.stopStreams(device, token)
+		}
 	}
 }
 func (s *Server) notify(user string) {
@@ -612,25 +689,55 @@ func (s *Server) notify(user string) {
 	}
 }
 func (s *Server) events(w http.ResponseWriter, r *http.Request, a identity) {
+	s.eventStream(w, r, a, false)
+}
+
+func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, a identity, web bool) {
 	f, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, r, apiError("INTERNAL_ERROR"))
 		return
 	}
-	st := &stream{user: a.UserID, signal: make(chan struct{}, 1), stop: make(chan struct{})}
+	st := &stream{user: a.UserID, device: a.DeviceID, web: web, token: a.TokenHash, signal: make(chan struct{}, 1), stop: make(chan struct{})}
+	key := a.DeviceID
+	if web {
+		key = "web:" + uuid()
+	}
 	s.mu.Lock()
-	if old, ok := s.streams[a.DeviceID]; ok {
+	if web {
+		total, sameDevice := 0, 0
+		for _, existing := range s.streams {
+			if existing.web {
+				total++
+				if existing.device == a.DeviceID {
+					sameDevice++
+				}
+			}
+		}
+		if total >= 128 || sameDevice >= 4 {
+			s.mu.Unlock()
+			w.Header().Set("Retry-After", "5")
+			writeError(w, r, apiError("RATE_LIMITED"))
+			return
+		}
+	} else if old, ok := s.streams[key]; ok {
 		close(old.stop)
 	}
-	s.streams[a.DeviceID] = st
+	s.streams[key] = st
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		if s.streams[a.DeviceID] == st {
-			delete(s.streams, a.DeviceID)
+		if s.streams[key] == st {
+			delete(s.streams, key)
 		}
 		s.mu.Unlock()
 	}()
+	if web {
+		if err := validIdentity(r.Context(), s.store.db, a, stamp(s.store.now())); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Connection", "keep-alive")

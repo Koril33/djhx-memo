@@ -1,0 +1,460 @@
+openapi: 3.1.0
+info:
+  title: djhx-memo Web API
+  version: "0.2.12"
+  description: Web 专项首版契约。浏览器使用同源 Cookie 与会话绑定。原生设备接口另见 openapi.yaml。
+servers:
+  - url: /web-api
+security:
+  - sessionCookie: []
+    sessionBinding: []
+paths:
+  /login:
+    post:
+      operationId: webLogin
+      summary: 登录账号及签发浏览器设备会话
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "openapi.yaml#/components/schemas/LoginRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/NewSession" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /register:
+    post:
+      operationId: webRegister
+      summary: 使用一次性邀请码创建账号并登录
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "openapi.yaml#/components/schemas/RegisterRequest" }
+      responses:
+        "201": { $ref: "#/components/responses/NewSession" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /session:
+    get:
+      operationId: webSession
+      summary: 获取当前 Cookie 对应的会话及绑定
+      security:
+        - sessionCookie: []
+      responses:
+        "200": { $ref: "#/components/responses/CurrentSession" }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /logout:
+    post:
+      operationId: webLogout
+      summary: 吊销当前浏览器设备并结束实时连接
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "204": { description: 会话已吊销，无正文 }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /notes:
+    get:
+      operationId: webListNotes
+      summary: 分页列出或搜索当前账号的权威笔记
+      parameters:
+        - $ref: "#/components/parameters/Deleted"
+        - name: query
+          in: query
+          description: 去除首尾空白后按字面子串匹配。禁止 NUL。
+          schema: { type: string, maxLength: 128 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          description: 同一会话、账号、查询参数及 epoch 返回的不透明 Web 页游标。
+          schema: { type: string, maxLength: 256 }
+      responses:
+        "200":
+          description: 当前权威状态的分页摘要及下一页游标
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotePage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /notes/{note_id}:
+    parameters:
+      - $ref: "#/components/parameters/NoteID"
+    get:
+      operationId: webReadNote
+      summary: 读取账号当前的普通笔记或回收站笔记
+      responses:
+        "200":
+          description: 当前权威完整 Note
+          content:
+            application/json:
+              schema: { $ref: "openapi.yaml#/components/schemas/Note" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /notes/set-deleted:
+    post:
+      operationId: webSetDeleted
+      summary: 按逐条权威版本与正文严格删除、恢复或撤销
+      description: 当前版本、正文与反向删除状态都必须匹配。版本变化作为逐项 WEB_NOTE_CHANGED 返回，不创建冲突副本。
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Protocol"
+      requestBody:
+        $ref: "openapi.yaml#/paths/~1v1~1sync~1push/post/requestBody"
+      responses:
+        "200":
+          { $ref: "openapi.yaml#/paths/~1v1~1sync~1push/post/responses/200" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /export:
+    get:
+      operationId: webExport
+      summary: 按范围或明确选中的笔记导出账号权威快照 ZIP
+      parameters:
+        - $ref: "#/components/parameters/Protocol"
+        - $ref: "#/components/parameters/Epoch"
+        - $ref: "#/components/parameters/Deleted"
+        - name: note_id
+          in: query
+          description: 最多 100 个不同 ID，以同名查询参数重复传入。不得与 deleted 同时提供。
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            uniqueItems: true
+            items: { $ref: "openapi.yaml#/components/schemas/Id" }
+        - name: attachments
+          in: query
+          description: 要求附件能力。省略时返回协议 ZIP v1。
+          schema: { type: string, enum: [complete, text] }
+      responses:
+        "200": { $ref: "openapi.yaml#/paths/~1v1~1export/get/responses/200" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/devices:
+    get:
+      operationId: webListDevices
+      responses:
+        "200": { $ref: "openapi.yaml#/paths/~1v1~1devices/get/responses/200" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/devices/{id}:
+    delete:
+      operationId: webRevokeDevice
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "openapi.yaml#/paths/~1v1~1devices~1{id}/delete/parameters/0"
+      responses:
+        "204":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1devices~1{id}/delete/responses/204",
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/sync/status:
+    get:
+      operationId: webSyncStatus
+      responses:
+        "200":
+          { $ref: "openapi.yaml#/paths/~1v1~1sync~1status/get/responses/200" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/sync/push:
+    post:
+      operationId: webPush
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Protocol"
+      requestBody:
+        $ref: "openapi.yaml#/paths/~1v1~1sync~1push/post/requestBody"
+      responses:
+        "200":
+          { $ref: "openapi.yaml#/paths/~1v1~1sync~1push/post/responses/200" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/notes/purge:
+    post:
+      operationId: webPurge
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Protocol"
+      requestBody:
+        $ref: "openapi.yaml#/paths/~1v1~1notes~1purge/post/requestBody"
+      responses:
+        "200":
+          { $ref: "openapi.yaml#/paths/~1v1~1notes~1purge/post/responses/200" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/events:
+    get:
+      operationId: webEvents
+      parameters:
+        - $ref: "#/components/parameters/Protocol"
+      responses:
+        "200": { $ref: "openapi.yaml#/paths/~1v1~1events/get/responses/200" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/attachments/sha256/{digest}:
+    parameters:
+      - $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/parameters/0"
+      - $ref: "#/components/parameters/Protocol"
+      - $ref: "#/components/parameters/Epoch"
+    get:
+      operationId: webGetAttachment
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/get/responses/200",
+          }
+        default: { $ref: "#/components/responses/Error" }
+    head:
+      operationId: webHeadAttachment
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/head/responses/200",
+          }
+        "404":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/head/responses/404",
+          }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: webPutAttachment
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/put/requestBody"
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/put/responses/200",
+          }
+        "201":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1sha256~1{digest}/put/responses/201",
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/attachments/exists:
+    post:
+      operationId: webAttachmentExists
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Protocol"
+        - $ref: "#/components/parameters/Epoch"
+      requestBody:
+        $ref: "openapi.yaml#/paths/~1v1~1attachments~1exists/post/requestBody"
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1exists/post/responses/200",
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/attachments/limits:
+    get:
+      operationId: webAttachmentLimits
+      parameters:
+        - $ref: "#/components/parameters/Protocol"
+        - $ref: "#/components/parameters/Epoch"
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1attachments~1limits/get/responses/200",
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/shares:
+    get:
+      operationId: webListShares
+      parameters:
+        - $ref: "#/components/parameters/Protocol"
+        - $ref: "#/components/parameters/Epoch"
+      responses:
+        "200": { $ref: "openapi.yaml#/paths/~1v1~1shares/get/responses/200" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/notes/{note_id}/share:
+    parameters:
+      - $ref: "#/components/parameters/NoteID"
+      - $ref: "#/components/parameters/Protocol"
+      - $ref: "#/components/parameters/Epoch"
+    get:
+      operationId: webReadShare
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1notes~1{note_id}~1share/get/responses/200",
+          }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: webWriteShare
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        $ref: "openapi.yaml#/paths/~1v1~1notes~1{note_id}~1share/post/requestBody"
+      responses:
+        "200":
+          {
+            $ref: "openapi.yaml#/paths/~1v1~1notes~1{note_id}~1share/post/responses/200",
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/export:
+    get:
+      operationId: webProtocolExport
+      parameters:
+        - $ref: "openapi.yaml#/paths/~1v1~1export/get/parameters/0"
+        - $ref: "openapi.yaml#/paths/~1v1~1export/get/parameters/1"
+        - $ref: "openapi.yaml#/paths/~1v1~1export/get/parameters/2"
+        - $ref: "openapi.yaml#/paths/~1v1~1export/get/parameters/3"
+      responses:
+        "200": { $ref: "openapi.yaml#/paths/~1v1~1export/get/responses/200" }
+        "409": { $ref: "openapi.yaml#/paths/~1v1~1export/get/responses/409" }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-djhx_memo_web
+      description: 主机限定 HttpOnly、Secure、SameSite=Strict，路径 /web-api。显式 HTTP loopback 开发模式使用独立 Cookie 名称 djhx_memo_web_dev。
+    sessionBinding:
+      type: apiKey
+      in: header
+      name: X-Memo-Web-Session
+      description: 随每个私有请求发送当前浏览器会话的 session_tag。
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: 浏览器发送的来源，必须与实例配置完全一致。
+      schema: { type: string, format: uri }
+    Epoch:
+      name: X-Memo-Epoch
+      in: header
+      required: true
+      schema: { $ref: "openapi.yaml#/components/schemas/Id" }
+    Protocol:
+      name: X-Memo-Protocol
+      in: header
+      required: true
+      schema: { type: string, const: "2" }
+    NoteID:
+      name: note_id
+      in: path
+      required: true
+      schema: { $ref: "openapi.yaml#/components/schemas/Id" }
+    Deleted:
+      name: deleted
+      in: query
+      schema: { type: string, enum: ["false", "true", all], default: "false" }
+  responses:
+    Error:
+      $ref: "openapi.yaml#/components/responses/ErrorResponse"
+    NewSession:
+      description: 浏览器安全会话及绑定，凭据仅经 Cookie 下发
+      headers:
+        Set-Cookie:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/WebSession" }
+    CurrentSession:
+      description: 当前浏览器安全会话及绑定
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/WebSession" }
+  schemas:
+    WebSession:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          user_id,
+          username,
+          device_id,
+          expires_at,
+          epoch,
+          protocol_version,
+          session_tag,
+        ]
+      properties:
+        user_id: { $ref: "openapi.yaml#/components/schemas/Id" }
+        username: { $ref: "openapi.yaml#/components/schemas/Username" }
+        device_id: { $ref: "openapi.yaml#/components/schemas/Id" }
+        expires_at: { $ref: "openapi.yaml#/components/schemas/Time" }
+        epoch: { $ref: "openapi.yaml#/components/schemas/Id" }
+        protocol_version: { type: integer, const: 2 }
+        session_tag: { type: string, minLength: 1 }
+    NotePage:
+      type: object
+      additionalProperties: false
+      required: [notes, next_cursor]
+      properties:
+        notes:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/NoteSummary" }
+        next_cursor: { type: [string, "null"], maxLength: 256 }
+    NoteSummary:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          title,
+          title_segments,
+          snippet,
+          segments,
+          hit_count,
+          deleted,
+          rev,
+          seq,
+          created_at,
+          updated_at,
+          conflict,
+        ]
+      properties:
+        id: { $ref: "openapi.yaml#/components/schemas/Id" }
+        title: { type: string }
+        title_segments:
+          type: array
+          items: { $ref: "#/components/schemas/Segment" }
+        snippet: { type: string }
+        segments:
+          type: array
+          items: { $ref: "#/components/schemas/Segment" }
+        hit_count: { type: integer, minimum: 0 }
+        deleted: { type: boolean }
+        rev: { $ref: "openapi.yaml#/components/schemas/Counter" }
+        seq: { $ref: "openapi.yaml#/components/schemas/Counter" }
+        created_at: { $ref: "openapi.yaml#/components/schemas/Time" }
+        updated_at: { $ref: "openapi.yaml#/components/schemas/Time" }
+        conflict:
+          anyOf:
+            - $ref: "openapi.yaml#/components/schemas/Conflict"
+            - type: "null"
+    Segment:
+      type: object
+      additionalProperties: false
+      required: [text, hit]
+      properties:
+        text: { type: string }
+        hit: { type: boolean }

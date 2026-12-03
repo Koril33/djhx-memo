@@ -1,0 +1,14 @@
+{
+  "extends": "../desktop/tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"],
+    "paths": { "@codemirror/*": ["./node_modules/@codemirror/*/dist/index.d.ts"] }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "e2e/**/*.ts",
+    "vite.config.ts",
+    "playwright.config.ts"
+  ]
+}

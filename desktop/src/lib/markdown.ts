@@ -77,6 +77,7 @@ export function renderMarkdown(
   language: Language = 'zh-CN',
   highlights?: CodeHighlights,
   images: readonly ImageNode[] = [],
+  resolveImage?: (destination: string, alt: string) => Omit<ImageNode, 'start' | 'end'> | null,
 ): string {
   const normalized = source.replace(/\r\n?/g, '\n');
   // Signed native offsets name the original saved source. Never apply them
@@ -112,7 +113,7 @@ export function renderMarkdown(
         return `<span class="raw-html">${escapeHtml(text)}</span>`;
       },
       image({ href, text }: Tokens.Image) {
-        const node = layout.markers.get(href);
+        const node = layout.markers.get(href) ?? resolveImage?.(href, text);
         if (!node) {
           return `<span class="blocked-image">[${t('imageLabel')}: ${escapeHtml(text || t('imageBlocked'))}]</span>`;
         }

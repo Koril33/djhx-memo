@@ -47,7 +47,7 @@ type attachmentExportManifest struct {
 	Omitted []attachmentReport      `json:"omitted_attachments"`
 }
 
-func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner identity, include, textOnly bool) error {
+func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner identity, selection exportSelection, textOnly bool) error {
 	a := s.attachments
 	if !a.enabled(owner) {
 		return apiError("NOT_FOUND")
@@ -68,7 +68,7 @@ func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	snapshot, err := s.attachmentExportSnapshot(ctx, owner, include)
+	snapshot, err := s.attachmentExportSnapshot(ctx, owner, selection)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner
 	return writeExport(w, f)
 }
 
-func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, include bool) (attachmentExportSnapshot, error) {
+func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, selection exportSelection) (attachmentExportSnapshot, error) {
 	out := attachmentExportSnapshot{files: map[string][]string{}, meta: map[string]attachmentObject{}}
 	// Keep the bounded export snapshot on a separate WAL reader so Markdown
 	// processing cannot hold the service connection used by sync and auth.
@@ -110,7 +110,7 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, i
 	if err = validIdentity(ctx, tx, owner, stamp(s.store.now())); err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+noteColumns+" FROM notes WHERE user_id=? AND purged=0 AND (deleted=0 OR ?) ORDER BY id", owner.UserID, include)
+	rows, err := selection.rows(ctx, tx, owner.UserID)
 	if err != nil {
 		return out, err
 	}
@@ -148,6 +148,9 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, i
 	}
 	if err = rows.Close(); err != nil {
 		return out, err
+	}
+	if !selection.complete(len(out.notes)) {
+		return out, apiError("NOT_FOUND")
 	}
 	if len(out.files) != 0 {
 		digests := make([]string, 0, len(out.files))
