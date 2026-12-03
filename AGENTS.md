@@ -72,3 +72,6 @@
 - 0.2.3为 UI 整理：桌面设置说明文本改为“ⓘ”按需展开（修订 product-v1 §11 第137条）、设置弹窗正文区最小高度稳定、编辑器工具栏“对照同步滚动/格式提示”图标化（arrow-down-up/spell-check）、桌面列表多选入口去重、两端破坏性菜单位置对齐置底。行为见 spec/client-0.2.3.md，开发方案见 docs/client-0.2.3-development.md；client0.2.3、Android code18，core0.2.2/server0.1.4/协议2/schema 不变，无新依赖。
 
 - 0.2.7为五项改动：回收站多选＋批量恢复/批量彻底删除（core 新增 `batch_purge`，core 0.2.2→0.2.3）、桌面源码行号（始终开启）、两端 Markdown 标题目录（派生展示、点击仅滚动）、桌面登录设备独立加载状态（修复闪屏/切账号残留/行内重试）、Android 预览集中排版美化＋删除线。行为见 spec/client-0.2.7.md，开发方案见 docs/client-0.2.7-development.md，实际检查见 docs/releases/0.2.7-validation.md；client0.2.7、Android code22、core0.2.3，server0.1.4/协议2/schema 不变。删除语义与鉴权并发须独立交叉评审，本版发布为 GitHub Release draft，公开/官网/更新目录推广由维护者后续验收。
+
+
+- 0.2.14收录PR #68三项修复，规范见spec/client-0.2.14.md；client0.2.14、Android code29、core0.2.8、server包0.1.11/schema8，协议2/本机schema7不变。本轮仅授权GitHub Release draft，状态与最终制品见docs/releases/0.2.14-validation.md；不把开发构建验证当签名包覆盖升级验收。
