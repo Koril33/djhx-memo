@@ -88,6 +88,12 @@ window.addEventListener('load', () => {
    radio.checked = true; radio.dispatchEvent(new Event('change', {bubbles:true}));
    if (document.documentElement.lang !== (radio.value === 'zh' ? 'zh-CN' : radio.value)) throw new Error('language did not change');
    if (links() !== initial) throw new Error('language changed download URLs');
+   const label = document.querySelector('.primary-download:not([hidden]) span');
+   const text = document.createRange();
+   text.selectNodeContents(label);
+   assert(text.getClientRects().length === 1, 'download label wrapped: ' + radio.value);
+   assert(text.getBoundingClientRect().right <= document.getElementById('platform-toggle').getBoundingClientRect().left,
+     'download label overlaps the menu toggle');
   }
   for (let i=0; i<2; i++) {
    const before = document.documentElement.dataset.theme;
