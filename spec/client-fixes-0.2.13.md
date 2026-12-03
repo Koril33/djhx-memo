@@ -1,6 +1,6 @@
 # 0.2.13 基线三项修复契约
 
-状态：实施分支，尚未验收/发布。基线 v0.2.13；不以本文件代替发布记录。本轮不修复 Windows 输入法错位，不公开 Release。调查依据见[统一交接](../docs/research/client-0.2.13-fix-handoff.md)。
+状态：已实施并完成本轮分层验证，客户端尚未公开发布；实际覆盖与未测项见[实施验证](../docs/research/client-0.2.13-fix-validation.md)。基线 v0.2.13；不以本文件代替发布记录。本轮不修复 Windows 输入法错位，不公开 Release。调查依据见[统一交接](../docs/research/client-0.2.13-fix-handoff.md)。
 
 ## 1. 首次同步
 

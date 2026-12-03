@@ -44,5 +44,7 @@
     "production_configuration_changed": false,
     "personal_account_login_performed": false,
     "production_post_enable_measurement_performed": false
-  }
+  },
+  "record_scope": "pre_implementation_research",
+  "implementation_followup": "client-0.2.13-implementation-results.json"
 }

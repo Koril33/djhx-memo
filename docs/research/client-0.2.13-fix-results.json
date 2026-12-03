@@ -42,5 +42,7 @@
   },
   "production_code_changed": false,
   "production_configuration_changed": false,
-  "independent_review_completed": false
+  "independent_review_completed": false,
+  "record_scope": "pre_implementation_research",
+  "implementation_followup": "client-0.2.13-implementation-results.json"
 }

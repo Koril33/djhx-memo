@@ -106,3 +106,8 @@ curl --fail http://127.0.0.1:8080/healthz
 运行中轮换会因实例锁失败。正常重启保持 epoch；旧 DB 但缺失独立 epoch 会拒绝启动。恢复时永远生成新 epoch，不复制备份中的 runtime 目录。旧客户端 Push/Pull 收到 SYNC_EPOCH_MISMATCH 后必须保全本地；客户端恢复流程由 core 与三端联调验收。
 
 本机自动测试覆盖快照可打开、幂等记录恢复、高版本及校验保护、丢失 epoch 保护；目标 Debian 12 的 systemd、Nginx、公网证书与同步烟测见 [云部署记录](cloud-deployment.md)。隔离恢复演练不等同真实云主机故障恢复或持续满足 RPO/RTO，检查边界必须分别记录。
+
+
+## schema8 设备记录与本轮实例更新
+
+设备记录隐藏通过追加迁移008实现；旧schema7程序不能直接回退打开schema8。备份、迁移及兼容fallback结果见[本轮运维记录](research/client-0.2.13-fix-validation.md#3-生产更新与回退)。schema8兼容程序必须在重登时同时清hidden_at，不能只提高版本上限；回退不使用旧数据库覆盖升级后的写入。Koril快照允许范围的追加与设备迁移是两项独立变更，均不要求清库或旋转epoch。
