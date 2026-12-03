@@ -213,7 +213,7 @@ func writeExport(w http.ResponseWriter, f *os.File) error {
 	}
 	// Bound the send separately from the database work; a slow client must not
 	// hold the export file or the query slot indefinitely.
-	if ctl, err := http.NewResponseController(w); err == nil {
+	if ctl := http.NewResponseController(w); ctl != nil {
 		_ = ctl.SetWriteDeadline(time.Now().Add(75 * time.Second))
 	}
 	w.Header().Set("Content-Type", "application/zip")

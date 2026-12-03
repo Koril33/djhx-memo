@@ -336,7 +336,7 @@ func summarizeWebNote(note Note, query string) (webNoteSummary, bool, bool) {
 		folded := webFold(content)
 		first := strings.Index(folded, query)
 		if first < 0 {
-			return webNoteSummary{}, false
+			return webNoteSummary{}, false, true
 		}
 		start, end = first, first+len(query)
 		count = strings.Count(folded, query)
