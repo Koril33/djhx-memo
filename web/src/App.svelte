@@ -572,6 +572,7 @@
     noteOpening = true;
     actionError = '';
     saveError = '';
+    saveBlocked = false;
     mobileEditor = true;
     try {
       const next = await getNote(note.id, controller.signal);
@@ -601,6 +602,7 @@
     noteOpening = false;
     actionError = '';
     saveError = '';
+    saveBlocked = false;
     doc = {
       key: ++docKey,
       id: crypto.randomUUID(),
@@ -892,6 +894,7 @@
       recovery: { id: current.id },
     };
     saveError = '';
+    saveBlocked = false;
     void flush();
   }
 
