@@ -2162,9 +2162,8 @@
                 <button
                   disabled={busy}
                   on:click={(event) => menuAction(event, () => openShare(true))}
+                  ><Icon name="globe" />{t('shareNote')}</button
                 >
-                  {t('shareNote')}
-                </button>
               {/if}
               <hr />
               {#if editor.note?.deleted && editor.note.purge_state !== 'purged'}<button
