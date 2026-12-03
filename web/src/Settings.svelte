@@ -398,7 +398,8 @@
                   <button
                     class="small-button"
                     type="button"
-                    on:click={() => row.share && void copy(row.share.url)}>{t('shareCopy')}</button
+                    on:click={() => row.share && void copy(row.share.url)}
+                    ><Icon name="copy" size={17} />{t('shareCopy')}</button
                   >
                   <button
                     class="small-button"

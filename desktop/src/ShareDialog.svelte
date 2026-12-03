@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import Icon from './Icon.svelte';
   import { call, errorText } from './lib/bridge';
   import { createTranslator, type Language } from './lib/i18n';
   import { formatTime, type Preferences } from './lib/preferences';
@@ -121,7 +122,7 @@
             >
             <div class="actions">
               <button class="primary-button" on:click={() => row.share && copy(row.share.url)}
-                >{t('shareCopy')}</button
+                ><Icon name="copy" size={16} />{t('shareCopy')}</button
               ><button class="danger" on:click={() => (confirm = { row, op: 'revoke' })}
                 >{t('shareRevoke')}</button
               >

@@ -443,7 +443,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     }
                                     if (shareBinding != null && model.editorOpen && model.selected?.optBoolean("deleted") == false) {
                                         MemoMenuItem(
-                                            R.drawable.ic_ui_copy,
+                                            R.drawable.ic_ui_globe,
                                             stringResource(R.string.share_note),
                                             !model.busy && deviceHasInternetRoute
                                         ) {
