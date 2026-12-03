@@ -71,3 +71,7 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 | UPDATE_BUSY | 原生安装屏障正等待/交接 | 暂停普通 UI 操作，取消安装后恢复；不是账号/同步协议错误 |
 
 发行更新的 `UPDATE_NETWORK / UPDATE_SIGNATURE / UPDATE_PACKAGE / UPDATE_CATALOG / UPDATE_EXPIRED / UPDATE_REPLAY / UPDATE_INCOMPATIBLE / UPDATE_UNSUPPORTED / UPDATE_CHANGED / UPDATE_STORAGE / UPDATE_SAVE / UPDATE_INSTALL / UPDATE_CANCELED / UPDATE_NOT_CONFIGURED / UPDATE_UNAVAILABLE` 只属于更新模块，使用固定本地化提示，不显示网络响应正文或安装器原始错误。失败不禁止本机记笔记；安装前校验失败不能切换到不验签的路径。
+
+## 设备记录移除
+
+`DEVICE_NOT_REVOKED`：HTTP409、retryable=false，目标已重新登录或尚未吊销；刷新设备列表，先按正常流程吊销，不自动反复删除。

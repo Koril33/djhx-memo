@@ -356,6 +356,33 @@
         }
       }
     },
+    "/v1/devices/{id}/record": {
+      "delete": {
+        "operationId": "forgetDeviceRecord",
+        "summary": "移除已吊销设备列表记录（不删除身份或本地笔记）",
+        "responses": {
+          "204": {
+            "description": "已移除（仍吊销时重复成功）"
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "description": "DEVICE_NOT_REVOKED：刷新后先吊销"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ]
+      }
+    },
     "/v1/devices/{id}": {
       "delete": {
         "operationId": "revokeDevice",
@@ -1316,6 +1343,7 @@
       "Device": {
         "type": "object",
         "properties": {
+        "can_remove": {"type":"boolean", "description":"可选能力提示；操作时重验目标已吊销"},
           "id": {
             "$ref": "#/components/schemas/Id"
           },

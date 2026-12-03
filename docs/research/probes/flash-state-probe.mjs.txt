@@ -1,0 +1,15 @@
+import {core,ev,pause,call,close} from './cdp.mjs';
+import fs from 'node:fs';
+const result={};
+const pick=async title=>{await ev(`Array.from(document.querySelectorAll('.note-card')).find(x=>x.textContent.includes(${JSON.stringify(title)})).click()`);await pause(350)};
+const undo=async()=>{await ev(`document.querySelector('.cm-content').focus()`);await call('Input.dispatchKeyEvent',{type:'keyDown',key:'z',code:'KeyZ',modifiers:2,windowsVirtualKeyCode:90});await call('Input.dispatchKeyEvent',{type:'keyUp',key:'z',code:'KeyZ',modifiers:2,windowsVirtualKeyCode:90});await pause(650)};
+try{
+for(const name of ['FLASH_A','FLASH_B']){const r=await core({action:'create',profile_id:'local',request_id:crypto.randomUUID(),content:'# '+name+'\n'+('synthetic line\n'.repeat(300))});if(!r.ok)throw Error(r.error.code)}await pause(1400);
+await pick('FLASH_A');await ev(`document.querySelector('.cm-content').focus();let line=document.querySelector('.cm-line');let r=document.createRange();r.selectNodeContents(line);r.collapse(false);let s=getSelection();s.removeAllRanges();s.addRange(r)`);await call('Input.insertText',{text:' A_MARK'});await pause(650);
+await ev(`document.querySelector('.cm-scroller').scrollTop=700`);await pause(200);result.scrollBefore=await ev(`document.querySelector('.cm-scroller').scrollTop`);
+await pick('FLASH_B');await undo();result.bHasAMarker=await ev(`document.querySelector('.cm-content').textContent.includes('A_MARK')`);result.bTitleCorrect=await ev(`document.querySelector('.cm-content').textContent.includes('FLASH_B')`);
+await pick('FLASH_A');result.scrollAfter=await ev(`document.querySelector('.cm-scroller').scrollTop`);result.aMarkerPreserved=await ev(`document.querySelector('.cm-content').textContent.includes('A_MARK')`);
+await undo();const list=await core({action:'list',profile_id:'local'});result.aUndoRemovedMarker=list.data.find(n=>n.content.includes('FLASH_A')).content.includes('A_MARK')===false;
+result.bStoredMarkerAbsent=list.data.find(n=>n.content.includes('FLASH_B')).content.includes('A_MARK')===false;
+console.log(JSON.stringify(result));fs.writeFileSync(new URL('flash-state-results.json',import.meta.url),JSON.stringify(result,null,2));
+}finally{close()}

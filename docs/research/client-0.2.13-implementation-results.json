@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-03",
+  "implementation_commit": "e2b6884295320d3bcae412728af509eac3f78708",
+  "branch": "codex/0213-client-fixes",
+  "first_sync": {
+    "production_koril_snapshot_enabled": true,
+    "allowlist_before": 2,
+    "allowlist_after": 3,
+    "all_enabled": false,
+    "actual_koril_new_device_timing_measured": false,
+    "synthetic_comparison": "first-sync-0.2.13-results.json"
+  },
+  "checks": {
+    "go_race": "passed",
+    "core_unit_passed": 88,
+    "core_unit_ignored": 1,
+    "core_real_go_integration_passed": 15,
+    "desktop_tests_passed": 76,
+    "android_jni_tests_passed": 1,
+    "android_ui_tests_passed": 2,
+    "android_regression_tests_passed": 7,
+    "android_detekt_baseline_issues": 18,
+    "android_detekt_current_issues": 18,
+    "android_detekt_new_issues": 0,
+    "web_unit_passed": 4,
+    "web_device_browser_projects_passed": 4
+  },
+  "windows_note_switch": {
+    "scrollBefore": 700,
+    "bHasAMarker": false,
+    "bTitleCorrect": true,
+    "scrollAfter": 700,
+    "aMarkerPreserved": true,
+    "aUndoRemovedMarker": true,
+    "bStoredMarkerAbsent": true
+  },
+  "windows_global_search": {
+    "reused": true,
+    "correctBody": true,
+    "selected": "RAPID_B",
+    "focused": true
+  },
+  "windows_device": {
+    "showsTarget": true,
+    "targetRemoved": true,
+    "uiRemoved": true,
+    "repeat": true
+  },
+  "linux_note_switch": {
+    "text_matches": true,
+    "same_atspi_editor": true
+  },
+  "linux_device": {
+    "hidden_from_api": true,
+    "hidden_from_ui": true,
+    "repeat_204": true
+  },
+  "production": {
+    "schema": 8,
+    "service_healthy": true,
+    "paired_backup_timer_active": true,
+    "epoch_unchanged": true,
+    "business_rows_preserved_before_exposure": true,
+    "website_feed_nginx_unchanged": true,
+    "schema8_compatible_fallback_rehearsed": true,
+    "production_failure_rollback_exercised": false
+  },
+  "not_a_release": true,
+  "details": "client-0.2.13-fix-validation.md"
+}

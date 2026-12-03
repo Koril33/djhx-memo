@@ -207,7 +207,7 @@ func (s *Store) login(ctx context.Context, a authRequest, epoch, dummyHash strin
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return session, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO devices(id,user_id,name,token_hash,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,token_hash=excluded.token_hash,expires_at=excluded.expires_at,last_seen_at=excluded.last_seen_at,revoked_at=NULL`, a.DeviceID, userID, a.DeviceName, hash(token), now, expires, now); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO devices(id,user_id,name,token_hash,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,token_hash=excluded.token_hash,expires_at=excluded.expires_at,last_seen_at=excluded.last_seen_at,revoked_at=NULL,hidden_at=NULL`, a.DeviceID, userID, a.DeviceName, hash(token), now, expires, now); e != nil {
 		return session, e
 	}
 	if e = tx.Commit(); e != nil {

@@ -838,6 +838,7 @@ fn public_message(code: &str) -> &'static str {
         "INVITE_INVALID" => "邀请码无效、已使用或已过期",
         "USERNAME_TAKEN" => "用户名已被使用",
         "RATE_LIMITED" => "请求过于频繁，请稍后重试",
+        "DEVICE_NOT_REVOKED" => "设备已重新登录，请刷新后先吊销设备",
         "DEVICE_ID_UNAVAILABLE" => "设备标识不可用，请重启应用后重试",
         "SYNC_EPOCH_MISMATCH" => "服务器恢复代次发生变化，本地内容已保留",
         "SHARE_STATE_CHANGED" => "分享状态已变化，请刷新后重新确认",

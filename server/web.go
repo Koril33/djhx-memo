@@ -171,6 +171,9 @@ func webNativeRoute(path, method string) bool {
 		return method == http.MethodPost
 	}
 	if id, ok := strings.CutPrefix(path, "/v1/devices/"); ok {
+		if id, record := strings.CutSuffix(id, "/record"); record {
+			return method == http.MethodDelete && uuidPattern.MatchString(id)
+		}
 		return method == http.MethodDelete && uuidPattern.MatchString(id)
 	}
 	if digest, ok := strings.CutPrefix(path, attachmentPrefix+"/sha256/"); ok {

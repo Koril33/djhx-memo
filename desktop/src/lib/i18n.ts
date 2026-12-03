@@ -1,6 +1,20 @@
 // Local presentation only. Never translate note content or user-provided names.
 export type Language = 'zh-CN' | 'en';
 export const messages = {
+  forgetDevice: { 'zh-CN': '删除记录', en: 'Remove record' },
+  forgetDeviceConfirm: {
+    'zh-CN': '删除这条已吊销设备记录？不会删除设备上的笔记；重新登录后会再次显示。',
+    en: 'Remove this revoked device record? Notes on the device remain. Signing in again makes the record visible.',
+  },
+  forgetDeviceDone: { 'zh-CN': '设备记录已删除。', en: 'Device record removed.' },
+  forgetDeviceFailed: {
+    'zh-CN': '设备记录未能删除，请刷新后重试。',
+    en: 'Could not remove the device record. Refresh and retry.',
+  },
+  deviceNotRevoked: {
+    'zh-CN': '设备已重新登录或尚未吊销，请刷新后先吊销。',
+    en: 'This device is active again or has not been revoked. Refresh and revoke it first.',
+  },
   editorSettings: { 'zh-CN': '编辑器', en: 'Editor' },
   shareNote: { 'zh-CN': '分享笔记', en: 'Share note' },
   imageCapacity: { 'zh-CN': '图片空间', en: 'Image storage' },

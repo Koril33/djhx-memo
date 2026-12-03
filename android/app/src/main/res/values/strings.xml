@@ -364,4 +364,9 @@
     <string name="viewer_save_as">Save image as…</string>
     <string name="viewer_saved">Image saved</string>
     <string name="viewer_save_failed">Could not save the image. Check the destination and try again.</string>
+    <string name="forget_device">Remove record</string>
+    <string name="forget_device_confirm">Remove this revoked device record? Notes on the device remain. Signing in again makes it visible.</string>
+    <string name="forget_device_done">Device record removed.</string>
+    <string name="forget_device_failed">Could not remove the device record. Refresh and retry.</string>
+    <string name="device_not_revoked">This device is active again. Refresh and revoke it first.</string>
 </resources>

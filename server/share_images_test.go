@@ -83,7 +83,7 @@ func TestSharedImageGrantBoundToCurrentNoteAndGeneration(t *testing.T) {
 	}
 	env.push(t, a, Operation{uuid(), id, "2", body, false})
 	// Reconstruct the actual v6 table/ledger with persisted token, expiry and receipt.
-	if _, err := s.db.Exec(`ALTER TABLE note_share_states DROP COLUMN image_grant; DELETE FROM schema_migrations WHERE version=7; PRAGMA user_version=6`); err != nil {
+	if _, err := s.db.Exec(`ALTER TABLE devices DROP COLUMN hidden_at; ALTER TABLE note_share_states DROP COLUMN image_grant; DELETE FROM schema_migrations WHERE version>=7; PRAGMA user_version=6`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.initialize(); err != nil {

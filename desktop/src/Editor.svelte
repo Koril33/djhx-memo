@@ -2,6 +2,7 @@
   import { createTranslator, type Language, type Translator } from './lib/i18n';
   import type { CodeHighlights } from './lib/code-highlights';
   import { onMount } from 'svelte';
+  import { DocumentStates } from './lib/document-states';
   import { generatedImageBlob, readClipboardBlob } from './lib/webkitPaste';
   import { LintController, type LintState } from './lib/lint-controller';
   import { ruleDescriptions } from './lib/markdown-lint';
@@ -43,6 +44,10 @@
 
   export let language: Language = 'en';
   export let value = '';
+  export let documentId = '';
+  export let documentGeneration = '';
+  export let cacheable = true;
+  const documentStates = new DocumentStates();
   export let highlights: CodeHighlights | undefined = undefined;
   export let composing = false;
   export let readonly = false;
@@ -325,83 +330,87 @@
     return new FindPanel(view, t);
   }
 
+  function createDocument(text: string) {
+    return EditorState.create({
+      doc: text,
+      extensions: [
+        history(),
+        highlightActiveLine(),
+        lineNumbers(),
+        markdown(),
+        codeColors,
+        syntaxHighlighting(
+          HighlightStyle.define(
+            defaultHighlightStyle.specs.map((spec) =>
+              typeof spec.color === 'string'
+                ? { ...spec, color: `var(--syntax-${spec.color.replace('#', '')})` }
+                : spec,
+            ),
+          ),
+        ),
+        // Q2 (0.2.0): CodeMirror's search match highlighter iterates only
+        // `view.visibleRanges`, so large notes already decorate just the
+        // visible/current hits. `countMatches`/`findNext`/`findPrevious` below
+        // stay full-document, keeping the complete count and navigation accurate.
+        search({
+          top: true,
+          literal: true,
+          caseSensitive: false,
+          createPanel: (editorView) => createFindPanel(editorView, createTranslator(language)),
+        }),
+        highlightSelectionMatches(),
+        keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        EditorView.lineWrapping,
+        theme,
+        localized.of(languageExtensions(language)),
+        writable.of(EditorState.readOnly.of(readonly)),
+        lintConfig.of([]),
+        EditorView.updateListener.of((update) => {
+          if (
+            update.docChanged &&
+            !update.transactions.every((t) => t.annotation(Transaction.remote))
+          ) {
+            onEdit(update.state.doc.toString());
+          }
+        }),
+        EditorView.domEventHandlers({
+          paste(event) {
+            const clip = event.clipboardData;
+            if (
+              !event.isTrusted ||
+              readonly ||
+              !onPasteImage ||
+              !clip ||
+              clip.getData('text/plain')
+            )
+              return false;
+            const files = Array.from(clip.files);
+            if (!files.some((file) => file.type.startsWith('image/'))) return false;
+            event.preventDefault();
+            onPasteImage(files.length === 1 ? files[0] : null);
+            return true;
+          },
+          blur: () => {
+            onBlur();
+          },
+          focus: () => {
+            onFocus?.();
+          },
+          compositionstart: () => {
+            onComposition(true);
+          },
+          compositionend: () => {
+            setTimeout(() => onComposition(false), 0);
+          },
+        }),
+      ],
+    });
+  }
+
   onMount(() => {
     const editor = new EditorView({
       parent: host,
-      state: EditorState.create({
-        doc: value,
-        extensions: [
-          history(),
-          highlightActiveLine(),
-          lineNumbers(),
-          markdown(),
-          codeColors,
-          syntaxHighlighting(
-            HighlightStyle.define(
-              defaultHighlightStyle.specs.map((spec) =>
-                typeof spec.color === 'string'
-                  ? { ...spec, color: `var(--syntax-${spec.color.replace('#', '')})` }
-                  : spec,
-              ),
-            ),
-          ),
-          // Q2 (0.2.0): CodeMirror's search match highlighter iterates only
-          // `view.visibleRanges`, so large notes already decorate just the
-          // visible/current hits. `countMatches`/`findNext`/`findPrevious` below
-          // stay full-document, keeping the complete count and navigation accurate.
-          search({
-            top: true,
-            literal: true,
-            caseSensitive: false,
-            createPanel: (editorView) => createFindPanel(editorView, createTranslator(language)),
-          }),
-          highlightSelectionMatches(),
-          keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-          EditorView.lineWrapping,
-          theme,
-          localized.of(languageExtensions(language)),
-          writable.of(EditorState.readOnly.of(readonly)),
-          lintConfig.of([]),
-          EditorView.updateListener.of((update) => {
-            if (
-              update.docChanged &&
-              !update.transactions.every((t) => t.annotation(Transaction.remote))
-            ) {
-              onEdit(update.state.doc.toString());
-            }
-          }),
-          EditorView.domEventHandlers({
-            paste(event) {
-              const clip = event.clipboardData;
-              if (
-                !event.isTrusted ||
-                readonly ||
-                !onPasteImage ||
-                !clip ||
-                clip.getData('text/plain')
-              )
-                return false;
-              const files = Array.from(clip.files);
-              if (!files.some((file) => file.type.startsWith('image/'))) return false;
-              event.preventDefault();
-              onPasteImage(files.length === 1 ? files[0] : null);
-              return true;
-            },
-            blur: () => {
-              onBlur();
-            },
-            focus: () => {
-              onFocus?.();
-            },
-            compositionstart: () => {
-              onComposition(true);
-            },
-            compositionend: () => {
-              setTimeout(() => onComposition(false), 0);
-            },
-          }),
-        ],
-      }),
+      state: createDocument(value),
     });
     // Some WebKitGTK versions expose a blank paste followed by insertFromPaste.
     // Allow exactly that event pair in the same task, before CodeMirror's empty-paste fallback.
@@ -455,7 +464,9 @@
       lintPanel = true;
     });
     onFindApi?.({
-      open: () => openSearchPanel(editor),
+      open: () => {
+        return openSearchPanel(editor);
+      },
       run: (query) => {
         editor.dispatch({
           effects: setSearchQuery.of(
@@ -486,6 +497,36 @@
     };
   });
 
+  $: if (view && !composing && !view.compositionStarted) {
+    const normalized = value.replace(/\r\n?/g, '\n');
+    const saved = documentStates.activate(
+      documentId,
+      documentGeneration,
+      normalized,
+      cacheable,
+      view.state,
+      view.scrollDOM.scrollTop,
+      view.scrollDOM.scrollLeft,
+      view.scrollSnapshot(),
+    );
+    if (saved !== undefined && !view.compositionStarted) {
+      const installed = saved?.state ?? createDocument(normalized);
+      view.setState(installed);
+      // Pixel offsets drift while CodeMirror measures virtualized lines. Its snapshot
+      // anchors restoration to a document position and survives height estimation.
+      view.dispatch({
+        effects:
+          saved?.scroll ??
+          EditorView.scrollIntoView(0, {
+            y: 'start',
+            x: 'start',
+            yMargin: 0,
+            xMargin: 0,
+          }),
+      });
+      view = view;
+    }
+  }
   $: normalizedValue = value.replace(/\r\n?/g, '\n');
   $: if (view && view.state.doc.toString() !== normalizedValue) {
     // CodeMirror owns composition. A state/event refresh must not interrupt the IME.

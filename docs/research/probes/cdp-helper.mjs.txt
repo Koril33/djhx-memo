@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+const targets=await(await fetch('http://127.0.0.1:39326/json/list')).json();
+const ws=new WebSocket(targets.find(x=>x.type==='page').webSocketDebuggerUrl);
+await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});let id=0;const pending=new Map();ws.onmessage=e=>{const v=JSON.parse(e.data);if(v.id){const p=pending.get(v.id);pending.delete(v.id);v.error?p.reject(v.error):p.resolve(v.result)}};
+export const call=(method,params={})=>new Promise((resolve,reject)=>{pending.set(++id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))});
+export async function ev(expression){const r=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value}
+export const core=r=>ev(`window.__TAURI_INTERNALS__.invoke('core_invoke',{requestJson:${JSON.stringify(JSON.stringify(r))}}).then(JSON.parse)`);
+export const pause=ms=>new Promise(r=>setTimeout(r,ms));
+export async function shot(name){fs.writeFileSync(new URL(name,import.meta.url),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'))}
+export const close=()=>ws.close();

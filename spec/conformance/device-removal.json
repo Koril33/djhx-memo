@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {"id":"DR-ACTIVE","target":"active","http":409,"code":"DEVICE_NOT_REVOKED"},
+    {"id":"DR-REVOKED","target":"revoked","http":204,"forgotten":true},
+    {"id":"DR-REPEAT","target":"hidden","http":204,"forgotten":true},
+    {"id":"DR-OTHER","target":"other_account","http":404,"code":"NOT_FOUND"},
+    {"id":"DR-MISSING","target":"missing","http":404,"code":"NOT_FOUND"},
+    {"id":"DR-RELOGIN","target":"reauthorized","http":409,"code":"DEVICE_NOT_REVOKED"}
+  ]
+}
