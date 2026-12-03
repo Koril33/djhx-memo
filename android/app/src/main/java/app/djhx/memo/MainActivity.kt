@@ -626,7 +626,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                             codeHighlights = codeHighlights,
                             modifier = Modifier.fillMaxSize(),
                             images = images,
-                            decodeImage = native?.let { it::decodeImage },
+                            imageGateway = native,
                             onTask = model::toggleTask,
                             onLink = onLink
                         )

@@ -1,0 +1,165 @@
+package app.djhx.memo
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import java.util.UUID
+
+/** Real dialog, touch events and DocumentsUI. Host compares the returned filename to the authorized digest. */
+internal fun verifyImageViewer(
+    node: (String) -> AccessibilityNodeInfo?,
+    await: (() -> Boolean) -> Unit,
+    model: MemoModel
+) = ViewerProbe(node, await).verify(model)
+
+private class ViewerProbe(private val node: (String) -> AccessibilityNodeInfo?, private val await: (() -> Boolean) -> Unit) {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val ui = inst.uiAutomation
+    private fun click(vararg labels: String) {
+        await { labels.any { node(it) != null } }
+        var n = labels.firstNotNullOf { node(it) }
+        while (!n.isClickable && n.parent != null) n = n.parent
+        assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+    private fun saveButton() = node("Save image as…") ?: node("图片另存为…")
+    fun verify(model: MemoModel) {
+        click("QA block")
+        await { saveButton() != null }
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { saveButton() == null }
+        tapInlineImage()
+        await { saveButton() != null }
+        verifyPinch()
+        verifySave(model)
+    }
+
+    private fun screenshot(): Bitmap = checkNotNull(ui.takeScreenshot()).let { raw ->
+        try { raw.copy(Bitmap.Config.ARGB_8888, false) } finally { raw.recycle() }
+    }
+
+    private fun tapInlineImage() {
+        // InlineTextContent is merged with the surrounding paragraph in the accessibility tree.
+        // Tap the actual displayed thumbnail below the standalone fixture, not a composable callback.
+        val thumb = Rect()
+        await {
+            thumb.setEmpty()
+            val screen = screenshot()
+            try {
+                for (y in 0 until screen.height step 6) {
+                    val row = Rect()
+                    for (x in 0 until screen.width step 6) {
+                        val pixel = screen.getPixel(x, y)
+                        if (Color.red(pixel) < 12 && Color.green(pixel) > 240 && Color.blue(pixel) > 240) {
+                            row.union(
+                                x,
+                                y,
+                                x + 1,
+                                y + 1
+                            )
+                        }
+                    }
+                    if (row.width() in screen.width / 12..screen.width / 2) thumb.union(row)
+                }
+            } finally { screen.recycle() }
+            thumb.height() > 12
+        }
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val tap = MotionEvent.obtain(
+                time,
+                SystemClock.uptimeMillis(),
+                action,
+                thumb.exactCenterX(),
+                thumb.exactCenterY(),
+                0
+            )
+            tap.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { assertTrue(ui.injectInputEvent(tap, true)) } finally { tap.recycle() }
+        }
+    }
+
+    private fun verifyPinch() {
+        val rect = Rect().also { checkNotNull(node("QA inline")).getBoundsInScreen(it) }
+        val x = rect.centerX()
+        val y = rect.centerY()
+        fun cyanHeight(): Int {
+            val shot = screenshot()
+            try {
+                return (rect.top.coerceAtLeast(0) until minOf(rect.bottom, shot.height)).count {
+                    val p = shot.getPixel(x, it)
+                    Color.red(p) < 12 && Color.green(p) > 240 && Color.blue(p) > 240
+                }
+            } finally { shot.recycle() }
+        }
+        val before = cyanHeight()
+        assertTrue(before > 0)
+        val down = SystemClock.uptimeMillis()
+        fun touch(action: Int, count: Int, distance: Int) {
+            val ids = Array(count) { i ->
+                MotionEvent.PointerProperties().apply {
+                    id = i
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                }
+            }
+            val coords = Array(count) { i ->
+                MotionEvent.PointerCoords().apply {
+                    this.x = (if (i == 0) x - distance else x + distance).toFloat()
+                    this.y = y.toFloat()
+                    pressure = 1f
+                    size = 1f
+                }
+            }
+            val ev = MotionEvent.obtain(
+                down, SystemClock.uptimeMillis(), action, count, ids, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
+            )
+            try { assertTrue(ui.injectInputEvent(ev, true)) } finally { ev.recycle() }
+        }
+        touch(MotionEvent.ACTION_DOWN, 1, 30)
+        touch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 30)
+        for (distance in 40..100 step 10) touch(MotionEvent.ACTION_MOVE, 2, distance)
+        touch(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 100)
+        touch(MotionEvent.ACTION_UP, 1, 100)
+        await { cyanHeight() > before * 1.25 }
+    }
+
+    private fun verifySave(model: MemoModel) {
+        click("Save image as…", "图片另存为…")
+        fun findEdit(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (n == null) return null
+            if (n.isEditable) return n
+            return (0 until n.childCount).firstNotNullOfOrNull { findEdit(n.getChild(it)) }
+        }
+        await { ui.rootInActiveWindow?.packageName?.endsWith("documentsui") == true && findEdit(ui.rootInActiveWindow) != null }
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { saveButton()?.isEnabled == true && ui.rootInActiveWindow?.packageName?.endsWith("documentsui") != true }
+        assertNull(node("Image saved") ?: node("图片已保存"))
+        click("Save image as…", "图片另存为…")
+        await { ui.rootInActiveWindow?.packageName?.endsWith("documentsui") == true && findEdit(ui.rootInActiveWindow) != null }
+        val edit = checkNotNull(findEdit(ui.rootInActiveWindow))
+        val filename = "memo-viewer-${UUID.randomUUID()}." + edit.text.toString().substringAfterLast('.')
+        assertTrue(
+            edit.performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, filename)
+                }
+            )
+        )
+        click("Save", "SAVE", "保存")
+        await { node("Image saved") != null || node("图片已保存") != null }
+        inst.sendStatus(
+            2,
+            Bundle().apply {
+                putString("viewer_filename", filename)
+                putString("viewer_digest", Regex("sha256/([a-f0-9]{64})").find(model.content)!!.groupValues[1])
+            }
+        )
+    }
+}

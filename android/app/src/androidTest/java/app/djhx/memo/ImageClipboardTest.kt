@@ -148,7 +148,9 @@ class ImageClipboardTest {
 
     @Test fun actualLongPressMenuOffersImagePaste() = exercise(true, fromMenu = true)
 
-    private fun exercise(usingClipboard: Boolean, fromMenu: Boolean = false) {
+    @Test fun openBothImagesZoomAndSave() = exercise(false) { verifyImageViewer(::node, ::await, it) }
+
+    private fun exercise(usingClipboard: Boolean, fromMenu: Boolean = false, onPreview: (MemoModel) -> Unit = {}) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("isolatedImagePaste") == "true")
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val previousFlags = automation.serviceInfo.flags
@@ -246,6 +248,7 @@ class ImageClipboardTest {
                 val bounds = Rect().also { node("QA block")!!.getBoundsInScreen(it) }
                 assertTrue("Standalone image must not retain the old inline width", bounds.width() > input.width * .7)
                 assertEquals(16.0 / 9, bounds.width().toDouble() / bounds.height(), .05)
+                onPreview(model)
             }
         } finally {
             if (fromMenu) automation.serviceInfo = automation.serviceInfo.apply { flags = previousFlags }

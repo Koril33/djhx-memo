@@ -24,6 +24,7 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +66,6 @@ import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.ThematicBreak
 import uniffi.djhx_memo_core.LocalPreviewNode
-import uniffi.djhx_memo_core.LocalPreviewObject
 import org.commonmark.node.Text as TextNode
 
 @Composable
@@ -75,7 +75,7 @@ internal fun MarkdownPreview(
     codeHighlights: CodeHighlights? = null,
     modifier: Modifier = Modifier,
     images: List<LocalPreviewNode> = emptyList(),
-    decodeImage: (suspend (LocalPreviewObject) -> android.graphics.Bitmap?)? = null,
+    imageGateway: CoreGateway? = null,
     onTask: (Int) -> Unit,
     onLink: (String) -> Unit
 ) {
@@ -85,8 +85,17 @@ internal fun MarkdownPreview(
     val style = rememberMarkdownStyle(isLargeNote(source))
     val scroll = rememberScrollState()
     val viewport = remember(scroll) { AttachmentViewport(scroll) }
-    val attachments = remember(source, images, viewport, decodeImage) {
-        if (decodeImage == null || !withPositions) null else AttachmentRendering(source, images, viewport, decodeImage)
+    val attachments = remember(source, images, viewport, imageGateway) {
+        if (!withPositions || imageGateway == null) return@remember null
+        AttachmentRendering(source, images, viewport, imageGateway::decodeImage)
+    }
+    val opened = attachments?.opened
+    if (imageGateway != null && opened != null) {
+        opened.`object`?.let { grant ->
+            key(grant) {
+                ImageViewer(grant, opened.alt, imageGateway) { attachments.opened = null }
+            }
+        }
     }
     CompositionLocalProvider(LocalMarkdownStyle provides style, LocalAttachmentRendering provides attachments) {
         Box(modifier.attachmentViewport(viewport).verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
