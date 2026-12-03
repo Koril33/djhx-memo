@@ -1,0 +1,61 @@
+diff --git a/desktop/src/App.svelte b/desktop/src/App.svelte
+index d9eff48..b6022de 100644
+--- a/desktop/src/App.svelte
++++ b/desktop/src/App.svelte
+@@ -646,0 +647 @@
++    noteOpening ||
+@@ -843,0 +845 @@
++  let noteOpening = false;
+@@ -844,0 +847,3 @@
++    if (noteOpening || busy || lifecyclePending || editor.composing) return;
++    noteOpening = true;
++    try {
+@@ -850 +855 @@
+-    documentKey++;
++
+@@ -851,0 +857 @@
++    } catch(error) { failure=error; } finally { noteOpening=false; }
+@@ -2017 +2023 @@
+-            on:click={() => (selecting ? toggleSelection(note.id) : run(() => selectNote(note)))}
++            on:click={() => (selecting ? toggleSelection(note.id) : selectNote(note))}
+@@ -2386 +2392 @@
+-            {#key documentKey}<Editor
++            <Editor documentId={`${state?.profile.id}:${editor.note?.id ?? "draft"}`}
+@@ -2416 +2422 @@
+-              />{/key}
++              />
+diff --git a/desktop/src/Editor.svelte b/desktop/src/Editor.svelte
+index 50ea24b..6adc4e1 100644
+--- a/desktop/src/Editor.svelte
++++ b/desktop/src/Editor.svelte
+@@ -45,0 +46,3 @@
++  export let documentId = '';
++  let activeDocument = '';
++  const documents = new Map<string, { state: EditorState; scroll: number }>();
+@@ -328,5 +331,3 @@
+-  onMount(() => {
+-    const editor = new EditorView({
+-      parent: host,
+-      state: EditorState.create({
+-        doc: value,
++  function createDocument(text: string) {
++    return EditorState.create({
++        doc: text,
+@@ -404 +405,7 @@
+-      }),
++      });
++  }
++
++  onMount(() => {
++    const editor = new EditorView({
++      parent: host,
++      state: createDocument(value),
+@@ -488,0 +496,8 @@
++
++  $: if (view && documentId !== activeDocument && !view.compositionStarted) {
++    if (activeDocument) documents.set(activeDocument, {state: view.state, scroll: view.scrollDOM.scrollTop});
++    const cached = documents.get(documentId);
++    view.setState(cached && cached.state.doc.toString() === value ? cached.state : createDocument(value));
++    view.scrollDOM.scrollTop = cached?.scroll ?? 0;
++    activeDocument = documentId;
++  }

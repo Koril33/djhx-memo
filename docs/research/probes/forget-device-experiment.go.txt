@@ -1,0 +1,40 @@
+package memo
+
+import("context";"database/sql";"encoding/json";"sync";"testing")
+
+func TestResearchForgetActorAndLoginRace(t *testing.T){
+ c:=setup(t);a:=c.account(t,"forget-race");b:=c.account(t,"forget-other")
+ if _,e:=c.store.db.Exec("ALTER TABLE devices ADD COLUMN hidden_at TEXT");e!=nil{t.Fatal(e)}
+ actor:=c.identity(t,a);other:=c.identity(t,b)
+ login:=func(id string)Session {code,raw,_:=c.request("POST","/v1/auth/login","",map[string]string{"username":"forget-race","password":"correct long password","device_id":id,"device_name":"Synthetic"});var s Session;if code!=200||json.Unmarshal(raw,&s)!=nil{t.Error("login failed",code)};return s}
+ forget:=func(who identity,id string)int {
+  tx,e:=c.store.db.BeginTx(context.Background(),nil);if e!=nil{t.Error(e);return 500};defer tx.Rollback()
+  if e=validIdentity(context.Background(),tx,who,stamp(c.store.now()));e!=nil{return 401}
+  var revoked,hidden sql.NullString
+  if e=tx.QueryRow("SELECT revoked_at,hidden_at FROM devices WHERE user_id=? AND id=?",who.UserID,id).Scan(&revoked,&hidden);e==sql.ErrNoRows{return 404}else if e!=nil{t.Error(e);return 500}
+  if !revoked.Valid{return 409}
+  if _,e=tx.Exec("UPDATE devices SET hidden_at=COALESCE(hidden_at,?) WHERE user_id=? AND id=?",stamp(c.store.now()),who.UserID,id);e!=nil{t.Error(e);return 500}
+  if e=tx.Commit();e!=nil{t.Error(e);return 500};return 204
+ }
+ target:=login(uuid());id:=target.DeviceID
+ if forget(actor,id)!=409||forget(other,id)!=404{t.Fatal("active/isolation")}
+ if code,_,_:=c.request("DELETE","/v1/devices/"+id,a.Token,nil);code!=204{t.Fatal(code)}
+ if forget(actor,id)!=204||forget(actor,id)!=204{t.Fatal("idempotence")}
+ fresh:=login(id)
+ var hidden sql.NullString;c.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?",id).Scan(&hidden);if hidden.Valid{t.Fatal("login did not clear hidden atomically")}
+ if forget(actor,id)!=409{t.Fatal("stale removal hid reauthorized device")}
+ if code,_,_:=c.request("GET","/v1/sync/status",target.Token,nil);code!=401{t.Fatal("old token valid")}
+ for i:=0;i<10;i++ {
+  if code,_,_:=c.request("DELETE","/v1/devices/"+id,a.Token,nil);code!=204{t.Fatal(code)}
+  var wg sync.WaitGroup;wg.Add(2);var status int;start:=make(chan struct{})
+  go func(){defer wg.Done();<-start;status=forget(actor,id)}()
+  go func(){defer wg.Done();<-start;fresh=login(id)}()
+  close(start);wg.Wait()
+  if status!=204&&status!=409{t.Fatal("unexpected race result",status)}
+  c.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?",id).Scan(&hidden);if hidden.Valid{t.Fatal("reauthorized device left hidden")}
+ }
+ if code,_,_:=c.request("GET","/v1/sync/status",fresh.Token,nil);code!=200{t.Fatal("fresh session unavailable")}
+ if code,_,_:=c.request("DELETE","/v1/devices/"+a.DeviceID,a.Token,nil);code!=204{t.Fatal(code)}
+ if forget(actor,id)!=401{t.Fatal("revoked actor allowed")}
+ t.Log("actor recheck, active rejection, isolation, repeat removal, atomic relogin unhide, old-token rejection and ten login/removal races passed; private transaction prototype, not HTTP removal endpoint")
+}

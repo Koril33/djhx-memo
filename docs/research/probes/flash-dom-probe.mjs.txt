@@ -1,0 +1,11 @@
+import {core,ev,pause,shot,close} from './cdp.mjs';
+try{
+const s=await core({action:'state'});console.log('profile',s.data.profile.kind,s.data.profile.id);
+if(s.data.profile.kind!=='local')throw Error('Expected isolated local space');
+for(let n=0;n<2;n++)console.log('create',(await core({action:'create',profile_id:s.data.profile.id,request_id:crypto.randomUUID(),content:'# RESEARCH '+n+'\n'+('synthetic line\n'.repeat(300))})).ok);
+await pause(1500);console.log((await ev('document.body.innerText')).slice(0,1000));
+await ev(`window.__probe=[];window.__observer=new MutationObserver(records=>{for(const r of records){if(r.type==='attributes'&&r.attributeName==='disabled')window.__probe.push({time:performance.now(),disabled:r.target.disabled,opacity:getComputedStyle(r.target).opacity,cl:r.target.className});for(const n of r.removedNodes)if(n.nodeType===1&&(n.matches?.('.cm-editor')||n.querySelector?.('.cm-editor')))window.__probe.push({removed:true,time:performance.now()})}});__observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled']});document.querySelector('.note-card').click()`);
+await pause(500);await shot('note-open.png');
+await ev(`window.__oldEditor=document.querySelector('.cm-editor');document.querySelectorAll('.note-card')[1].click()`);await pause(500);
+console.log('switch',await ev(`({reused:window.__oldEditor===document.querySelector('.cm-editor'),events:__probe,focused:document.activeElement?.className})`));await shot('note-switch.png');
+}finally{close()}
