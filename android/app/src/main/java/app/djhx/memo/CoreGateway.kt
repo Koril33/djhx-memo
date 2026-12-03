@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -88,6 +89,23 @@ class CoreGateway(context: Context) : CoreBridge {
         while (maxOf(image.width, image.height) / sample.toUInt() > 640u) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size, options)
+    }
+
+    /** One full-resolution bitmap for the actively viewed, bounded Core object only. */
+    internal suspend fun loadViewerImage(grant: LocalPreviewObject): ViewerImage = withContext(Dispatchers.IO) {
+        val image = core.readLocalPreviewObject(grant)
+        ViewerImage(checkNotNull(BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size)), image.mime)
+    }
+
+    internal suspend fun saveViewerImage(grant: LocalPreviewObject, mime: String, destination: Uri) = withContext(
+        Dispatchers.IO
+    ) {
+        require(destination.scheme == "content")
+        // Revalidate the original grant after SAF returns. Never encode the displayed bitmap.
+        val image = core.readLocalPreviewObject(grant)
+        check(image.mime == mime)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        checkNotNull(appContext.contentResolver.openOutputStream(destination, "wt")).use { it.write(image.bytes) }
     }
 
     private fun resultData(raw: String): Any {

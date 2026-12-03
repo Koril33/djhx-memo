@@ -361,4 +361,7 @@
     <string name="image_export_budget">图片总大小超过 128 MiB。可取消，或仅导出文字和附件清单。</string>
     <string name="image_export_missing">有 %1$d 张图片不可用。可取消后重试，或仅导出文字和附件清单。</string>
     <string name="export_text_only">仅导出文字</string>
+    <string name="viewer_save_as">图片另存为…</string>
+    <string name="viewer_saved">图片已保存</string>
+    <string name="viewer_save_failed">图片未能保存，请检查目标文件并重试。</string>
 </resources>

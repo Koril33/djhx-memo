@@ -361,4 +361,7 @@
     <string name="image_export_budget">Images exceed 128 MiB. Cancel, or export text with an attachment manifest.</string>
     <string name="image_export_missing">%1$d images are unavailable. Cancel to retry, or export text with an attachment manifest.</string>
     <string name="export_text_only">Export text only</string>
+    <string name="viewer_save_as">Save image as…</string>
+    <string name="viewer_saved">Image saved</string>
+    <string name="viewer_save_failed">Could not save the image. Check the destination and try again.</string>
 </resources>

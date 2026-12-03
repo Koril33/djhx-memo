@@ -3,6 +3,7 @@ package app.djhx.memo
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +70,7 @@ internal class AttachmentRendering(
     val viewport: AttachmentViewport,
     val decode: suspend (LocalPreviewObject) -> Bitmap?
 ) {
+    var opened by mutableStateOf<LocalPreviewNode?>(null)
     private val ranges = nodes.groupBy { it.start.toInt() to it.end.toInt() }
 
     fun node(image: MarkdownImage): LocalPreviewNode? = ranges[imageOccurrence(image, source)]?.singleOrNull()
@@ -84,12 +86,12 @@ internal class AttachmentRendering(
         } else {
             Modifier
         }
-        PreviewImage(node, viewport, decode, layout)
+        PreviewImage(node, viewport, decode, layout) { opened = node }
     }
 
     fun inline(node: LocalPreviewNode): InlineTextContent = InlineTextContent(
         Placeholder(7.em, 5.em, PlaceholderVerticalAlign.TextCenter)
-    ) { PreviewImage(node, viewport, decode) }
+    ) { PreviewImage(node, viewport, decode) { opened = node } }
 }
 
 internal val LocalAttachmentRendering = compositionLocalOf<AttachmentRendering?> { null }
@@ -134,7 +136,8 @@ private fun PreviewImage(
     node: LocalPreviewNode,
     viewport: AttachmentViewport,
     decode: suspend (LocalPreviewObject) -> Bitmap?,
-    modifier: Modifier = Modifier.fillMaxSize()
+    modifier: Modifier = Modifier.fillMaxSize(),
+    onOpen: () -> Unit
 ) {
     var position by remember { mutableStateOf(Rect.Zero) }
     // Layout callbacks update the unscrolled position; scrolling invalidates visibility
@@ -176,7 +179,7 @@ private fun PreviewImage(
         if (value == null) {
             Text(stringResource(R.string.image_unavailable, label))
         } else {
-            Image(value.asImageBitmap(), contentDescription = label, Modifier.fillMaxSize())
+            Image(value.asImageBitmap(), contentDescription = label, Modifier.fillMaxSize().clickable(onClick = onOpen))
         }
     }
 }
