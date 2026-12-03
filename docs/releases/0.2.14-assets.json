@@ -1,0 +1,57 @@
+{
+  "tag": "v0.2.14",
+  "commit": "378c268f050c120f56c8acbbeb9b9ad5b16d9f9e",
+  "run_id": 47114028003,
+  "draft": true,
+  "url": "https://github.com/Koril33/djhx-memo/releases/tag/untagged-4525bdf81bbbac8068e7",
+  "jobs_passed": 7,
+  "sha256": {
+    "djhx-memo-0.2.14-android.apk": "b7d52ece33401c0b00d25d890190a50948df398e4af7f38cb254b5fa432a8609",
+    "djhx-memo-0.2.14-linux-amd64.deb": "6c2118511edcdfa73597621804192bc18eaab1ed11faad659d4c32a18691e441",
+    "djhx-memo-0.2.14-windows-x64-setup.exe": "96104b2fbdef4e4a3c208786dbbc6be127cab3bdee58ac29dd9e1c1c6f9fb55b",
+    "djhx-memo-0.2.14-windows-x64-setup.exe.sig": "4fc2704e845240a92b730524ce0a7489d0a7b299ac6d62439c35f844d1102f00",
+    "djhx-memo-linux-amd64.deb": "6c2118511edcdfa73597621804192bc18eaab1ed11faad659d4c32a18691e441",
+    "djhx-memo-server-0.1.11-linux-amd64.tar.gz": "28ce3df1c1aacee5406d9f6a7f88c5f736b2ca0e59ebb21f4f029647baf8bd02",
+    "SHA256SUMS": "1b6496bc50608a74de5977e10e3c7652c565762f3a7ef0f23939603d48548437"
+  },
+  "android": {
+    "package": "app.djhx.memo",
+    "version_code": 29,
+    "min_sdk": 29,
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "original_certificate_verified": true,
+    "certificate_sha256": "ec8a88aa7aad47d51fa07ffddb4a17bb69c4aad71ee3c0dd4b3ad0eb4f5cdcdb"
+  },
+  "windows": {
+    "updater_signature_verified": true,
+    "version_binding": "0.2.14",
+    "resource_versions": {
+      "installer": [
+        0,
+        2,
+        14,
+        0
+      ],
+      "application": [
+        0,
+        2,
+        14,
+        0
+      ]
+    }
+  },
+  "linux": {
+    "version": "0.2.14",
+    "architecture": "amd64",
+    "alias_identical": true
+  },
+  "server": {
+    "version": "0.1.11",
+    "source_commit": "378c268f050c120f56c8acbbeb9b9ad5b16d9f9e",
+    "deployed_binary_sha256": "118f38c1327a613800114cdd4c68e06a76f83ba70df9e16698711c79c05a005a",
+    "production_updated": true
+  }
+}
