@@ -1,6 +1,6 @@
 # GitHub Actions CI/CD 可行性评估与建设计划
 
-统一发行规则见[规范](../spec/release-versioning.md)，实际入口见[发行流程](client-release.md)。新增版本检查、Web 制品及产物版本核对的工作流已编写，待维护者审阅后验证；下文状态与阶段记录保留其历史日期，不代表本轮已通过。
+统一发行规则见[规范](../spec/release-versioning.md)，实际入口见[发行流程](client-release.md)。新增版本检查、Web 制品及产物版本核对已获维护者测试授权，实际结果见[治理验证](release-versioning-validation.md)；下文状态与阶段记录保留其历史日期，不代表本轮已通过。
 
 - 日期：2026-11-19
 - 状态：已实施并经 `workflow_dispatch` 演练通过（版本校验、core/server 测试、四类产物**构建+签名**、draft Release 逻辑）；tag 触发的 draft Release 尚未演练。决策见 [ADR-0017](adr/0017-github-actions-ci.md)。

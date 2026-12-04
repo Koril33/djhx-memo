@@ -56,6 +56,10 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             python scripts/manage-version.py check --tag "$GITHUB_REF_NAME"
           fi
+      - name: Check documentation and release-script regressions
+        run: |
+          python scripts/check-docs.py
+          python scripts/test-release-versioning.py
 
   test:
     needs: version-check

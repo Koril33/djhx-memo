@@ -12,6 +12,7 @@
 - 验收：[validation](validation.md)　本地检查与三端 v1 清单，[三端发布前虚拟机验收实施手册](release-vm-validation.md)。
 - 运维：[operations](operations.md)　部署、备份、恢复；[云部署](cloud-deployment.md)；[下载镜像运行手册](download-mirror-deployment.md)。
 - 版本：[统一发行规范](../spec/release-versioning.md)与[发行流程](client-release.md)。
+- 版本治理验证：[脚本、CI 与构建记录](release-versioning-validation.md)。
 - CI/CD：[ci-cd-plan](ci-cd-plan.md)　GitHub Actions（决策见 [ADR-0017](adr/0017-github-actions-ci.md)）。
 - 品牌：[brand-guidelines](brand-guidelines.md)　母版与尺寸；[brand-change-workflow](brand-change-workflow.md)　变更流程。
 - 合规：[licensing](licensing.md)　[安全政策](../SECURITY.md)　[开源准备](open-source-readiness.md)　[AI 开发指南](ai-development.md)。

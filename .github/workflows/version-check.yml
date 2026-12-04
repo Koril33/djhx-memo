@@ -38,3 +38,5 @@ jobs:
           fi
       - name: Check documentation links
         run: python scripts/check-docs.py
+      - name: Test release-governance scripts in isolated fixtures
+        run: python scripts/test-release-versioning.py
