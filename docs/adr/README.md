@@ -28,5 +28,6 @@
 - [ADR-0025：账号笔记以实时只读链接分享（提议）](0025-public-note-sharing.md)
 - [ADR-0026：首版 Web 采用同源账号在线架构](0026-web-client.md)
 - [ADR-0027：统一产品发行版本](0027-unified-release-versioning.md)
+- [ADR-0028：统一编排发行与受限自动部署（提议）](0028-automated-release-deployment.md)
 
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。

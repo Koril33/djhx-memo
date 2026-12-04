@@ -13,6 +13,7 @@
 - 运维：[operations](operations.md)　部署、备份、恢复；[云部署](cloud-deployment.md)；[下载镜像运行手册](download-mirror-deployment.md)。
 - 版本：[统一发行规范](../spec/release-versioning.md)与[发行流程](client-release.md)。
 - 版本治理验证：[脚本、CI 与构建记录](release-versioning-validation.md)。
+- 自动发布研究：[完整契约](../spec/automated-release-deployment.md)与[服务器/GitHub可行性验证](release-automation-feasibility.md)。
 - CI/CD：[ci-cd-plan](ci-cd-plan.md)　GitHub Actions（决策见 [ADR-0017](adr/0017-github-actions-ci.md)）。
 - 品牌：[brand-guidelines](brand-guidelines.md)　母版与尺寸；[brand-change-workflow](brand-change-workflow.md)　变更流程。
 - 合规：[licensing](licensing.md)　[安全政策](../SECURITY.md)　[开源准备](open-source-readiness.md)　[AI 开发指南](ai-development.md)。
