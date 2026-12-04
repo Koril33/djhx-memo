@@ -1,6 +1,6 @@
 # Go 服务端
 
-本分支拟随客户端 0.2.9 打包服务端 **0.1.5**，新增默认关闭的首次云同步快照能力，协议 2 与服务端 schema 2 不变。既有客户端仍可使用原同步接口。历史 0.1.4 发行见[发布验证](../docs/releases/0.1.4-validation.md)；0.1.5 的实际验证与上线限制见 [0.2.9 候选记录](../docs/releases/0.2.9-validation.md)。
+源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 已实现 v1 HTTP API、SQLite 权威存储、邀请码注册登录、设备管理、幂等 Push、固定上界 Pull、SSE、完整 ZIP 导出和本机管理命令。行为以 [spec](../spec/README.md) 为准；已有 [独立交叉评审](../docs/reviews/server-review.md) 及 core 联调，完整三端验收仍待完成。候选实例 `https://memo.djhx.site` 的实际部署检查见 [云部署记录](../docs/cloud-deployment.md)。
 
@@ -18,7 +18,7 @@ golangci-lint run
 python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 ```
 
-发布包从仓库根目录执行 `bash scripts/package-server.sh`，输出 `dist/server/djhx-memo-server-0.1.5-linux-amd64.tar.gz`、二进制、部署资料、许可证和 SHA-256 清单。版本与当前提交写入二进制及 `BUILD.txt`；此入口只构建，不连接或升级生产服务。
+发布包从仓库根目录执行 `bash scripts/package-server.sh`，输出 `dist/server/djhx-memo-server-<version>-linux-amd64.tar.gz`、二进制、部署资料、许可证和 SHA-256 清单。版本与当前提交写入二进制及 `BUILD.txt`；此入口只构建，不连接或升级生产服务。
 
 本地开发显式开启 HTTP，数据库和 epoch 分开存放，默认不开放跨域：
 
@@ -63,7 +63,7 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 `serve` 可使用 `--registration-disabled` 停止注册；`--login-failures` 默认 5（IP 与账号各 15 分钟窗口）、`--register-attempts` 默认每 IP 每小时 5 次。限流在单进程内存保存，重启重新计数；反向代理同时限制连接。Argon2 请求并发上限 4，超额返回 503 和 Retry-After。HTTP 不输出请求正文或认证字段；CLI 失败只输出安全错误类别和路径，不能输出密码或正文。
 
-`version` 输出版本与构建提交；可通过构建 `-ldflags "-X main.version=0.1.5 -X main.commit=GIT_SHA"` 注入发布信息。设备 last_seen_at 最多每分钟落盘一次。
+`version` 输出版本与构建提交。普通构建使用自动生成的 `<version>-dev`，正式打包入口从统一来源读取版本并通过 Go ldflags 注入版本与提交号；不要另行手写发行版本。设备 last_seen_at 最多每分钟落盘一次。
 
 附件分支的 `attachments-backup`、`attachments-verify`、`attachments-restore` 专用于 Linux schema 3 的隔离停写演练，需绝对路径，不能初始化或升级现有生产库。命令与验证边界见[附件离线运维](../docs/image-attachments-offline-operations.md)。
 

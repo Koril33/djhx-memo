@@ -1,6 +1,6 @@
 # 项目文档
 
-> 当前公开基线（2026-11-22）：客户端/core0.2.2、Android code17，local schema4、server0.1.4/schema2、协议2。发行与未验收项见 [0.2.2 验证](releases/0.2.2-validation.md) 与 [生产部署](releases/0.2.2-deployment.md)；产品行为以 [spec](../spec/README.md) 为准，协作规则见 [AGENTS](../AGENTS.md)，完整 v1 验收见 [validation](validation.md)。
+源码发行版本见[唯一来源](../config/release.json)，规则见[统一发行版本](../spec/release-versioning.md)。公开、部署与验收事实见[发行记录](releases/)；产品行为以[spec](../spec/README.md)为准，协作规则见[AGENTS](../AGENTS.md)。
 
 ## 入口
 
@@ -11,6 +11,7 @@
 - 架构：[architecture](architecture.md)　模块、数据流与跨端边界。
 - 验收：[validation](validation.md)　本地检查与三端 v1 清单，[三端发布前虚拟机验收实施手册](release-vm-validation.md)。
 - 运维：[operations](operations.md)　部署、备份、恢复；[云部署](cloud-deployment.md)；[下载镜像运行手册](download-mirror-deployment.md)。
+- 版本：[统一发行规范](../spec/release-versioning.md)与[发行流程](client-release.md)。
 - CI/CD：[ci-cd-plan](ci-cd-plan.md)　GitHub Actions（决策见 [ADR-0017](adr/0017-github-actions-ci.md)）。
 - 品牌：[brand-guidelines](brand-guidelines.md)　母版与尺寸；[brand-change-workflow](brand-change-workflow.md)　变更流程。
 - 合规：[licensing](licensing.md)　[安全政策](../SECURITY.md)　[开源准备](open-source-readiness.md)　[AI 开发指南](ai-development.md)。

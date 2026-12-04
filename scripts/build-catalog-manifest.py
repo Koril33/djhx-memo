@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the update-catalog manifest for CI. Does not sign, upload or deploy.
 
-Reads version/versionCode/minSdk/ABIs from android/app/build.gradle.kts, key ids
+Reads version/versionCode from config/release.json, minSdk/ABIs from Gradle, key ids
 from config/update-trust.json, and derives the next catalog sequence from the
 deployed current.json (strictly higher, per update-publishing.md). The Android
 certificate SHA-256 is the stable release keystore certificate (unchanged since
@@ -52,6 +52,10 @@ def main():
     root = Path(__file__).resolve().parent.parent
     version = args.tag.removeprefix("v")
     version_code, min_sdk, abis = read_gradle(root)
+    release = json.loads((root / "config/release.json").read_text(encoding="utf-8"))
+    if args.tag != "v" + release["version"] or version_code != release["android_version_code"]:
+        raise SystemExit("Release tag / Android code does not match config/release.json")
+    version_code = release["android_version_code"]
     trust = json.loads((root / "config/update-trust.json").read_text(encoding="utf-8-sig"))
     catalog_key_id = next(iter(trust["catalog_keys"]))
     package_key_id = next(iter(trust["package_keys"]))
