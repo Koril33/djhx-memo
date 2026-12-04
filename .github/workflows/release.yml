@@ -1,13 +1,13 @@
 # djhx-memo 发布与构建自动化
 #
 # 触发：
-#   - push tag v*  （正式发版：构建四类签名产物 + 创建 draft Release）
+#   - push tag v*  （构建原生客户端、服务端及 Web 包 + 创建 draft Release）
 #   - workflow_dispatch（手动触发：仅构建并上传产物，不创建 Release）
 #
 # 策略（路线 A，见 docs/ci-cd-plan.md 与 docs/adr/0017-github-actions-ci.md）：
 #   - CI 构建并签名：Windows setup.exe + Tauri .sig（TAURI_SIGNING_PRIVATE_KEY）、
-#     Android 已签名 APK（原证书 keystore）、Linux DEB、服务端 tar.gz。
-#   - 签名私钥经 GitHub Secrets 注入；更新目录签名与官网部署仍在维护者服务器。
+#     Android 已签名 APK（原证书 keystore）、Linux DEB、服务端 tar.gz、Web 静态包。
+#   - 签名私钥经 GitHub Secrets 注入；更新目录由 catalog.yml 处理，生产推广另行授权。
 #   - Release 只创建为 draft，由维护者核验后公开；不覆盖已有 tag / 附件。
 #
 # 待办（后续硬化）：
@@ -38,22 +38,31 @@ jobs:
       server_version: ${{ steps.versions.outputs.server_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Read versions and verify tag
         id: versions
         run: |
-          client="$(node -p "require('./desktop/package.json').version")"
-          server="$(sed -n 's/^memo_version=//p' scripts/package-server.sh | head -n 1)"
+          python scripts/manage-version.py check
+          previous="$(python scripts/manage-version.py previous-tag)"
+          python scripts/manage-version.py check --previous-tag "$previous"
+          client="$(python scripts/manage-version.py show --field version)"
+          server="$client"
           echo "client_version=${client}" >> "$GITHUB_OUTPUT"
           echo "server_version=${server}" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" = "push" ]; then
-            tag="${GITHUB_REF_NAME#v}"
-            if [ "${client}" != "${tag}" ]; then
-              echo "::error::tag v${tag} does not match desktop client version ${client}"
-              exit 1
-            fi
+            python scripts/manage-version.py check --tag "$GITHUB_REF_NAME"
           fi
+      - name: Check documentation and release-script regressions
+        run: |
+          python scripts/check-docs.py
+          python scripts/test-release-versioning.py
 
   test:
+    needs: version-check
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -88,6 +97,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -95,6 +107,14 @@ jobs:
           cache-dependency-path: server/go.sum
       - name: Build server tarball
         run: bash scripts/package-server.sh
+      - name: Verify server package and executable version
+        env:
+          VERSION: ${{ needs.version-check.outputs.server_version }}
+        run: |
+          python scripts/release-artifacts.py verify --kind server \
+            --path "dist/server/djhx-memo-server-${VERSION}-linux-amd64.tar.gz" \
+            --binary "dist/server/djhx-memo-server-${VERSION}-linux-amd64/memo-server-linux-amd64" \
+            --commit "$GITHUB_SHA"
       - name: Collect artifact
         run: |
           mkdir -p artifacts
@@ -112,6 +132,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -140,6 +163,12 @@ jobs:
           mkdir -p artifacts
           cp "$(find src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)" \
              "artifacts/djhx-memo-${{ needs.version-check.outputs.client_version }}-linux-amd64.deb"
+      - name: Verify embedded DEB version
+        env:
+          VERSION: ${{ needs.version-check.outputs.client_version }}
+        run: |
+          python scripts/release-artifacts.py verify --kind linux \
+            --path "desktop/artifacts/djhx-memo-${VERSION}-linux-amd64.deb" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-deb
@@ -152,6 +181,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -179,6 +211,11 @@ jobs:
           Copy-Item $exe.FullName "artifacts/djhx-memo-${{ needs.version-check.outputs.client_version }}-windows-x64-setup.exe"
           $sig = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter *.sig | Select-Object -First 1
           if ($sig) { Copy-Item $sig.FullName "artifacts/djhx-memo-${{ needs.version-check.outputs.client_version }}-windows-x64-setup.exe.sig" }
+      - name: Verify embedded Windows installer version
+        env:
+          VERSION: ${{ needs.version-check.outputs.client_version }}
+        run: |
+          python scripts/release-artifacts.py verify --kind windows --path "desktop/artifacts/djhx-memo-${env:VERSION}-windows-x64-setup.exe" --commit "$env:GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
@@ -191,6 +228,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -230,14 +270,52 @@ jobs:
           mkdir -p artifacts
           cp android/app/build/outputs/apk/release/app-release.apk \
              "artifacts/djhx-memo-${{ needs.version-check.outputs.client_version }}-android.apk"
+      - name: Verify embedded APK version and signature
+        env:
+          VERSION: ${{ needs.version-check.outputs.client_version }}
+        run: |
+          python scripts/release-artifacts.py verify --kind android \
+            --path "artifacts/djhx-memo-${VERSION}-android.apk" \
+            --build-tools "$ANDROID_HOME/build-tools/36.1.0" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: android
           path: artifacts/
           retention-days: 14
 
+  web:
+    needs: version-check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            web/package-lock.json
+      - name: Build and check Web
+        run: |
+          npm --prefix desktop ci
+          npm --prefix web ci
+          bash scripts/validate-local.sh web
+      - name: Package Web with source identity
+        run: |
+          python scripts/release-artifacts.py package-web \
+            --directory web/dist --output artifacts --commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: artifacts/
+          retention-days: 14
+
   release:
-    needs: [server, linux-deb, windows-exe, android]
+    needs: [version-check, test, server, linux-deb, windows-exe, android, web]
     if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -245,6 +323,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/download-artifact@v4
         with:
           path: dist

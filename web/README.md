@@ -1,6 +1,6 @@
 # Web 客户端
 
-Web 在 `v0.2.12` 基线上提供账号笔记的在线编辑与管理。每个官方或自建实例可单独启用同源入口 `/app/`。未提交文本可在同一账号下恢复，完整离线库和免登录本机空间另行评估。
+源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)。Web 提供账号笔记的在线编辑与管理。每个官方或自建实例可单独启用同源入口 `/app/`。未提交文本可在同一账号下恢复，完整离线库和免登录本机空间另行评估。
 
 行为、架构和开发验证分别见 [Web 首版契约](../spec/web-client.md)、[ADR-0026](../docs/adr/0026-web-client.md) 与 [开发计划](../docs/web-client-development.md)。原生桌面入口见 [desktop](../desktop/README.md)。
 

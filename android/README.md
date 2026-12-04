@@ -1,6 +1,6 @@
 # Android 客户端
 
-公开稳定版为0.2.1（Android code16），已修复桌面空白页和Android搜索布局；实际检查及未验收项见[0.2.1记录](../docs/releases/0.2.1-validation.md)。0.2.2源码（code17/core0.2.2）已接入固定下载源选择，不包含Android lint；见[开发文档](../docs/client-0.2.2-development.md)及[验证记录](../docs/releases/0.2.2-validation.md)，尚未公开/部署；历史版本记录保留如下。
+源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 **0.1.10/code11已公开发布**，统一品牌、单篇Markdown导出和删除留白；API35正式0.1.9→0.1.10安装/原笔记保留通过，边界见[0.1.10记录](../docs/releases/0.1.10-validation.md)。
 
@@ -104,7 +104,7 @@ UI、网络恢复触发及 WorkManager 共享应用单例 core；后台仅尽力
 
 ## 0.1.10品牌与单笔记导出
 
-源码为0.1.10/code11，显示名和sunrise资源由[统一品牌配置](../assets/brand/profile.json)生成；不要手工改applicationId来刷新图标。编辑页更多菜单导出点击时的Markdown快照，列表和设置保留空间ZIP。使用系统SAF创建单个`.md`，Activity重建/切换笔记不会重定向当前请求，写入关闭后才报告成功；进程丢失快照需重新发起，不把正文放进Bundle。契约见[0.1.10](../spec/client-0.1.10.md)。
+当时源码为0.1.10/code11，显示名和sunrise资源由[统一品牌配置](../assets/brand/profile.json)生成；不要手工改applicationId来刷新图标。编辑页更多菜单导出点击时的Markdown快照，列表和设置保留空间ZIP。使用系统SAF创建单个`.md`，Activity重建/切换笔记不会重定向当前请求，写入关闭后才报告成功；进程丢失快照需重新发起，不把正文放进Bundle。契约见[0.1.10](../spec/client-0.1.10.md)。
 
 `NoteExportTest`验证真实ContentResolver写入、失败与请求隔离，文档fixture只在测试APK中声明。`NoteExportPickerTest`需显式参数`-e nativeNoteExport 1`，在专用测试设备打开真实系统文件选择器并重建Activity/切换笔记；宿主还需读取其合成输出，核对测试回执的文件名和SHA256。默认不自动向设备共享目录写入文件。
 

@@ -1,4 +1,49 @@
-# 客户端公开发布
+# 统一产品发行
+
+版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行；公开和部署仍是维护者分别授权的操作。
+
+## 准备与检查
+
+在仓库根目录使用 Python 3.11 或更新版本，仅依赖标准库。以下 VERSION/CODE 是占位参数，应替换成维护者确定的目标。
+
+```text
+python scripts/manage-version.py set VERSION --android-code CODE
+python scripts/manage-version.py check
+python scripts/manage-version.py check --base main
+python scripts/manage-version.py previous-tag
+python scripts/manage-version.py check --tag vVERSION --previous-tag vPREVIOUS
+```
+
+`set` 同时维护唯一来源及以下副本，准备全部编辑后再写入；相同输入可重复同步。若中途磁盘写入失败，可能留下部分文件，须先恢复或重新同步，不得带不一致状态发版。`check` 不写文件、不构建、不获取依赖。`--base` 用于开发基线比较，`--previous-tag` 用于严格检查新发行；`previous-tag` 在当前提交祖先中选最高稳定产品标签，排除指向当前提交的同号标签。所有历史产品标签应保持原位，不移动或覆盖。
+
+| 受管理副本 | 范围 |
+|---|---|
+| desktop/package.json、web/package.json 及各自 package-lock.json | 项目自身版本和锁文件根包版本 |
+| core/Cargo.toml、desktop/src-tauri/Cargo.toml 及各自 Cargo.lock | 两个内部 crate 的版本；不修改第三方依赖 |
+| desktop/src-tauri/tauri.conf.json | 桌面应用版本 |
+| android/app/build.gradle.kts | 正式默认 versionName/versionCode；保留 debug 和隔离测试覆盖 |
+| server/cmd/memo-server/version_generated.go | 普通 Go 构建的 `<version>-dev` 默认值 |
+| spec/openapi.yaml、spec/web-openapi.yaml | info.version；不修改 openapi 格式版本 |
+
+开发程序的 `-dev` 后缀不是独立版本：它来自同一来源，提示该二进制没有走正式打包入口。`scripts/package-server.sh` 先检查副本，再读取唯一版本，通过 Go ldflags 覆盖二进制变量并写入 BUILD.txt；不依赖手写 `memo_version`。提交号仍单独记录。
+
+## CI 与发行产物
+
+- `version-check.yml`：PR/main 的轻量只读检查，比较基线、检查副本及文档链接；不需要签名密钥。手动运行时指定用于比较的 base_ref。
+- `release.yml`：先检查所有版本、前一标签和当前 tag，随后构建原生包、服务端、Web，核对包内版本。汇总 job 等待测试和全部平台 job 成功，再创建 draft，不能据 tag 或构建号宣称已公开。
+- Web job 运行现有 Web 本地检查入口，再调用 `release-artifacts.py package-web`，把 version/commit 写入构建输出的 release.json，并归档为 `djhx-memo-<version>-web.tar.gz`。该包部署根为 /app/ 的静态资源目录，包含许可证；不自动部署。
+- `release-artifacts.py verify` 在对应平台 job 核对 APK 身份和版本及有效签名、DEB 版本、Windows 安装器 file/product version、服务端 BUILD.txt 与二进制输出；Web 打包时核对归档内容和元数据。它不替代安装升级验收、原证书连续性复核或运行行为测试。
+- `catalog.yml` 使用所选发行 tag 的源码，避免用 main 的新版本给旧发行制作目录。旧 tag 没有新版本来源时保持原脚本路径；新 tag 先做统一版本检查。目录序号和签名信任根保持原机制。
+
+workflow 修改须经维护者审阅后再打 tag。测试、签名包验收、草稿转公开、镜像推广和生产部署各自记录实际结果；同号不代表所有环境已升级。
+
+## 本轮交付边界
+
+首次交付仅编写版本治理代码和 CI；维护者审阅后已授权测试与 GitHub 手动构建，实际进展和非预期问题见[验证记录](release-versioning-validation.md)。未授权打发行 tag、公开 Release 或部署。本节是实施状态，不是另一套版本来源。
+
+## 历史发行记录
+
+以下是原有按版本追加的流程和事实，保留当时编号与上下文；与统一发行操作不同的旧编号方式不再用于新发行。
 
 > 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。
 

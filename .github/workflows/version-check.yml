@@ -1,0 +1,42 @@
+# 只读的轻量检查，不构建、不签名、不公开或部署。
+name: version-check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: 'Baseline commit/ref for version and Android code comparison'
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check source versions and baseline
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ] && [ "$BASE_REF" != "0000000000000000000000000000000000000000" ]; then
+            python scripts/manage-version.py check --base "$BASE_REF"
+          else
+            python scripts/manage-version.py check
+          fi
+      - name: Check documentation links
+        run: python scripts/check-docs.py
+      - name: Test release-governance scripts in isolated fixtures
+        run: python scripts/test-release-versioning.py

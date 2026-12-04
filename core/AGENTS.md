@@ -2,6 +2,8 @@
 
 遵循 [全局规范](../AGENTS.md)，全部禁止事项适用于本目录。
 
+版本统一遵循[发行规范](../spec/release-versioning.md)，以[唯一来源](../config/release.json)为准；本模块不独立递增发行版本。
+
 - 依 [同步协议](../spec/sync-protocol.md) 保存不可变待发快照、draft_base_rev 和更高本地代次；不得仅以 dirty 标记确认同步。
 - UI 事件、网络操作和数据库事务有明确线程边界；兼容 Android/Windows/Linux，不依赖专有路径。
 - Pull 更新 shadow 不得改变未同步编辑基准；确认旧代次不能清除新输入。

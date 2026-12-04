@@ -1,12 +1,12 @@
 # desktop
 
-公开稳定版为0.2.1（Android code16），已修复桌面空白页和Android搜索布局；实际检查及未验收项见[0.2.1记录](../docs/releases/0.2.1-validation.md)。0.2.2源码新增默认关闭的Markdown格式检查、默认开启的对照双向同步滚动，以及两源更新设置/Linux最新DEB浏览器入口；实现见[开发文档](../docs/client-0.2.2-development.md)，实际结果见[验证记录](../docs/releases/0.2.2-validation.md)，尚未公开/部署；历史版本记录保留如下。
+源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 历史客户端 **0.1.10** 已公开发布，统一sunrise图形与中英文名称，支持当前笔记Markdown导出并调整删除留白；Windows日常0.1.8→0.1.10与Linux实际DEB覆盖升级通过，具体范围见[本轮记录](../docs/releases/0.1.10-validation.md)。Windows使用原签名更新目录，Linux继续DEB系统包管理。原0.1.7安装屏障与既有数据身份保持。
 
 0.1.4 已公开发布，其三端验证、原发布签名和协议 2 部署记录见[发布验证](../docs/releases/0.1.4-validation.md)。
 
-Windows / Linux Tauri 2 客户端。Rust 后端直接链接 core，本地前端在本目录内采用 Svelte + TypeScript + Vite，编辑器使用 CodeMirror 6；不依赖尚未开发的独立 Web 工程。
+Windows / Linux Tauri 2 客户端。Rust 后端直接链接 core，本地前端在本目录内采用 Svelte + TypeScript + Vite，编辑器使用 CodeMirror 6；原生运行不依赖 Web 客户端部署。
 
 此前 0.1.3 加入共享离线代码高亮，保留 0.1.2 控件修正、0.1.1 设计及 0.1.0 核心功能，包含托盘、未登录笔记、账号、Markdown、搜索、回收站、导出与同步。全局快捷键、开机自启继续暂缓；Windows 自动更新按 0.1.5 契约启用，Linux 自动安装更新仍暂缓。Windows 首先验收负责人当前的 Windows 10 22H2 x86_64，Windows 11 兼容性另行记录；Linux 默认 Ubuntu 24.04 x86_64，验证 Wayland/X11、输入法及 AppIndicator 环境。
 

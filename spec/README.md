@@ -1,9 +1,10 @@
 # v1 产品与技术契约
 
-发行基线：客户端/core **0.2.6**、Android code21，local schema4、server0.1.4/schema2、协议2，HTTP路径 /v1；更新于2026-11-26。0.2.4/0.2.5/0.2.6 为 0.2.3 设置交互热修、均已公开发布但未单独入库（0.2.7 按“基线段注明”收口）。发行与公网检查不替代真实覆盖升级/设备矩阵；同步、鉴权与删除继续遵守既有契约。
+源码发行版本见[唯一来源](../config/release.json)，管理规则见[统一发行版本](release-versioning.md)。协议和数据库迁移分别按各自契约演进；公开、部署与验收事实见[发行记录](../docs/releases/)，不由源码版本推断。
 
 | 文档 | 定义内容 |
 |---|---|
+| [release-versioning.md](release-versioning.md) | 统一发行来源、递增、开发构建、tag 和版本检查 |
 | [client-0.2.14.md](client-0.2.14.md) | 首次同步、设备记录删除、桌面切换稳定性；0.2.14仅准备Release draft，实际制品见发行记录 |
 | [web-client.md](web-client.md) / [web-openapi.yaml](web-openapi.yaml) | Web 专项首版：同源账号登录、权威笔记读写、浏览器交互和验收 |
 | [client-0.2.13.md](client-0.2.13.md) | **已实现，验收/开放中**：Web 账号端加固（草稿会话隔离、回执持久化、分享确认绑定）与 server 0.1.10 导出/搜索/附件边界 |
