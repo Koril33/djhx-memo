@@ -106,12 +106,22 @@ def verify(kind, path, expected, build_tools=None, binary=None):
             raise ValueError("DEB embedded version mismatch")
     elif kind == "windows":
         # Path is data in an environment variable, never PowerShell source.
-        code = "$v=(Get-Item -LiteralPath $env:DJHX_RELEASE_ARTIFACT_PATH).VersionInfo; Write-Output $v.FileVersion; Write-Output $v.ProductVersion"
-        values = subprocess.check_output(
+        code = ("$v=(Get-Item -LiteralPath $env:DJHX_RELEASE_ARTIFACT_PATH).VersionInfo; "
+                "[ordered]@{file=$v.FileVersion;product=$v.ProductVersion;"
+                "file_parts=@($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart);"
+                "product_parts=@($v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart,$v.ProductPrivatePart)}"
+                " | ConvertTo-Json -Compress")
+        values = json.loads(subprocess.check_output(
             ["pwsh", "-NoProfile", "-Command", code], text=True, encoding="utf-8",
-            env={**os.environ, "DJHX_RELEASE_ARTIFACT_PATH": str(path.resolve())}).strip().splitlines()
-        if values != [version + ".0", version + ".0"]:
-            raise ValueError("Windows installer file/product version mismatch")
+            env={**os.environ, "DJHX_RELEASE_ARTIFACT_PATH": str(path.resolve())}))
+        # NSIS VERSION text is SemVer; VERSIONWITHBUILD fixed fields have four parts.
+        # Match both independently rather than assuming FileVersion renders fixed fields.
+        parts = [int(part) for part in version.split(".")] + [0]
+        if (values.get("file") not in {version, version + ".0"}
+                or values.get("product") not in {version, version + ".0"}
+                or values.get("file_parts") != parts or values.get("product_parts") != parts):
+            raise ValueError("Windows installer textual/fixed file/product version mismatch")
+        print("Windows version metadata: " + json.dumps(values, sort_keys=True))
     elif kind == "android":
         if build_tools is None:
             raise ValueError("Android verification requires --build-tools")

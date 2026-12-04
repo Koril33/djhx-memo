@@ -19,9 +19,16 @@
 
 ## GitHub 实际构建
 
-待推送本次单一测试分支并通过既有 `release.yml` 的 workflow_dispatch 触发；完成后补充源码提交、run URL、各 job 和制品结果。新建的轻量检查 workflow 是否可在未合并默认分支时单独手动调度，将以实际 API 返回记录；其检查命令也已放进 release 的前置 job。
+2026-12-04，将本次单一已扫描分支推至 GitHub；未合并 main。对提交 `046d3bd199bf647b55306812c25268689eca2322` 手动触发 [release run 47349768368](https://github.com/Koril33/djhx-memo/actions/runs/47349768368)，事件为 workflow_dispatch。版本前置 job 已通过，包括 Linux runner 的21项回归及文档检查；服务端、Web、Linux DEB 和 core/Go 测试通过；Windows 安装器构建通过但新增版本核验失败，Android 尚在构建，最终结果后补。手动分支构建不会执行仅 tag 触发的 Release 创建步骤。
 
 ## 非预期问题
 
 1. 官方工具资产直连下载长时间无进展，actionlint ZIP 留下0字节文件；中止该下载，读取当前系统已有本地代理并仅在子进程使用 `http://127.0.0.1:7897` 后下载完成。重新核对官方 SHA-256 通过，未关闭 TLS、未修改全局代理；首次失败不计通过。
 2. 本机 PATH 无 actionlint、Gitleaks。临时下载官方固定版本：actionlint 如上；Gitleaks 使用 SECURITY 已规定的 **8.30.1**，Windows x64 ZIP SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`，官方 checksums 一致。`python scripts/check-secrets.py --gitleaks .local/versioning-validation/tools/gitleaks/gitleaks.exe` 退出0：893个源码文件、全部本地可达历史及提交元信息均0命中；不等于无漏洞保证。
+
+3. 新建 `version-check.yml` 单独手动触发返回 HTTP 404（workflow not found on the default branch）。没有为绕过此限制提前合并或改默认分支；相同检查已在上述 release 前置 job 实跑。独立 workflow 的调度入口仍待合并后的验证，不能将复用步骤通过等同该入口已运行。
+
+4. 本地下载 CI 服务端 artifact 时，`gh run download` 长时间无返回；中止后改用带45秒超时的 artifact ZIP API 请求，仍超时。两次均使用7897进程代理，没有关闭TLS；不计为下载成功。Web artifact 已下载并复核通过。服务端真实二进制及包一致性以已通过的 Linux job 为证，本机尚未完成服务端 artifact 下载。
+
+5. 首轮 Windows job `145098928864` 在 `Verify embedded Windows installer version` 失败，前面的构建/签名步骤通过。新增核验器把 FileVersion/ProductVersion 字符串强制当成四段格式，而安装器模板 `desktop/src-tauri/windows/installer.nsi:108` 使用 VERSIONWITHBUILD 作为固定版本，:112/:113 用 VERSION 作为字符串。已改为独立验证三段/补零四段字符串及四段固定字段，补充错误字符串/错误固定字段的拒绝回归；22项本地回归通过（11.991秒），工作流静态及文档复检通过。等待新提交实跑确认，不将首次失败抹去。
+6. 首轮 job 日志有 Node.js 20 action 运行时弃用提示，runner 强制使用 Node.js 24（涉及 checkout@v4、setup-node@v4、setup-python@v5 等）；当前未观察到由该提示导致的失败，未为本次版本治理顺带升级 action。

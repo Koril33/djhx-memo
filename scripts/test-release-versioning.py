@@ -299,14 +299,25 @@ class ArtifactTests(unittest.TestCase):
     def test_windows_metadata_is_checked_without_path_interpolation(self):
         path = self.root / "djhx-memo-1.2.3-windows-x64-setup.exe"
         path.write_bytes(b"synthetic PE")
-        with patch.object(artifacts.subprocess, "check_output", return_value="1.2.3.0\n1.2.3.0\n") as process:
-            artifacts.verify("windows", path, self.expected)
-            args, kwargs = process.call_args
-            self.assertNotIn(str(path), args[0])
-            self.assertEqual(kwargs["env"]["DJHX_RELEASE_ARTIFACT_PATH"], str(path.resolve()))
-        with patch.object(artifacts.subprocess, "check_output", return_value="1.2.4.0\n1.2.4.0\n"):
-            with self.assertRaises(ValueError):
+        for text in ["1.2.3", "1.2.3.0"]:
+            value = {"file": text, "product": text,
+                     "file_parts": [1, 2, 3, 0], "product_parts": [1, 2, 3, 0]}
+            with self.subTest(text=text), patch.object(artifacts.subprocess, "check_output", return_value=json.dumps(value)) as process:
                 artifacts.verify("windows", path, self.expected)
+                args, kwargs = process.call_args
+                self.assertNotIn(str(path), args[0])
+                self.assertEqual(kwargs["env"]["DJHX_RELEASE_ARTIFACT_PATH"], str(path.resolve()))
+
+    def test_windows_wrong_fixed_or_textual_version_is_rejected(self):
+        path = self.root / "djhx-memo-1.2.3-windows-x64-setup.exe"
+        path.write_bytes(b"synthetic PE")
+        good = {"file": "1.2.3", "product": "1.2.3",
+                "file_parts": [1, 2, 3, 0], "product_parts": [1, 2, 3, 0]}
+        for key, wrong in [("file", "1.2.4"), ("product", "1.2.4"),
+                           ("file_parts", [1, 2, 4, 0]), ("product_parts", [1, 2, 4, 0])]:
+            with self.subTest(field=key), patch.object(artifacts.subprocess, "check_output", return_value=json.dumps({**good, key: wrong})):
+                with self.assertRaises(ValueError):
+                    artifacts.verify("windows", path, self.expected)
 
 
 if __name__ == "__main__":
