@@ -54,3 +54,15 @@
 ## 首次正式发行仍需记录
 
 维护者审阅合并后运行dry-run和publish。正式tag触发的draft→生产Go/Web→公开Release→镜像/latest/官网→签名current整条链，以及真实设备覆盖升级尚未在本轮以目标稳定版本运行；不以本记录或沙箱代替这次验收。执行后补充真实Release、run、维护窗口、Go/Web身份、current序号和各设备结果。
+
+## 首次正式tag运行的阻塞：Python初始化顺序
+
+2026-12-05，维护者从已合并main提交 `5a78d87785d1653edc2f737ccdd38544ebb8fa56` 发布 `v0.2.15`。[实际run 47470369464](https://github.com/Koril33/djhx-memo/actions/runs/47470369464) 的七个检查/构建job及draft汇总成功；`production / deploy`在 `Enforce reviewed immutable tag` 失败：版本脚本导入tomllib时报 `ModuleNotFoundError: No module named 'tomllib'`。
+
+原因是production-release工作流先运行版本检查，后安装Python 3.11；tomllib从Python 3.11起提供，runner当时的默认解释器不能导入。此前手动构建跳过生产job，其他检查job已先安装Python，因此没有覆盖这处步骤顺序错误。此问题属于实际生产编排遗漏，不属于本机代理或GitHub下载故障。
+
+修复将setup-python提前到所有Python命令之前，不弱化源码/tag门禁、不增加依赖。诊断时确认Release仍是draft，生产控制器为IDLE，SSH凭据安装和部署步骤均未运行。保持既有tag与附件不动；旧tag绑定的工作流不会因main后续修正自动改变，恢复旧发行需另行选择符合固定源码/不可覆盖规则的方式。
+
+本机对同一run做只读GitHub API探测：清除HTTP_PROXY/HTTPS_PROXY/ALL_PROXY变量后成功（约0.86秒），显式使用HTTP代理127.0.0.1:7897也成功（约0.73秒）。这是当次环境观察，不代表其他终端或网络时段必然可直达GitHub；代理配置方式已加入[操作文档](production-release.md)。
+
+修复支本机运行33项回归（通过16项，17项POSIX跳过）、版本副本、文档链接、Actionlint 1.7.12与Git差异检查通过。没有重跑正式发行或移动tag；这些检查不代表旧tag的生产job已恢复。
