@@ -1,5 +1,4 @@
 """Derive deployment identity and ordered migration hashes from reviewed source."""
-import hashlib
 from pathlib import Path
 import re
 
@@ -9,8 +8,8 @@ from deploy.common import digest, identity, require
 def build(root, assets, commit, source_run):
     import json
     root, assets = Path(root), Path(assets)
-    version = json.loads((root / "config/release.json").read_text())["version"]
-    text = (root / "server/store.go").read_text()
+    version = json.loads((root / "config/release.json").read_text(encoding="utf-8"))["version"]
+    text = (root / "server/store.go").read_text(encoding="utf-8")
     match = re.search(r'var migrationNames = \[\.\.\.\]string\{([^}]+)\}', text)
     require(match, "MIGRATION_LIST_NOT_FOUND")
     migrations = []

@@ -123,11 +123,13 @@ def extract(archive_path, destination, max_size=MAX_BUNDLE):
     destination = Path(destination)
     require(not destination.exists(), "EXTRACTION_DESTINATION_EXISTS")
     with tarfile.open(archive_path, "r:gz") as archive:
-        members = archive.getmembers()
-        require(len(members) <= 30000, "ARCHIVE_TOO_MANY_FILES")
+        members = []
         seen = set()
         total = 0
-        for member in members:
+        for member in archive:
+            require(len(members) < 30000, "ARCHIVE_TOO_MANY_FILES")
+            members.append(member)
+            require(len(member.name) <= 4096, "ARCHIVE_NAME_TOO_LONG")
             p = PurePosixPath(member.name)
             require(not p.is_absolute() and p.parts and ".." not in p.parts and "\\" not in member.name and ":" not in member.name, "UNSAFE_ARCHIVE_PATH")
             name = p.as_posix()
@@ -170,7 +172,7 @@ def copy_tree(source, destination):
         nonlocal total
         for name in os.listdir(fd):
             require(name not in {".", ".."}, "UNSAFE_TREE_NAME")
-            child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+            child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
             try:
                 info = os.fstat(child)
                 dest = target / name

@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import tempfile
 import time
 import urllib.request
 
@@ -197,6 +198,7 @@ class Controller:
             self.save(state, "REQUEST_" + request["op"])
             try:
                 run(["systemd-run", "--quiet", "--collect", "--unit=djhx-deploy-" + hashlib.sha256(release.encode()).hexdigest()[:16],
+                     "--property=MemoryMax=768M", "--property=TasksMax=64", "--property=RuntimeMaxSec=3600",
                      self.c["controller_entry"], "--worker", release], timeout=20)
             except DeployError:
                 state.update(busy=False, error="WORKER_START_FAILED")
@@ -233,31 +235,55 @@ class Controller:
             if not private.exists():
                 directory = os.open(self.uploads / state["release"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 try:
-                    fd = os.open("bundle.tar.gz", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+                    fd = os.open("bundle.tar.gz", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
                     with os.fdopen(fd, "rb") as src:
                         info = os.fstat(src.fileno())
                         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == state["bundle_size"], "UNSAFE_UPLOAD")
-                        with private.open("xb") as out:
-                            shutil.copyfileobj(src, out, 1024 * 1024)
-                            out.flush()
-                            os.fsync(out.fileno())
+                        temporary_fd, temporary_name = tempfile.mkstemp(prefix=".pin-", dir=self.root)
+                        try:
+                            with os.fdopen(temporary_fd, "wb") as out:
+                                remaining, checksum = state["bundle_size"], hashlib.sha256()
+                                while remaining:
+                                    chunk = src.read(min(remaining, 1024 * 1024))
+                                    require(chunk, "UPLOAD_TRUNCATED")
+                                    remaining -= len(chunk)
+                                    checksum.update(chunk)
+                                    out.write(chunk)
+                                require(src.read(1) == b"" and checksum.hexdigest() == state["bundle_sha256"], "UPLOAD_DIGEST_MISMATCH")
+                                out.flush()
+                                os.fsync(out.fileno())
+                            os.replace(temporary_name, private)
+                            sync_dir(self.root)
+                        finally:
+                            if os.path.exists(temporary_name):
+                                os.unlink(temporary_name)
                 finally:
                     os.close(directory)
             checked_file(private, {"size": state["bundle_size"], "sha256": state["bundle_sha256"]})
             pending = self.releases / (".prepare-" + state["release"])
-            require(not pending.exists(), "PARTIAL_PREPARATION_REQUIRES_INSPECTION")
+            if pending.exists():
+                require(pending.is_dir() and not pending.is_symlink(), "UNSAFE_PARTIAL_EXTRACTION")
+                shutil.rmtree(pending)
             extract(private, pending)
             os.rename(pending, target)
             sync_dir(self.releases)
-        require(set(p.name for p in target.iterdir()) == {"manifest.json", "assets", "site", "downloads", "updates"}, "BUNDLE_CONTENTS")
+        entries = set(p.name for p in target.iterdir())
+        require({"manifest.json", "assets", "site", "downloads", "updates"} <= entries <= {"manifest.json", "assets", "site", "downloads", "updates", "server", "web", ".server-prepare", ".web-prepare"}, "BUNDLE_CONTENTS")
         require(loads((target / "manifest.json").read_bytes()) == state["manifest"], "MANIFEST_MISMATCH")
         for name, item in state["manifest"]["files"].items():
             checked_file(target / "assets" / name, item)
+        self.save(state, "STAGED")
         version = state["manifest"]["version"]
-        if not (target / "server").exists():
-            extract(target / "assets" / f"djhx-memo-server-{version}-linux-amd64.tar.gz", target / "server")
-        if not (target / "web").exists():
-            extract(target / "assets" / f"djhx-memo-{version}-web.tar.gz", target / "web")
+        for name, archive in [("server", f"djhx-memo-server-{version}-linux-amd64.tar.gz"), ("web", f"djhx-memo-{version}-web.tar.gz")]:
+            if not (target / name).exists():
+                pending = target / ("." + name + "-prepare")
+                if pending.exists():
+                    require(pending.is_dir() and not pending.is_symlink(), "UNSAFE_PARTIAL_EXTRACTION")
+                    # Fixed root-owned private derived path, never an uploader path.
+                    shutil.rmtree(pending)
+                extract(target / "assets" / archive, pending)
+                os.rename(pending, target / name)
+                sync_dir(target)
         web = loads((target / "web/release.json").read_bytes())
         require(web["version"] == version and web["commit"] == state["manifest"]["commit"], "WEB_IDENTITY_MISMATCH")
         binary = self.candidate(state)
@@ -328,9 +354,8 @@ class Controller:
             require(self.schema()[1] == state["manifest"]["server_migrations"], "LIVE_SCHEMA_MISMATCH")
             require(self.runtime() == state["runtime_sha256"], "RUNTIME_CONFIG_CHANGED")
             require(digest(self.c["epoch"]) == state["epoch_sha256"], "EPOCH_CHANGED")
-            expected = (self.tree(state) / "web/release.json").read_bytes()
-            require(fetch(self.c["local_origin"] + "/app/release.json") == expected, "LOCAL_WEB_MISMATCH")
-            require(fetch(self.c["public_origin"] + "/app/release.json") == expected, "PUBLIC_WEB_MISMATCH")
+            # release.json is deliberately outside the server's public asset allowlist.
+            require((Path(self.c["web"]) / "release.json").read_bytes() == (self.tree(state) / "web/release.json").read_bytes(), "INSTALLED_WEB_IDENTITY_MISMATCH")
             require(fetch(self.c["public_origin"] + "/app/") == (self.tree(state) / "web/index.html").read_bytes(), "WEB_INDEX_MISMATCH")
             # Check all generated app assets, not just a health endpoint.
             for path in (self.tree(state) / "web/assets").rglob("*"):
@@ -341,19 +366,15 @@ class Controller:
         self.validate_catalog(state)
         if state.get("service_installed"):
             self.health(state)
+            self.end_maintenance(state)
             return
-        require(self.active_unit(self.c["service"]), "SERVICE_ALREADY_STOPPED")
+        require(self.active_unit(self.c["service"]) or state.get("maintenance"), "SERVICE_ALREADY_STOPPED")
         require(not self.active_unit(self.c["backup_service"]), "BACKUP_BUSY")
         recovery = self.root / "recovery" / state["release"]
         recovery.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if state.get("backup_complete") and digest(self.c["binary"]) == digest(self.candidate(state)):
-            require(Path(self.c["web"]).is_symlink() and Path(self.c["web"]).resolve() == self.tree(state) / "web", "INTERRUPTED_SWITCH_REQUIRES_INSPECTION")
-            self.wait_health(state)
-            state["service_installed"] = True
-            self.save(state, "RECONCILED_SERVICE_INSTALLED")
-            return
         if "runtime_sha256" not in state:
             state.update(runtime_sha256=self.runtime(), epoch_sha256=digest(self.c["epoch"]),
+                         original_binary_sha256=digest(self.c["binary"]),
                          timer_active=self.active_unit(self.c["backup_timer"]), maintenance=True)
             self.save(state, "MAINTENANCE_ENTERED")
         atomic_json(self.root / "maintenance.json", {"release": state["release"]})
@@ -362,7 +383,9 @@ class Controller:
         try:
             # A timer already queued before maintenance is blocked by the shared guard.
             require(not self.active_unit(self.c["backup_service"]), "BACKUP_BUSY")
+            require(digest(self.c["binary"]) in {state["original_binary_sha256"], digest(self.candidate(state))}, "INTERRUPTED_BINARY_CONFLICT")
             if not (recovery / "server").exists():
+                require(digest(self.c["binary"]) == state["original_binary_sha256"], "MISSING_ORIGINAL_BINARY")
                 atomic_bytes(recovery / "server", Path(self.c["binary"]).read_bytes(), 0o700)
             web = Path(self.c["web"])
             if not state.get("old_web"):
@@ -400,9 +423,11 @@ class Controller:
                 state["backup_complete"] = True
                 self.save(state, "BACKED_UP")
             require(self.schema()[1] == state["manifest"]["server_migrations"], "MIGRATION_APPROVAL_REQUIRED")
+            state["switch_started"] = True
+            self.save(state, "SWITCH_STARTED")
             self.install_binary(self.candidate(state))
             changed = True
-            if not web.is_symlink():
+            if web.exists() and not web.is_symlink():
                 preserved = web.with_name("web.pre-automation-" + state["release"])
                 require(not preserved.exists(), "WEB_BOOTSTRAP_CONFLICT")
                 os.rename(web, preserved)
@@ -425,13 +450,16 @@ class Controller:
                 run(["systemctl", "start", self.c["service"]])
             raise
         finally:
-            state["maintenance"] = False
-            self.save(state)
-            marker = self.root / "maintenance.json"
-            if marker.exists():
-                marker.unlink()
-            if state.get("timer_active"):
-                run(["systemctl", "start", self.c["backup_timer"]])
+            self.end_maintenance(state)
+
+    def end_maintenance(self, state):
+        if state.get("timer_active"):
+            run(["systemctl", "start", self.c["backup_timer"]])
+        marker = self.root / "maintenance.json"
+        if marker.exists():
+            marker.unlink()
+        state["maintenance"] = False
+        self.save(state)
 
     def wait_health(self, state=None):
         for attempt in range(30):
@@ -466,22 +494,33 @@ class Controller:
         if "old_site" not in state:
             state["old_site"] = os.readlink(site)
             self.save(state)
-        alias = Path(self.c["download_root"]) / "latest"
+        latest_config = Path(self.c["download_root"]) / "latest-deb.conf"
+        require(latest_config.is_file() and not latest_config.is_symlink(), "LATEST_ROUTE_NOT_CONFIGURED")
         if "old_latest" not in state:
-            require(not alias.exists() or alias.is_symlink(), "UNSAFE_LATEST_ENTRY")
-            state["old_latest"] = os.readlink(alias) if alias.is_symlink() else None
+            state["old_latest"] = base64.b64encode(latest_config.read_bytes()).decode()
             self.save(state)
+        updates_link = self.tree(state) / "site/updates"
+        if updates_link.is_symlink():
+            require(os.readlink(updates_link) == self.c["feed_root"], "SITE_FEED_LINK_CONFLICT")
+        else:
+            require(not updates_link.exists(), "SITE_FEED_LINK_CONFLICT")
+            updates_link.symlink_to(self.c["feed_root"])
+        tag, version = state["manifest"]["tag"], state["manifest"]["version"]
         try:
+            atomic_bytes(latest_config, f"return 302 /downloads/releases/{tag}/djhx-memo-{version}-linux-amd64.deb;\n".encode(), 0o644)
+            run(["nginx", "-t"])
             self.link(site, self.tree(state) / "site")
-            self.link(alias, Path("releases") / state["manifest"]["tag"])
+            run(["systemctl", "reload", "nginx"])
             require(fetch(self.c["public_origin"] + "/downloads.json") == (self.tree(state) / "site/downloads.json").read_bytes(), "PUBLIC_SITE_MISMATCH")
             require(fetch(self.c["public_origin"] + "/") == (self.tree(state) / "site/index.html").read_bytes(), "PUBLIC_SITE_INDEX_MISMATCH")
+            deb = f"djhx-memo-{version}-linux-amd64.deb"
+            fetch(self.c["public_origin"] + "/downloads/latest/djhx-memo-linux-amd64.deb", state["manifest"]["files"][deb])
+            require(fetch(self.c["public_origin"] + "/updates/stable/current.json") == (Path(self.c["feed_root"]) / "stable/current.json").read_bytes(), "SITE_FEED_ROUTE_BROKEN")
         except Exception:
             self.link(site, state["old_site"])
-            if state["old_latest"]:
-                self.link(alias, state["old_latest"])
-            elif alias.is_symlink():
-                alias.unlink()
+            atomic_bytes(latest_config, base64.b64decode(state["old_latest"]), 0o644)
+            run(["nginx", "-t"])
+            run(["systemctl", "reload", "nginx"])
             raise
 
     def commit_feed(self, state):

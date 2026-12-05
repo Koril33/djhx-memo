@@ -83,11 +83,13 @@ def preflight():
     return source, head, tag
 
 
-def watch(release_id, commit, workflow, no_wait=False, run_id=None):
+def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push"):
     run_url = None
     for _ in range(60):
         rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event"))
-        found = next((row for row in rows if (str(row["databaseId"]) == str(run_id) if run_id else row["headSha"] == commit and row["event"] == "push")), None)
+        found = next((row for row in rows if row["headSha"] == commit and row["event"] == event
+                      and row["databaseId"] not in (exclude or set())
+                      and (run_id is None or str(row["databaseId"]) == str(run_id))), None)
         if found:
             run_id, run_url = found["databaseId"], found["url"]
             print(run_url, flush=True)
@@ -139,20 +141,32 @@ def main():
             require(git("ls-remote", "origin", "refs/tags/" + tag) == git("ls-remote", "github", "refs/tags/" + tag), "REMOTE_TAG_MISMATCH")
             watch(tag + "-" + commit, commit, "release.yml", args.no_wait)
         else:
-            state = remote().status(args.release)
-            require(state["phase"] != "COMPLETE", "ALREADY_COMPLETE")
-            remote().step("reconcile", state)
             tag, commit = args.release.rsplit("-", 1)
             ref = json.loads(gh("api", "repos/" + CONFIG["repository"] + "/git/ref/tags/" + tag))
             obj = ref["object"]
             if obj["type"] == "tag":
                 obj = json.loads(gh("api", "repos/" + CONFIG["repository"] + "/git/tags/" + obj["sha"]))["object"]
             require(obj["sha"] == commit, "RESUME_TAG_IDENTITY_MISMATCH")
+            try:
+                state = remote().status(args.release)
+            except DeployError as exc:
+                require(exc.code == "UNKNOWN_RELEASE", exc.code)
+                state = None
+            if state:
+                require(state["phase"] != "COMPLETE", "ALREADY_COMPLETE")
+                remote().step("reconcile", state)
+            else:
+                # No server lease yet: retry only the original failed build run.
+                rows = json.loads(gh("run", "list", "--workflow", "release.yml", "--limit", "50", "--json", "databaseId,headSha,event,status,conclusion"))
+                original = next((r for r in reversed(rows) if r["headSha"] == commit and r["event"] == "push"), None)
+                require(original and original["status"] == "completed", "ORIGINAL_BUILD_RUN_UNCONFIRMED")
+                gh("run", "rerun", str(original["databaseId"]), "--failed")
+                watch(args.release, commit, "release.yml", args.no_wait, original["databaseId"])
+                return
             # Dispatch an already-reviewed workflow at main; it checks out the fixed tag.
+            before = {r["databaseId"] for r in json.loads(gh("run", "list", "--workflow", CONFIG["workflow"], "--limit", "50", "--json", "databaseId"))}
             gh("workflow", "run", CONFIG["workflow"], "--ref", tag, "-f", "tag=" + tag)
-            rows = json.loads(gh("run", "list", "--workflow", CONFIG["workflow"], "--limit", "1", "--json", "databaseId"))
-            require(rows, "DISPATCH_STATE_UNKNOWN_QUERY_STATUS")
-            watch(args.release, commit, CONFIG["workflow"], args.no_wait, rows[0]["databaseId"])
+            watch(args.release, commit, CONFIG["workflow"], args.no_wait, exclude=before, event="workflow_dispatch")
     except DeployError as exc:
         print("Release stopped: " + exc.code, file=sys.stderr)
         code = 3 if exc.code == "BUSY" else 4 if exc.code == "MIGRATION_APPROVAL_REQUIRED" else 5 if any(x in exc.code for x in ["UNKNOWN", "INCOMPLETE", "QUERY_STATUS", "RECONCILE"]) else 2 if any(x in exc.code for x in ["REQUIRED", "MISMATCH", "CONFLICT", "INCREASING", "WORKTREE"]) else 1
