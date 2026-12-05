@@ -5,13 +5,13 @@
 ## 交付与安装
 
 - 实施统一发行CLI、不可覆盖draft附件、冻结部署包、受限SSH传输、root账本/租约、同schema Go/Web升级、配对加密恢复点、镜像/官网/latest及最后current推广；添加独立部署检查workflow。旧catalog workflow改为只读。
-- root生产设施安装源码为 `51e78262a19e2704782375cb40543153e29d1dfd`；上传源码与Linux验证器先逐项核对SHA-256，再复制到root私有快照安装。安装12个受控文件，摘要保存在服务器 `/etc/djhx-memo-deploy/installed-hashes.json`；已验证root归属、权限及摘要，visudo通过。
+- root生产设施安装源码为 `132134b7036321e69f75ce28a9266a80f3f9865e`；上传源码与Linux验证器先逐项核对SHA-256，再复制到root私有快照安装。安装12个受控文件，摘要保存在服务器 `/etc/djhx-memo-deploy/installed-hashes.json`；已验证root归属、权限及摘要，visudo通过。
 - GitHub `production` Environment只允许tag `v*`，没有branch策略；安装专用受限SSH钥和固定主机公钥两个Environment Secrets。密码、sudo密码与备份解密私钥未进入GitHub。正式tag仍须来自已审阅main，由CLI和生产job核对。
 - 维护者工作站受限钥保存在Git忽略目录；原人工SSH钥保留。服务器authorized_keys只追加forced-command公钥；精确免密sudo只允许无参数固定控制器。备份服务增加root ExecCondition，未重启线上Go服务。
 
 ## 本地、Linux与GitHub
 
-- 新增31项回归：Linux全部通过；Windows通过15项，16项POSIX控制器测试明确跳过。涵盖身份、迁移前缀、版本前置检查、无副作用dry-run、resume定位新run/attempt、附件同摘要复用与不同摘要拒绝、路径/链接归档攻击、序号预留、租约、阶段CAS、worker失败、失联reconcile、feed只向前及公开前重新核验。
+- 新增33项回归：Linux全部通过；Windows通过16项，17项POSIX控制器测试明确跳过。涵盖身份、迁移前缀、版本前置检查、无副作用dry-run、resume定位新run/attempt、附件同摘要复用与不同摘要拒绝、路径/链接归档攻击、序号预留、租约、阶段CAS、worker失败、失联reconcile、feed只向前及公开前重新核验。
 - GitHub部署检查：[首次失败](https://github.com/Koril33/djhx-memo/actions/runs/47454673661)、[修正后通过](https://github.com/Koril33/djhx-memo/actions/runs/47455318131)、[恢复检查补充后通过](https://github.com/Koril33/djhx-memo/actions/runs/47457271298)。检查为Windows/Linux脚本、版本/文档检查及Linux验证器/Go候选构建，均没有生产Secrets。
 - 完整手动构建：[release run](https://github.com/Koril33/djhx-memo/actions/runs/47456789756)，源码 `7d1944e09482f838e609e393de10c4cf0c4797f9`。版本检查、core/server检查、Windows签名安装包、Android原证书APK、Linux DEB、Go包和Web包全部通过。release和production按手动构建契约跳过；没有因此公开Release或部署应用。之后修改只涉及部署恢复/校验设施，原生应用源码未变。
 - 实际GitHub附件API演练使用维护者预建的非v临时tag：私有draft上传/认证下载成功，同摘要复用成功，不同摘要被新helper拒绝；始终是draft，结束后删除该draft与临时tag。前期GITHUB_TOKEN及workflow_call能力验证另见[可行性记录](release-automation-feasibility.md)。
@@ -47,6 +47,8 @@
 4. 后续交叉评审修正临时链接中断、bootstrap旧Web半复制、reserve账本/租约半提交、恢复点覆盖、旧attempt状态竞争、旧服务恢复写入后的备份陈旧、历史SERVICE_READY先公开后检查的问题；相应回归和真实故障演练通过。最终复审未发现新的阻塞；这不等于绝对没有其他缺陷。
 5. Nginx reload完成命令返回时新worker未必接管；隔离最新下载入口短暂落到旧302。部署器增加有界轮询后再推进。另一轮沙箱fixture把旧current建成0600，Nginx读取403；修正为符合现网的0644后通过，此问题未发生在生产。
 6. 现有备份service启用ProtectSystem=strict，guard不能按普通部署器的读写方式打开锁；改为Linux支持的只读FD独占flock，并在相同加固配置中验证。直接读取瞬时oneshot状态会因systemd回收清空执行元数据，验证改为观察后续受控命令是否实际执行。
+
+7. 收尾补齐构建期并发门禁：不能等服务器reserve之后才发现另一发行；CLI检查其他未完成正式tag run，服务器另行拒绝低于现网的版本。首次预检查询全部run，避免GitHub main尚无新workflow时按文件名查询再次404。
 
 ## 首次正式发行仍需记录
 
