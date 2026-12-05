@@ -24,6 +24,7 @@ PHASES = ["RESERVED", "CATALOG_READY", "SERVICE_READY", "RELEASE_PUBLIC",
           "MIRROR_READY", "SITE_READY", "FEED_COMMITTED", "COMPLETE"]
 STEPS = {"prepare": ("RESERVED", "CATALOG_READY"),
          "upgrade-service": ("CATALOG_READY", "SERVICE_READY"),
+         "verify-service": ("SERVICE_READY", "SERVICE_READY"),
          "confirm-public-release": ("SERVICE_READY", "RELEASE_PUBLIC"),
          "promote-mirror": ("RELEASE_PUBLIC", "MIRROR_READY"),
          "promote-site": ("MIRROR_READY", "SITE_READY"),
@@ -197,7 +198,7 @@ class Controller:
                 return self.view(state)
             require(not state.get("busy"), "BUSY")
             before, after = STEPS[request["op"]]
-            if PHASES.index(state["phase"]) >= PHASES.index(after):
+            if request["op"] != "verify-service" and PHASES.index(state["phase"]) >= PHASES.index(after):
                 return self.view(state)
             require(self.active() == release, "LEASE_CONFLICT")
             require(state["phase"] == request["expected_phase"] == before, "PHASE_CONFLICT")
@@ -389,6 +390,10 @@ class Controller:
         require(not self.active_unit(self.c["backup_service"]), "BACKUP_BUSY")
         recovery = self.root / "recovery" / state["release"]
         recovery.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if state.get("backup_complete") and self.active_unit(self.c["service"]) and digest(self.c["binary"]) == state["original_binary_sha256"]:
+            # Old service may have accepted writes after a failed maintenance window.
+            state["backup_complete"] = False
+            self.save(state, "PREVIOUS_BACKUP_RETAINED_FRESH_GENERATION_REQUIRED")
         if "runtime_sha256" not in state:
             state.update(runtime_sha256=self.runtime(), epoch_sha256=digest(self.c["epoch"]),
                          original_binary_sha256=digest(self.c["binary"]),
@@ -466,6 +471,8 @@ class Controller:
             state["service_installed"] = True
             self.save(state, "SERVICE_INSTALLED")
         except Exception:
+            state["backup_complete"] = False
+            state["service_installed"] = False
             if changed:
                 run(["systemctl", "stop", self.c["service"]])
                 require(self.schema()[1] == state["manifest"]["server_migrations"], "SCHEMA_CHANGED_NO_AUTOMATIC_ROLLBACK")
@@ -507,6 +514,12 @@ class Controller:
         require(not info["draft"] and not info["prerelease"] and info["tag_name"] == tag, "RELEASE_NOT_PUBLIC")
         for name, expected in state["manifest"]["files"].items():
             fetch(f"https://github.com/{self.c['repository']}/releases/download/{tag}/{name}", expected)
+
+    def verify_service(self, state):
+        # SERVICE_READY is historical; resume must recheck immediately before publish.
+        self.health(state)
+        self.validate_catalog(state)
+        state["service_verified_at"] = datetime.now(timezone.utc).isoformat()
 
     def promote_mirror(self, state):
         tree = self.tree(state)

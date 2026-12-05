@@ -118,6 +118,8 @@ def deploy(tag, work):
         if state["phase"] != phase:
             continue
         if phase == "SERVICE_READY":
+            remote.step("verify-service", state)
+            state = remote.wait(release_id)
             if release(tag)["isDraft"]:
                 gh("release", "edit", tag, "--draft=false", "--latest")
         remote.step(operation, state)

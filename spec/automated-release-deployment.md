@@ -50,7 +50,7 @@ CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻�
 - root操作只经 `sudo -n` 调用固定控制器的列举操作；参数/JSON有长度和字段白名单。不得授予免密 `bash`、任意Python脚本、任意systemctl或执行staging脚本的权限。现有人工维护钥及sudo能力不因自动化被删除。
 - production凭据仅供已审核main上的发行tag或限定的resume使用。隔离演练使用单独Environment/密钥/目录，不能借构建分支获取正式部署权限。
 
-远程协议分为固定 `status`、受限 `upload` 和 `request` 三种入口；不提供任意路径下载或通用shell。upload只接收清单列出的资产名、声明尺寸及摘要并写入指定staging，不能执行文件。request的操作白名单为reserve、prepare、upgrade-service、confirm-public-release、promote-mirror、promote-site、commit-feed、finish、reconcile；由控制器实施第7节状态转换，不把操作名拼进shell。
+远程协议分为固定 `status`、受限 `upload` 和 `request` 三种入口；不提供任意路径下载或通用shell。upload仅接收本发行固定的bundle.tar.gz、声明尺寸及摘要，写入指定staging，不能执行文件。request操作白名单为reserve、prepare、upgrade-service、verify-service、confirm-public-release、promote-mirror、promote-site、commit-feed、finish、reconcile。verify-service不推进phase，每次公开前重新核实Go/Web及catalog，防止resume把历史SERVICE_READY误当成此刻健康。操作名不拼进shell。
 
 写请求必须携带release-id、tag、完整commit、源run、部署清单摘要及expected-phase；控制器对状态作比较后更新。相同身份且该步骤已完成则返回already-completed，身份/摘要冲突则拒绝。status和控制请求只返回一份有界JSON，包含实际phase、各组件身份、可否重试和错误类别，不返回日志正文或凭据。sudo需要密码、租约冲突、未知操作和网络失联均必须明确失败，不能挂起等待输入。
 

@@ -276,6 +276,20 @@ class StateMachine(unittest.TestCase):
             self.ctrl.request(self.req("commit-feed", state))
         self.assertEqual(self.ctrl.read(state["release"])["phase"], "RESERVED")
 
+    def test_pre_publication_verification_is_never_skipped(self):
+        state = self.reserve()
+        full = self.ctrl.read(state["release"])
+        full["phase"] = "SERVICE_READY"
+        self.ctrl.save(full)
+        state = self.ctrl.status(state["release"])
+        with patch("deploy.controller.run", return_value=b""):
+            self.ctrl.request(self.req("verify-service", state))
+        self.assertTrue(self.ctrl.status(state["release"])["busy"])
+        with patch.object(self.ctrl, "health", side_effect=DeployError("SERVICE_NOT_ACTIVE")), self.assertRaisesRegex(DeployError, "SERVICE_NOT_ACTIVE"):
+            self.ctrl.worker(state["release"])
+        self.assertEqual(self.ctrl.status(state["release"])["phase"], "SERVICE_READY")
+        self.assertEqual(self.ctrl.status(state["release"])["error"], "SERVICE_NOT_ACTIVE")
+
     def test_frozen_sequence_cannot_renew(self):
         state = self.reserve()
         full = self.ctrl.read(state["release"])

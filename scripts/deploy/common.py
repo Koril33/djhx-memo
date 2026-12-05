@@ -101,7 +101,7 @@ def identity(manifest):
     migrations = manifest["server_migrations"]
     require(isinstance(migrations, list) and 0 < len(migrations) < 1000, "INVALID_MIGRATIONS")
     for i, item in enumerate(migrations, 1):
-        require(isinstance(item, dict) and set(item) == {"version", "sha256"} and item["version"] == i, "INVALID_MIGRATIONS")
+        require(isinstance(item, dict) and set(item) == {"version", "sha256"} and type(item["version"]) is int and item["version"] == i, "INVALID_MIGRATIONS")
         require(isinstance(item["sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", item["sha256"]), "INVALID_MIGRATIONS")
     return manifest["tag"] + "-" + commit
 

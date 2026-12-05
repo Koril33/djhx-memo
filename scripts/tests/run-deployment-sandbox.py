@@ -219,8 +219,21 @@ http {{
             require(not self.ctrl.active_unit(self.ctrl.c["service"]), "SERVICE_NOT_STOPPED_AT_INJECTION")
             self.state = self.ctrl.read(self.state["release"])
             require(self.state["maintenance"], "MISSING_RECOVERY_MARKER")
+        retained = None
+        if mode == "pre-install-failure":
+            with patch.object(self.ctrl, "install_binary", side_effect=DeployError("INJECTED_INSTALL_IO")):
+                try:
+                    self.ctrl.upgrade_service(self.state)
+                    raise AssertionError("install failure accepted")
+                except DeployError:
+                    self.fast_health()
+            require(not self.state["backup_complete"], "STALE_BACKUP_STILL_VALID")
+            first = self.ctrl.root / "recovery" / self.state["release"] / "attempt-000001/paired.cms"
+            retained = (first, digest(first))
         with self.ctrl.lock():
             self.ctrl.upgrade_service(self.state)
+            if retained:
+                require(self.state["backup_generation"] == 2 and digest(retained[0]) == retained[1], "RECOVERY_GENERATION_OVERWRITTEN")
             self.ctrl.upgrade_service(self.state)
             self.ctrl.promote_mirror(self.state)
             require(self.ctrl.live_sequence() == 25, "FEED_CHANGED_BEFORE_SITE")
@@ -258,7 +271,7 @@ if __name__ == "__main__":
     require(os.geteuid() == 0 and re.fullmatch(r"[a-f0-9]{40}", args.commit), "ROOT_AND_FIXED_SOURCE_REQUIRED")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     result = {"signature_fixture_bypass": True, "production_paths_written": False, "cases": {}}
-    for mode in ["success", "backup-failure", "health-failure", "interrupted"]:
+    for mode in ["success", "backup-failure", "health-failure", "interrupted", "pre-install-failure"]:
         sandbox = Sandbox(Path("/var/lib") / ("djhx-deploy-sandbox-" + stamp + "-" + mode), args.candidate, args.source, args.commit)
         require(not sandbox.base.exists(), "SANDBOX_ALREADY_EXISTS")
         try:
