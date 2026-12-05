@@ -102,3 +102,5 @@ production Environment已配置为仅`v*`tag及精确main分支，保留原Secre
 新增4MiB Range传输模块，严格检查206范围和最终大小/SHA，支持截断续传及忽略Range的重置全量，限制请求预算；独立安全复核未发现降校验或新增特权执行入口。实际经维护者此前授权的7897代理，通过仅监听服务器loopback的临时SSH隧道下载6个公开原制品，全量大小/SHA均正确，APK约112秒。随后先放root拥有的http.py，再更新controller导入与安装摘要；应用和workflow未修改。所有57项Linux回归通过，Windows40项通过、17项POSIX跳过，含7项HTTP边界及3项状态查询故障测试。
 
 临时代理只配置在该release-id的systemd worker drop-in，memo.djhx.site/loopback走NO_PROXY，不改变Go运行环境或其他服务。首次切代理只终止只读确认worker，不重启应用、不重签；随后用已审阅main的同一流程建立[继续恢复run 47530434771](https://github.com/Koril33/djhx-memo/actions/runs/47530434771)，继续固定原tag/制品。临时隧道与drop-in在确认完成后清理；本轮不把临时本机代理当作未来无人值守出站网络已解决。
+
+最终run成功、账本COMPLETE；Go/Web和官网为0.2.15，签名current序号26，租约释放、timer运行、epoch和schema保持，临时出站设施清理。实际核验及设备验收边界见[0.2.15正式记录](releases/0.2.15-validation.md)。
