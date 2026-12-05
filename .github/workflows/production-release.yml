@@ -1,4 +1,5 @@
 name: production-release
+run-name: 'Deploy ${{ inputs.tag }} request:${{ inputs.request_id || github.run_id }}'
 
 on:
   workflow_call:
@@ -9,6 +10,15 @@ on:
       verify_only:
         type: boolean
         default: false
+      request_id:
+        type: string
+        default: ''
+      source_run:
+        type: string
+        default: ''
+      expected_automation_commit:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       tag:
@@ -19,6 +29,18 @@ on:
         description: Read-only source/manifest rehearsal; no production environment
         type: boolean
         default: false
+      request_id:
+        description: Unique owner CLI request identity
+        type: string
+        default: ''
+      source_run:
+        description: Original release build run ID from deployment-manifest.json
+        type: string
+        required: true
+      expected_automation_commit:
+        description: Reviewed automation SHA (owner CLI supplies this)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -37,6 +59,7 @@ jobs:
     outputs:
       source_commit: ${{ steps.identity.outputs.source_commit }}
       automation_commit: ${{ steps.identity.outputs.automation_commit }}
+      source_run: ${{ steps.identity.outputs.source_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,10 +73,13 @@ jobs:
           TAG: ${{ inputs.tag }}
           VERIFY_ONLY: ${{ inputs.verify_only }}
           GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run || github.run_id }}
+          EXPECTED_AUTOMATION: ${{ inputs.expected_automation_commit }}
         run: |
           args=()
           if [ "$VERIFY_ONLY" = true ]; then args+=(--read-only); fi
-          python scripts/release-ci.py check-source --tag "$TAG" "${args[@]}"
+          if [ -n "$EXPECTED_AUTOMATION" ]; then args+=(--expected-automation-commit "$EXPECTED_AUTOMATION"); fi
+          python scripts/release-ci.py check-source --tag "$TAG" --source-run "$SOURCE_RUN" "${args[@]}"
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.identity.outputs.source_commit }}
@@ -87,6 +113,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Authenticate original manifest before SSH access
+        env:
+          TAG: ${{ inputs.tag }}
+          SOURCE_RUN: ${{ needs.source-check.outputs.source_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python automation/scripts/release-ci.py check-manifest --tag "$TAG" \
+            --source "$GITHUB_WORKSPACE/release-source" --source-run "$SOURCE_RUN"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -123,12 +157,13 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ needs.source-check.outputs.source_run }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
           DJHX_DEPLOY_KEY_FILE: ${{ runner.temp }}/deploy-key
           DJHX_DEPLOY_KNOWN_HOSTS_FILE: ${{ runner.temp }}/deploy-known-hosts
         run: |
           python automation/scripts/release-ci.py deploy --tag "$TAG" \
-            --source "$GITHUB_WORKSPACE/release-source" --work "$RUNNER_TEMP/production-release"
+            --source "$GITHUB_WORKSPACE/release-source" --source-run "$SOURCE_RUN" --work "$RUNNER_TEMP/production-release"
       - name: Remove credentials
         if: always()
         run: rm -f -- "$RUNNER_TEMP/deploy-key" "$RUNNER_TEMP/deploy-known-hosts"

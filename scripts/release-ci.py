@@ -82,10 +82,9 @@ def frozen_bundle(root, assets, manifest, state, output, source=None):
             archive.add(path, arcname=path.relative_to(root / "bundle").as_posix(), recursive=False)
 
 
-def check_source(tag, read_only=False):
+def check_source(tag, read_only=False, source_run=None, expected_automation_commit=None):
     """No SSH, signing or writes to Releases; safe in a read-only CI rehearsal."""
     import re
-    import tempfile
     require(re.fullmatch("v" + VERSION, tag), "INVALID_RELEASE_TAG")
     event, ref = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")
     if read_only:
@@ -94,17 +93,16 @@ def check_source(tag, read_only=False):
         require(ref == "refs/tags/" + tag or (event == "workflow_dispatch" and ref == "refs/heads/main"), "REVIEWED_AUTOMATION_REF_REQUIRED")
     command(["git", "fetch", "--no-tags", "origin", "main"], cwd=ROOT)
     automation = command(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+    if expected_automation_commit:
+        require(re.fullmatch(r"[a-f0-9]{40}", expected_automation_commit) and automation == expected_automation_commit, "AUTOMATION_COMMIT_CHANGED")
     if not read_only:
         command(["git", "merge-base", "--is-ancestor", automation, "origin/main"], cwd=ROOT)
     commit = command(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], cwd=ROOT).decode().strip()
     command(["git", "merge-base", "--is-ancestor", commit, "origin/main"], cwd=ROOT)
-    with tempfile.TemporaryDirectory(prefix="release-source-") as directory:
-        gh("release", "download", tag, "--pattern", "deployment-manifest.json", "--dir", directory)
-        manifest = loads((Path(directory) / "deployment-manifest.json").read_bytes())
-    require(identity(manifest) == tag + "-" + commit, "SOURCE_IDENTITY_MISMATCH")
-    original = loads(gh("api", f"repos/{REPO}/actions/runs/{manifest['source_run']}"), 4 * 1024 * 1024)
+    require(isinstance(source_run, str) and re.fullmatch(r"[1-9][0-9]*", source_run), "ORIGINAL_BUILD_RUN_REQUIRED")
+    original = loads(gh("api", f"repos/{REPO}/actions/runs/{source_run}"), 4 * 1024 * 1024)
     require(original["head_sha"] == commit and original["event"] == "push" and original["path"].split("@")[0] == ".github/workflows/release.yml", "ORIGINAL_BUILD_RUN_MISMATCH")
-    result = {"source_commit": commit, "automation_commit": automation, "source_run": manifest["source_run"]}
+    result = {"source_commit": commit, "automation_commit": automation, "source_run": source_run}
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as out:
@@ -114,7 +112,22 @@ def check_source(tag, read_only=False):
     return result
 
 
-def deploy(tag, work, source=None):
+def verified_manifest(tag, source, source_run=None):
+    """Authenticate the draft identity before installing SSH credentials."""
+    import tempfile
+    source = Path(source).resolve()
+    with tempfile.TemporaryDirectory(prefix="deployment-identity-") as directory:
+        gh("release", "download", tag, "--pattern", "deployment-manifest.json", "--dir", directory)
+        manifest = loads((Path(directory) / "deployment-manifest.json").read_bytes())
+    commit = command(["git", "rev-parse", "HEAD"], cwd=source).decode().strip()
+    require(identity(manifest) == tag + "-" + commit, "SOURCE_IDENTITY_MISMATCH")
+    if source_run:
+        require(manifest["source_run"] == source_run, "ORIGINAL_BUILD_RUN_MISMATCH")
+    print(json.dumps({"verified_release": identity(manifest), "source_run": manifest["source_run"]}))
+    return manifest
+
+
+def deploy(tag, work, source=None, source_run=None):
     source = Path(source).resolve() if source else ROOT
     work.mkdir(parents=True, exist_ok=False)
     assets = work / "assets"
@@ -122,6 +135,8 @@ def deploy(tag, work, source=None):
     gh("release", "download", tag, "--dir", assets, "--pattern", "djhx-memo-*", "--pattern", "SHA256SUMS", "--pattern", "deployment-manifest.json")
     manifest = loads((assets / "deployment-manifest.json").read_bytes())
     release_id = identity(manifest)
+    if source_run:
+        require(manifest["source_run"] == source_run, "ORIGINAL_BUILD_RUN_MISMATCH")
     commit = command(["git", "rev-parse", "HEAD"], cwd=source).decode().strip()
     require(commit == manifest["commit"] and tag == manifest["tag"], "SOURCE_IDENTITY_MISMATCH")
     require(build(source, assets, commit, manifest["source_run"]) == manifest, "REBUILT_MANIFEST_MISMATCH")
@@ -181,17 +196,26 @@ def main():
     p.add_argument("--tag", required=True)
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--source", type=Path)
+    p.add_argument("--source-run")
     p = sub.add_parser("check-source")
     p.add_argument("--tag", required=True)
     p.add_argument("--read-only", action="store_true")
+    p.add_argument("--source-run", required=True)
+    p.add_argument("--expected-automation-commit")
+    p = sub.add_parser("check-manifest")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--source", type=Path, required=True)
+    p.add_argument("--source-run", required=True)
     args = parser.parse_args()
     try:
         if args.cmd == "draft":
             draft(args.assets, args.commit, args.source_run)
         elif args.cmd == "deploy":
-            deploy(args.tag, args.work, args.source)
+            deploy(args.tag, args.work, args.source, args.source_run)
+        elif args.cmd == "check-source":
+            check_source(args.tag, args.read_only, args.source_run, args.expected_automation_commit)
         else:
-            check_source(args.tag, args.read_only)
+            verified_manifest(args.tag, args.source, args.source_run)
     except DeployError as exc:
         print("Release stopped: " + exc.code, file=sys.stderr)
         raise SystemExit({"BUSY": 3, "MIGRATION_APPROVAL_REQUIRED": 4}.get(exc.code, 1)) from None

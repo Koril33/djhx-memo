@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 from deploy.client import Remote
 from deploy.common import DeployError, VERSION, identity, loads, require, valid_id
@@ -126,12 +127,13 @@ def preflight():
     return source, head, tag
 
 
-def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1, automation_commit=None):
+def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1, automation_commit=None, request_id=None):
     run_url = None
     for _ in range(60):
-        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event"))
-        found = next((row for row in rows if row["headSha"] == (automation_commit or commit) and row["event"] == event
+        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event,displayTitle"))
+        found = next((row for row in rows if (request_id is not None or row["headSha"] == (automation_commit or commit)) and row["event"] == event
                       and row["databaseId"] not in (exclude or set())
+                      and (request_id is None or row.get("displayTitle", "").endswith(" request:" + request_id))
                       and (run_id is None or str(row["databaseId"]) == str(run_id))), None)
         if found:
             run_id, run_url = found["databaseId"], found["url"]
@@ -222,8 +224,10 @@ def main():
             if state:
                 remote().step("reconcile", state)
             before = {r["databaseId"] for r in json.loads(gh("run", "list", "--workflow", CONFIG["workflow"], "--limit", "50", "--json", "databaseId"))}
-            gh("workflow", "run", CONFIG["workflow"], "--ref", "main", "-f", "tag=" + tag)
-            watch(args.release, commit, CONFIG["workflow"], args.no_wait, exclude=before, event="workflow_dispatch", automation_commit=automation_commit)
+            request_id = uuid.uuid4().hex
+            gh("workflow", "run", CONFIG["workflow"], "--ref", "main", "-f", "tag=" + tag, "-f", "request_id=" + request_id,
+               "-f", "source_run=" + manifest["source_run"], "-f", "expected_automation_commit=" + automation_commit)
+            watch(args.release, commit, CONFIG["workflow"], args.no_wait, exclude=before, event="workflow_dispatch", automation_commit=automation_commit, request_id=request_id)
     except DeployError as exc:
         print("Release stopped: " + exc.code, file=sys.stderr)
         code = 3 if exc.code == "BUSY" else 4 if exc.code == "MIGRATION_APPROVAL_REQUIRED" else 5 if any(x in exc.code for x in ["UNKNOWN", "INCOMPLETE", "QUERY_STATUS", "RECONCILE"]) else 2 if any(x in exc.code for x in ["REQUIRED", "MISMATCH", "CONFLICT", "INCREASING", "WORKTREE"]) else 1

@@ -100,7 +100,11 @@ class OwnerCLI(unittest.TestCase):
             return ""
         with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake), patch.object(cli, "release_manifest", return_value=manifest()), patch.object(cli, "sync_reviewed_main", return_value="b" * 40), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
             cli.main()
-        self.assertIn(unittest.mock.call("workflow", "run", "production-release.yml", "--ref", "main", "-f", "tag=v0.2.15"), calls.call_args_list)
+        dispatch = next(call for call in calls.call_args_list if call.args[:2] == ("workflow", "run"))
+        self.assertEqual(dispatch.args[:7], ("workflow", "run", "production-release.yml", "--ref", "main", "-f", "tag=v0.2.15"))
+        self.assertIn("request_id=" + watch.call_args.kwargs["request_id"], dispatch.args)
+        self.assertIn("source_run=123", dispatch.args)
+        self.assertIn("expected_automation_commit=" + "b" * 40, dispatch.args)
         self.assertFalse(any(call.args[:2] == ("run", "rerun") for call in calls.call_args_list))
         self.assertEqual(watch.call_args.args[:2], ("v0.2.15-" + "a" * 40, "a" * 40))
         self.assertEqual(watch.call_args.kwargs["automation_commit"], "b" * 40)
@@ -127,12 +131,20 @@ class OwnerCLI(unittest.TestCase):
             cli.watch("v0.2.15-" + "a" * 40, "a" * 40, "production-release.yml", automation_commit="b" * 40, event="workflow_dispatch")
         fake.status.assert_called_once_with("v0.2.15-" + "a" * 40)
 
+    def test_watch_nonce_does_not_follow_another_release_on_same_main(self):
+        cli = self.cli
+        rows = [{"databaseId": 8, "headSha": "b" * 40, "event": "workflow_dispatch", "url": "wrong", "displayTitle": "Deploy v0.2.16 request:other"}, {"databaseId": 9, "headSha": "c" * 40, "event": "workflow_dispatch", "url": "correct", "displayTitle": "Deploy v0.2.15 request:own"}]
+        with patch.object(cli, "gh", return_value=json.dumps(rows)), patch("sys.stdout", new_callable=io.StringIO) as out:
+            cli.watch("v0.2.15-" + "a" * 40, "a" * 40, "production-release.yml", no_wait=True, automation_commit="b" * 40, event="workflow_dispatch", request_id="own")
+        self.assertIn("correct", out.getvalue())
+        self.assertNotIn("wrong", out.getvalue())
+
 
 class RecoverySource(unittest.TestCase):
     def setUp(self):
         self.ci = load_script("release-ci")
 
-    def simulate(self, event, ref, read_only=False, original_commit="a" * 40):
+    def simulate(self, event, ref, read_only=False, original_commit="a" * 40, expected_automation=None):
         ci = self.ci
         m = manifest()
         def command(args, **kwargs):
@@ -147,7 +159,7 @@ class RecoverySource(unittest.TestCase):
                 return b""
             return canonical({"head_sha": original_commit, "event": "push", "path": ".github/workflows/release.yml"})
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref}), patch.object(ci, "command", side_effect=command), patch.object(ci, "gh", side_effect=gh), patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
-            return ci.check_source("v0.2.15", read_only)
+            return ci.check_source("v0.2.15", read_only, "123", expected_automation)
 
     def test_reviewed_main_preserves_original_product_identity(self):
         result = self.simulate("workflow_dispatch", "refs/heads/main")
@@ -164,6 +176,18 @@ class RecoverySource(unittest.TestCase):
     def test_original_build_run_mismatch_rejected(self):
         with self.assertRaisesRegex(DeployError, "ORIGINAL_BUILD_RUN_MISMATCH"):
             self.simulate("workflow_dispatch", "refs/heads/main", original_commit="c" * 40)
+
+    def test_main_advancing_before_dispatch_is_explicitly_rejected(self):
+        with self.assertRaisesRegex(DeployError, "AUTOMATION_COMMIT_CHANGED"):
+            self.simulate("workflow_dispatch", "refs/heads/main", expected_automation="c" * 40)
+
+    def test_draft_manifest_source_run_must_match_before_ssh_access(self):
+        ci = self.ci
+        def gh(*args):
+            (Path(args[args.index("--dir") + 1]) / "deployment-manifest.json").write_bytes(canonical(manifest()))
+            return b""
+        with patch.object(ci, "gh", side_effect=gh), patch.object(ci, "command", return_value=("a" * 40).encode()), self.assertRaisesRegex(DeployError, "ORIGINAL_BUILD_RUN_MISMATCH"):
+            ci.verified_manifest("v0.2.15", SCRIPTS.parent, "456")
 
     def test_tag_with_shell_metacharacters_rejected(self):
         with self.assertRaisesRegex(DeployError, "INVALID_RELEASE_TAG"):
