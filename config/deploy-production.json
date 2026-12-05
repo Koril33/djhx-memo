@@ -1,0 +1,8 @@
+{
+  "repository": "Koril33/djhx-memo",
+  "ssh_host": "memo.djhx.site",
+  "ssh_user": "koril",
+  "ssh_port": 22,
+  "environment": "production",
+  "workflow": "production-release.yml"
+}

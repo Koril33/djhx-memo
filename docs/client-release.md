@@ -1,6 +1,6 @@
 # 统一产品发行
 
-版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行；公开和部署仍是维护者分别授权的操作。
+版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行。日常操作见[生产发行入口](production-release.md)：维护者审阅合并后执行publish，以正式tag授权本次公开与部署。
 
 ## 准备与检查
 
@@ -30,16 +30,16 @@ python scripts/manage-version.py check --tag vVERSION --previous-tag vPREVIOUS
 ## CI 与发行产物
 
 - `version-check.yml`：PR/main 的轻量只读检查，比较基线、检查副本及文档链接；不需要签名密钥。手动运行时指定用于比较的 base_ref。
-- `release.yml`：先检查所有版本、前一标签和当前 tag，随后构建原生包、服务端、Web，核对包内版本。汇总 job 等待测试和全部平台 job 成功，再创建 draft，不能据 tag 或构建号宣称已公开。
-- Web job 运行现有 Web 本地检查入口，再调用 `release-artifacts.py package-web`，把 version/commit 写入构建输出的 release.json，并归档为 `djhx-memo-<version>-web.tar.gz`。该包部署根为 /app/ 的静态资源目录，包含许可证；不自动部署。
+- `release.yml`：先检查所有版本、前一标签和当前tag，构建原生包、服务端、Web并核对包内版本。汇总job等待测试和全部平台成功后建立内部draft，再显式调用production-release。普通workflow_dispatch只构建；不能据tag或构建号宣称已公开。
+- Web job运行本地检查，再用 `release-artifacts.py package-web` 写入构建输出的release.json并打包静态资源和许可证。正式tag的生产流水线部署该包到/app/；包内元数据不作为新的公网资源开放。
 - `release-artifacts.py verify` 在对应平台 job 核对 APK 身份和版本及有效签名、DEB 版本、Windows 安装器 file/product version、服务端 BUILD.txt 与二进制输出；Web 打包时核对归档内容和元数据。它不替代安装升级验收、原证书连续性复核或运行行为测试。
-- `catalog.yml` 使用所选发行 tag 的源码，避免用 main 的新版本给旧发行制作目录。旧 tag 没有新版本来源时保持原脚本路径；新 tag 先做统一版本检查。目录序号和签名信任根保持原机制。
+- `production-release.yml` 使用同一审核提交的tag，按服务器预留序号签名、冻结附件、部署Go/Web、公开Release并最后推广current；`catalog.yml`改为只读检查，避免重复签名。失败恢复使用release.py resume，不覆盖旧附件。
 
 workflow 修改须经维护者审阅后再打 tag。测试、签名包验收、草稿转公开、镜像推广和生产部署各自记录实际结果；同号不代表所有环境已升级。
 
 ## 本轮交付边界
 
-首次交付仅编写版本治理代码和 CI；维护者审阅后已授权测试与 GitHub 手动构建，实际进展和非预期问题见[验证记录](release-versioning-validation.md)。未授权打发行 tag、公开 Release 或部署。本节是实施状态，不是另一套版本来源。
+版本治理的首次交付与测试事实保留在[治理验证记录](release-versioning-validation.md)。自动生产发行的契约见[spec](../spec/automated-release-deployment.md)，操作见[生产发行](production-release.md)；实施与首次真实发行分别验收。本轮自动化实施不代替维护者首次正式publish。
 
 ## 历史发行记录
 

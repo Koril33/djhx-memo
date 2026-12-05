@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "/usr/local/lib/djhx-memo-deploy")
+from deploy.controller import main
+main("/etc/djhx-memo-deploy/production.json")

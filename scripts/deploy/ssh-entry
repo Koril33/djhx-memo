@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "/usr/local/lib/djhx-memo-deploy")
+from deploy.ssh_entry import main
+main("/var/tmp/djhx-memo-deploy", "/usr/local/libexec/djhx-memo-deploy-controller")

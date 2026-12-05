@@ -1,0 +1,87 @@
+name: production-release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing reviewed release tag to resume (never rebuild)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: djhx-memo-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce reviewed immutable tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          test "$GITHUB_REF" = "refs/tags/$TAG"
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD origin/main
+          python scripts/manage-version.py check --tag "$TAG"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            website/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Prepare signing verifier and website
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          npm --prefix desktop ci
+          npm --prefix website ci
+          python scripts/build-downloads-manifest.py --tag "$TAG" --output website/downloads.json
+          npm --prefix website run build
+          cargo fetch --locked --manifest-path core/Cargo.toml
+      - name: Install bounded SSH credentials
+        env:
+          DEPLOY_KEY: ${{ secrets.DJHX_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DJHX_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy-key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/deploy-known-hosts"
+      - name: Deploy or resume same frozen release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
+          DJHX_DEPLOY_KEY_FILE: ${{ runner.temp }}/deploy-key
+          DJHX_DEPLOY_KNOWN_HOSTS_FILE: ${{ runner.temp }}/deploy-known-hosts
+        run: python scripts/release-ci.py deploy --tag "$TAG" --work "$RUNNER_TEMP/production-release"
+      - name: Remove credentials
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/deploy-key" "$RUNNER_TEMP/deploy-known-hosts"
