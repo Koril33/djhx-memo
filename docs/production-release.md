@@ -66,4 +66,6 @@ python scripts/release.py resume --release v0.2.15-5a78d87785d1653edc2f737ccdd38
 
 root私有账本/恢复点在 `/var/lib/djhx-memo-deploy`；安装摘要在 `/etc/djhx-memo-deploy/installed-hashes.json`。升级前生成本次发行独立的配对备份与加密运行配置，备份私钥不进入CI。定时备份只在部署维护窗口与共享锁阻止其并发，构建期间继续正常运行。
 
+Nginx代理临时目录的属主必须与实际worker账户一致；本实例为www-data（UID33），`/var/lib/nginx/proxy`保持0700。仅检查healthz或小文件不能证明大资源可完整传输；初始化/维护后须完整下载真实JS/CSS并比对摘要，覆盖落盘缓冲。相关故障及回退确认见[实施记录](release-automation-validation.md)。同schema回退后不要直接清标记重试，先验证原因已修复、旧程序/参数/epoch、迁移前缀及保留恢复点，再记录人工确认；下一轮必须新建备份代次。
+
 旧 `deploy-website.sh` 不再作为正常生产推广入口，`catalog`工作流只读检查附件。紧急人工维护前先查询账本，避免绕过租约修改线上指针。不要自动清理历史catalog、制品、旧程序或恢复点。
