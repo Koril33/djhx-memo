@@ -80,3 +80,15 @@ Python顺序修复已合并至Gitea main `5696f11`，但仅合并这一补丁无
 production Environment已配置为仅`v*`tag及精确main分支，保留原Secrets；普通分支不能取得生产钥。独立鉴权评审确认分支门禁、只读模式、两份源码、manifest前置验证与nonce/SHA竞态处理没有发现新的阻塞。root控制器、SSH授权及生产数据未改动，正式恢复仍由维护者审阅合并后运行resume。
 
 最终回归：[47476104067](https://github.com/Koril33/djhx-memo/actions/runs/47476104067)，Linux全部47项通过，Windows30项通过、17项POSIX跳过，Linux工具构建通过。负向门禁：[47476109259](https://github.com/Koril33/djhx-memo/actions/runs/47476109259)，在普通测试分支明确请求verify_only=false，source-check按预期报REVIEWED_AUTOMATION_REF_REQUIRED，deploy跳过且未进入production Environment。本轮另通过Actionlint、版本副本、文档链接、差异检查及源码/历史/提交元信息密钥扫描（均0条发现）。测试没有移动v0.2.15、重建安装包或启动生产恢复。
+
+## 首次Go/Web切换回退：Nginx临时目录属主不符
+
+2026-12-05，[恢复run 47507093370](https://github.com/Koril33/djhx-memo/actions/runs/47507093370)通过source-check及制品准备，预留序号26、完成备份并尝试upgrade-service。真实Web资源健康检查报PUBLIC_ASSET_MISMATCH；账本在北京时间18:04:35记录SWITCH_STARTED，18:05:48记录ROLLED_BACK_SAME_SCHEMA，phase保留CATALOG_READY，未推广current。
+
+检查发现Nginx实际worker为www-data/UID33，而`/var/lib/nginx/proxy`为UID65534、模式0700；Nginx错误日志在对应时间连续报告大JS请求的临时文件open失败（Permission denied），下载被截断。该属主如何形成未确认。本机GitHub代理不涉及此故障；先前小型沙箱JS未触发这一落盘缓冲路径，不能代表真实大资源传输通过。
+
+修复仅将这个已核定目录的属主调整为实际worker UID33，保留0700及原组；以NOFOLLOW目录FD遍历核验，实际改变1项，没有修改应用二进制、workflow或签名材料。修复后现网6个Web资源全量下载的大小及SHA-256均与磁盘相同。另起仅监听本机的隔离代理，使用同一修复后的临时目录、限速强制落盘，验证0.2.15候选的6个真实资源：最大JS为797916字节，全部摘要一致，日志确认触发临时文件缓冲。临时代理/上游/目录均已清理；测试未重启生产服务。
+
+回退后核实旧Go 0.1.11正常运行、二进制摘要与保留原件一致，实际argv指纹和epoch与升级前一致，服务端迁移前缀/schema8一致，Web指向保留的旧目录，备份timer运行，current仍25。没有自动恢复数据库。确认原恢复点完整、真实资源验证通过后，在部署锁内保存原账本快照并记录OPERATOR_ACK_NGINX_TEMP_OWNER_REPAIRED_AND_REAL_ASSETS_VERIFIED，解除本次rolled_back标记，保留CATALOG_READY/固定包/序号26，并令backup_complete=false，要求下一次恢复新建备份代次。
+
+此处只修复服务器运行环境并记录人工确认，没有重新发布。维护者可以直接使用同一release-id执行resume；无需先合并此文档记录或更改tag/版本。
