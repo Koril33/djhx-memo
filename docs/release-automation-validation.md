@@ -12,10 +12,11 @@
 ## 本地、Linux与GitHub
 
 - 新增33项回归：Linux全部通过；Windows通过16项，17项POSIX控制器测试明确跳过。涵盖身份、迁移前缀、版本前置检查、无副作用dry-run、resume定位新run/attempt、附件同摘要复用与不同摘要拒绝、路径/链接归档攻击、序号预留、租约、阶段CAS、worker失败、失联reconcile、feed只向前及公开前重新核验。
-- GitHub部署检查：[首次失败](https://github.com/Koril33/djhx-memo/actions/runs/47454673661)、[修正后通过](https://github.com/Koril33/djhx-memo/actions/runs/47455318131)、[恢复检查补充后通过](https://github.com/Koril33/djhx-memo/actions/runs/47457271298)。检查为Windows/Linux脚本、版本/文档检查及Linux验证器/Go候选构建，均没有生产Secrets。
+- GitHub部署检查：[首次失败](https://github.com/Koril33/djhx-memo/actions/runs/47454673661)、[修正后通过](https://github.com/Koril33/djhx-memo/actions/runs/47455318131)、[恢复检查补充后通过](https://github.com/Koril33/djhx-memo/actions/runs/47457271298)、[最终33项及工具检查通过](https://github.com/Koril33/djhx-memo/actions/runs/47458967910)。最后一轮源码为 `a7d71891d5c10001bd8cd6eae3438a1782b69546`；检查为Windows/Linux脚本、版本/文档检查及Linux验证器/Go候选构建，均没有生产Secrets。
 - 完整手动构建：[release run](https://github.com/Koril33/djhx-memo/actions/runs/47456789756)，源码 `7d1944e09482f838e609e393de10c4cf0c4797f9`。版本检查、core/server检查、Windows签名安装包、Android原证书APK、Linux DEB、Go包和Web包全部通过。release和production按手动构建契约跳过；没有因此公开Release或部署应用。之后修改只涉及部署恢复/校验设施，原生应用源码未变。
 - 实际GitHub附件API演练使用维护者预建的非v临时tag：私有draft上传/认证下载成功，同摘要复用成功，不同摘要被新helper拒绝；始终是draft，结束后删除该draft与临时tag。前期GITHUB_TOKEN及workflow_call能力验证另见[可行性记录](release-automation-feasibility.md)。
 - Actionlint 1.7.12、版本副本检查、文档链接/OpenAPI引用、Python编译和Git差异检查通过。版本治理、下载材料、旧部署预检回归也分别运行，不因旧入口退居应急参考而删除既有测试。
+- 既有版本治理22项、下载材料3项、旧部署预检10项回归通过。Gitleaks 8.30.1检查916份可公开源码、全部本地可达refs及提交元信息，三类结果均为0条发现；不据此宣称没有漏洞。
 
 ## 真实服务器隔离演练
 
