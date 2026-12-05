@@ -17,6 +17,22 @@ python scripts/release.py publish
 
 初次发行会在维护窗口把既有Web实体目录保留为 `web.pre-automation-<release-id>`，再切换到版本链接；Go参数、epoch、附件范围及数据库保留。后续同schema发行自动执行。schema变化会在停服前拒绝并要求专项评审与授权；当前入口不提供隐式批准迁移的参数。
 
+## 本机网络与代理
+
+脚本调用的gh进程继承当前终端环境，不另设 `--proxy` 参数。Git Bash可为当前终端设置HTTP代理，再用只读请求检查GitHub连接：
+
+```sh
+export HTTPS_PROXY=http://127.0.0.1:7897
+export HTTP_PROXY=http://127.0.0.1:7897
+gh api repos/Koril33/djhx-memo --jq .full_name
+```
+
+只对一条命令生效也可以写 `HTTPS_PROXY=http://127.0.0.1:7897 gh api repos/Koril33/djhx-memo --jq .full_name`。HTTPS_PROXY指定HTTPS请求使用的代理，代理本身可以监听HTTP；参见[gh维护者说明](https://github.com/cli/cli/issues/2037)。这些变量也适用于Git的HTTP(S)传输，见[Git文档](https://git-scm.com/docs/git-config#Documentation/git-config.txt-httpproxy)；当前仓库的GitHub remote和服务器部署使用SSH，不由这些变量配置SSH代理。
+
+本机代理设置不会传入GitHub托管runner。CI里的127.0.0.1指向runner自身，不能用本机7897代理解决CI内部依赖或流程错误。
+
+`WORKFLOW_FAILED_QUERY_STATUS`表示本机已读到GitHub返回的completed/非success状态，需检查失败job；本机gh命令非零退出则报告 `COMMAND_FAILED: gh`。代理不能修复已在GitHub执行失败的任务。
+
 ## 查询与恢复
 
 `release-id`为 `v版本-完整40位提交`。运行结果包含GitHub URL和服务器阶段。
