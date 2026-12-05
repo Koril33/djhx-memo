@@ -42,7 +42,19 @@ python scripts/release.py status --release vX.Y.Z-FULL_COMMIT
 python scripts/release.py resume --release vX.Y.Z-FULL_COMMIT
 ```
 
-resume核对既有tag身份。尚未取得服务器租约时只重跑原构建run中的失败任务；已有账本时检查中断worker，再调用固定tag的生产工作流，复用已冻结的部署包。不得删除/覆盖Release附件来强行重试。若曾同schema回退、状态冲突或原制品丢失，入口会停止，需先检查恢复点与服务器账本。
+resume核对既有tag身份。已有deployment-manifest时，即使服务器还没有账本，也直接恢复部署；它要求本地干净main与Gitea main一致，自动把审阅后的main快进同步到GitHub，再调用main上的修正部署流程。产品版本、原构建source_run、安装包及Go/Web仍绑定原tag；官网和签名工具也从原产品源码构建。没有manifest时才重跑原构建run中的失败任务。已有账本会先检查中断worker并复用冻结部署包。
+
+不得删除/覆盖Release附件或移动tag来强行重试。若曾同schema回退、状态冲突或原制品丢失，入口会停止，需先检查恢复点与服务器账本。恢复编排和原产品的两个commit分别记录，不能把新main的产品代码伪装成旧发行。
+
+对于已经建好草稿、因旧工作流Python顺序错误中止的首次发行，审阅合并恢复修复后运行：
+
+```sh
+git switch main
+git pull --ff-only origin main
+python scripts/release.py resume --release v0.2.15-5a78d87785d1653edc2f737ccdd38544ebb8fa56
+```
+
+此命令不再运行publish、不增加Android code、不重新构建四端。它继续完成目录签名、Go/Web部署、公开Release及官网/current推广，默认等待COMPLETE。
 
 签名后尚未形成持久部署包就中断时，下一轮烧掉旧预留序号，再分配新序号。已冻结包中的签名字节保持原样；过期目录会被校验器拒绝，不能重新签名覆盖同名包。
 
@@ -50,7 +62,7 @@ resume核对既有tag身份。尚未取得服务器租约时只重跑原构建ru
 
 服务器安装入口为[install.py](../scripts/deploy/install.py)，须由维护者使用已审阅源码和核验摘要的Linux验证器以root安装。配置示例仅供首次生成，重装不覆盖现有 `/etc/djhx-memo-deploy/production.json`。控制器、依赖、固定sudoers规则及备份ExecCondition均由root持有；普通上传文件不会作为root脚本执行。
 
-生产SSH私钥和固定主机公钥放在GitHub `production` Environment的 `DJHX_DEPLOY_SSH_KEY`、`DJHX_DEPLOY_KNOWN_HOSTS`。环境仅允许正式发行tag；构建测试分支没有生产钥。维护者工作站的同一受限钥位于Git忽略的 `.local/production-deploy/id_ed25519`，主机公钥位于同目录 `known_hosts`。换工作站需安全安装受限钥或设置 `DJHX_DEPLOY_KEY_FILE`、`DJHX_DEPLOY_KNOWN_HOSTS_FILE`；不能关闭主机校验。
+生产SSH私钥和固定主机公钥放在GitHub `production` Environment的 `DJHX_DEPLOY_SSH_KEY`、`DJHX_DEPLOY_KNOWN_HOSTS`。环境只允许正式发行tag及精确main分支的显式恢复流程；构建测试分支没有生产钥。维护者工作站的同一受限钥位于Git忽略的 `.local/production-deploy/id_ed25519`，主机公钥位于同目录 `known_hosts`。换工作站需安全安装受限钥或设置 `DJHX_DEPLOY_KEY_FILE`、`DJHX_DEPLOY_KNOWN_HOSTS_FILE`；不能关闭主机校验。
 
 root私有账本/恢复点在 `/var/lib/djhx-memo-deploy`；安装摘要在 `/etc/djhx-memo-deploy/installed-hashes.json`。升级前生成本次发行独立的配对备份与加密运行配置，备份私钥不进入CI。定时备份只在部署维护窗口与共享锁阻止其并发，构建期间继续正常运行。
 

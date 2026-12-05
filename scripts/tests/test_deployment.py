@@ -74,7 +74,7 @@ class OwnerCLI(unittest.TestCase):
             return ""
         fake_remote = unittest.mock.Mock()
         fake_remote.status.side_effect = DeployError("UNKNOWN_RELEASE")
-        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake_remote), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake_remote), patch.object(cli, "release_manifest", return_value=None), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
             cli.main()
             self.assertIn(unittest.mock.call("run", "rerun", "7", "--failed"), calls.call_args_list)
             self.assertEqual(watch.call_args.args[2], "release.yml")
@@ -87,6 +87,158 @@ class OwnerCLI(unittest.TestCase):
             self.cli.main()
             self.assertEqual(gh.call_count, 1)
             fake.step.assert_not_called()
+
+    def test_resume_existing_draft_without_lease_uses_main_and_old_product(self):
+        cli = self.cli
+        fake = unittest.mock.Mock()
+        fake.status.side_effect = DeployError("UNKNOWN_RELEASE")
+        def gh(*args):
+            if args[0] == "api":
+                return json.dumps({"object": {"type": "commit", "sha": "a" * 40}})
+            if args[:2] == ("run", "list"):
+                return '[{"databaseId":7}]'
+            return ""
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake), patch.object(cli, "release_manifest", return_value=manifest()), patch.object(cli, "sync_reviewed_main", return_value="b" * 40), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
+            cli.main()
+        dispatch = next(call for call in calls.call_args_list if call.args[:2] == ("workflow", "run"))
+        self.assertEqual(dispatch.args[:7], ("workflow", "run", "production-release.yml", "--ref", "main", "-f", "tag=v0.2.15"))
+        self.assertIn("request_id=" + watch.call_args.kwargs["request_id"], dispatch.args)
+        self.assertIn("source_run=123", dispatch.args)
+        self.assertIn("expected_automation_commit=" + "b" * 40, dispatch.args)
+        self.assertFalse(any(call.args[:2] == ("run", "rerun") for call in calls.call_args_list))
+        self.assertEqual(watch.call_args.args[:2], ("v0.2.15-" + "a" * 40, "a" * 40))
+        self.assertEqual(watch.call_args.kwargs["automation_commit"], "b" * 40)
+
+    def test_resume_manifest_mismatch_prevents_sync_and_dispatch(self):
+        cli = self.cli
+        fake = unittest.mock.Mock()
+        fake.status.side_effect = DeployError("UNKNOWN_RELEASE")
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake), patch.object(cli, "gh", return_value=json.dumps({"object": {"type": "commit", "sha": "a" * 40}})), patch.object(cli, "release_manifest", return_value=manifest("b" * 40)), patch.object(cli, "sync_reviewed_main") as sync, self.assertRaises(SystemExit):
+            cli.main()
+        sync.assert_not_called()
+
+    def test_manifest_network_error_does_not_look_like_missing_draft(self):
+        result = subprocess.CompletedProcess([], 1, "", "connection timed out")
+        with patch.object(self.cli.subprocess, "run", return_value=result), self.assertRaisesRegex(DeployError, "RELEASE_METADATA_UNAVAILABLE"):
+            self.cli.release_manifest("v0.2.15")
+
+    def test_watch_recovery_run_uses_automation_sha_and_original_release_status(self):
+        cli = self.cli
+        rows = [{"databaseId": 8, "headSha": "b" * 40, "event": "workflow_dispatch", "url": "recovery"}]
+        fake = unittest.mock.Mock()
+        fake.status.return_value = {"phase": "COMPLETE"}
+        with patch.object(cli, "gh", side_effect=[json.dumps(rows), '{"status":"completed","conclusion":"success","attempt":1}']), patch.object(cli, "remote", return_value=fake):
+            cli.watch("v0.2.15-" + "a" * 40, "a" * 40, "production-release.yml", automation_commit="b" * 40, event="workflow_dispatch")
+        fake.status.assert_called_once_with("v0.2.15-" + "a" * 40)
+
+    def test_watch_nonce_does_not_follow_another_release_on_same_main(self):
+        cli = self.cli
+        rows = [{"databaseId": 8, "headSha": "b" * 40, "event": "workflow_dispatch", "url": "wrong", "displayTitle": "Deploy v0.2.16 request:other"}, {"databaseId": 9, "headSha": "c" * 40, "event": "workflow_dispatch", "url": "correct", "displayTitle": "Deploy v0.2.15 request:own"}]
+        with patch.object(cli, "gh", return_value=json.dumps(rows)), patch("sys.stdout", new_callable=io.StringIO) as out:
+            cli.watch("v0.2.15-" + "a" * 40, "a" * 40, "production-release.yml", no_wait=True, automation_commit="b" * 40, event="workflow_dispatch", request_id="own")
+        self.assertIn("correct", out.getvalue())
+        self.assertNotIn("wrong", out.getvalue())
+
+
+class RecoverySource(unittest.TestCase):
+    def setUp(self):
+        self.ci = load_script("release-ci")
+
+    def simulate(self, event, ref, read_only=False, original_commit="a" * 40, expected_automation=None):
+        ci = self.ci
+        m = manifest()
+        def command(args, **kwargs):
+            if args[:3] == ["git", "rev-parse", "HEAD"]:
+                return ("b" * 40).encode()
+            if args[:2] == ["git", "rev-parse"]:
+                return ("a" * 40).encode()
+            return b""
+        def gh(*args):
+            if args[:2] == ("release", "download"):
+                (Path(args[args.index("--dir") + 1]) / "deployment-manifest.json").write_bytes(canonical(m))
+                return b""
+            return canonical({"head_sha": original_commit, "event": "push", "path": ".github/workflows/release.yml"})
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref}), patch.object(ci, "command", side_effect=command), patch.object(ci, "gh", side_effect=gh), patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
+            return ci.check_source("v0.2.15", read_only, "123", expected_automation)
+
+    def test_reviewed_main_preserves_original_product_identity(self):
+        result = self.simulate("workflow_dispatch", "refs/heads/main")
+        self.assertEqual(result["source_commit"], "a" * 40)
+        self.assertEqual(result["automation_commit"], "b" * 40)
+
+    def test_unreviewed_branch_cannot_deploy(self):
+        with self.assertRaisesRegex(DeployError, "REVIEWED_AUTOMATION_REF_REQUIRED"):
+            self.simulate("workflow_dispatch", "refs/heads/topic")
+
+    def test_branch_read_only_rehearsal_retains_original_identity(self):
+        self.assertEqual(self.simulate("workflow_dispatch", "refs/heads/topic", True)["source_commit"], "a" * 40)
+
+    def test_original_build_run_mismatch_rejected(self):
+        with self.assertRaisesRegex(DeployError, "ORIGINAL_BUILD_RUN_MISMATCH"):
+            self.simulate("workflow_dispatch", "refs/heads/main", original_commit="c" * 40)
+
+    def test_main_advancing_before_dispatch_is_explicitly_rejected(self):
+        with self.assertRaisesRegex(DeployError, "AUTOMATION_COMMIT_CHANGED"):
+            self.simulate("workflow_dispatch", "refs/heads/main", expected_automation="c" * 40)
+
+    def test_draft_manifest_source_run_must_match_before_ssh_access(self):
+        ci = self.ci
+        def gh(*args):
+            (Path(args[args.index("--dir") + 1]) / "deployment-manifest.json").write_bytes(canonical(manifest()))
+            return b""
+        with patch.object(ci, "gh", side_effect=gh), patch.object(ci, "command", return_value=("a" * 40).encode()), self.assertRaisesRegex(DeployError, "ORIGINAL_BUILD_RUN_MISMATCH"):
+            ci.verified_manifest("v0.2.15", SCRIPTS.parent, "456")
+
+    def test_tag_with_shell_metacharacters_rejected(self):
+        with self.assertRaisesRegex(DeployError, "INVALID_RELEASE_TAG"):
+            self.ci.check_source("v0.2.15;id")
+
+    def test_deploy_checks_product_checkout_instead_of_automation_head(self):
+        ci = self.ci
+        m = manifest()
+        fake = unittest.mock.Mock()
+        fake.status.return_value = {"release": None, "phase": "IDLE"}
+        fake.reserve.return_value = {"release": identity(m), "phase": "COMPLETE"}
+        def gh(*args):
+            if args[:2] == ("release", "download"):
+                (Path(args[args.index("--dir") + 1]) / "deployment-manifest.json").write_bytes(canonical(m))
+            return b""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "product"
+            source.mkdir()
+            with patch.object(ci, "gh", side_effect=gh), patch.object(ci, "command", return_value=("a" * 40).encode()) as git, patch.object(ci, "build", return_value=m) as build, patch.object(ci, "Remote", return_value=fake), patch.object(ci, "release", return_value={"assets": []}), patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                ci.deploy("v0.2.15", Path(directory) / "work", source)
+            self.assertEqual(git.call_args.kwargs["cwd"], source.resolve())
+            self.assertEqual(build.call_args.args[0], source.resolve())
+
+    def test_frozen_bundle_uses_original_website_and_tools(self):
+        ci = self.ci
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            product, automation = root / "product", root / "automation"
+            for path, content in [(product, b"original website"), (automation, b"new main website")]:
+                (path / "website/dist").mkdir(parents=True)
+                (path / "website/dist/index.html").write_bytes(content)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "fixture.bin").write_bytes(b"original artifact")
+            work = root / "work"
+            work.mkdir()
+            def command(args, **kwargs):
+                if "--output" in args:
+                    destination = Path(args[args.index("--output") + 1])
+                    if destination.suffix == ".json":
+                        destination.write_bytes(b"{}")
+                    else:
+                        destination.mkdir(parents=True)
+                return b""
+            output = work / "bundle.tar.gz"
+            with patch.object(ci, "ROOT", automation), patch.object(ci, "command", side_effect=command) as commands:
+                ci.frozen_bundle(work, assets, manifest(), {"sequence": 26}, output, product)
+            with tarfile.open(output) as archive:
+                self.assertEqual(archive.extractfile("site/index.html").read(), b"original website")
+                self.assertEqual(archive.extractfile("assets/fixture.bin").read(), b"original artifact")
+            self.assertTrue(all(Path(call.args[0][1]).is_relative_to(product) for call in commands.call_args_list))
 
 
 class ReleaseAssets(unittest.TestCase):

@@ -7,10 +7,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 
 from deploy.client import Remote
-from deploy.common import DeployError, VERSION, loads, require, valid_id
+from deploy.common import DeployError, VERSION, identity, loads, require, valid_id
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = loads((ROOT / "config/deploy-production.json").read_bytes())
@@ -57,6 +59,35 @@ def check_outstanding_runs(head):
         require(not (formal and row["status"] != "completed" and row["headSha"] != head), "BUSY")
 
 
+def sync_reviewed_main():
+    require(not git("status", "--porcelain"), "WORKTREE_NOT_CLEAN")
+    require(git("branch", "--show-current") == "main", "REVIEWED_MAIN_REQUIRED")
+    head = git("rev-parse", "HEAD")
+    git("fetch", "--no-tags", "origin", "main")
+    require(git("rev-parse", "FETCH_HEAD") == head, "ORIGIN_MAIN_MISMATCH")
+    current = git("ls-remote", "github", "refs/heads/main").split()[0]
+    git("fetch", "--no-tags", "github", "main")
+    git("merge-base", "--is-ancestor", current, head)
+    git("push", "github", "HEAD:refs/heads/main")
+    return head
+
+
+def release_manifest(tag):
+    result = subprocess.run(["gh", "release", "view", tag, "--repo", CONFIG["repository"], "--json", "assets"],
+                            capture_output=True, text=True, encoding="utf-8")
+    if result.returncode:
+        require("release not found" in result.stderr.lower() or "HTTP 404" in result.stderr, "RELEASE_METADATA_UNAVAILABLE")
+        return None
+    info = json.loads(result.stdout)
+    if not any(asset["name"] == "deployment-manifest.json" for asset in info["assets"]):
+        return None
+    with tempfile.TemporaryDirectory(prefix="release-identity-") as directory:
+        gh("release", "download", tag, "--pattern", "deployment-manifest.json", "--dir", directory)
+        manifest = loads((Path(directory) / "deployment-manifest.json").read_bytes())
+        identity(manifest)
+        return manifest
+
+
 def preflight():
     require(not git("status", "--porcelain"), "WORKTREE_NOT_CLEAN")
     require(git("branch", "--show-current") == "main", "REVIEWED_MAIN_REQUIRED")
@@ -96,12 +127,13 @@ def preflight():
     return source, head, tag
 
 
-def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1):
+def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1, automation_commit=None, request_id=None):
     run_url = None
     for _ in range(60):
-        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event"))
-        found = next((row for row in rows if row["headSha"] == commit and row["event"] == event
+        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event,displayTitle"))
+        found = next((row for row in rows if (request_id is not None or row["headSha"] == (automation_commit or commit)) and row["event"] == event
                       and row["databaseId"] not in (exclude or set())
+                      and (request_id is None or row.get("displayTitle", "").endswith(" request:" + request_id))
                       and (run_id is None or str(row["databaseId"]) == str(run_id))), None)
         if found:
             run_id, run_url = found["databaseId"], found["url"]
@@ -172,8 +204,13 @@ def main():
                 if state["phase"] == "COMPLETE":
                     print(json.dumps(state))
                     return
-                remote().step("reconcile", state)
+            manifest = release_manifest(tag)
+            if manifest:
+                require(identity(manifest) == args.release, "RESUME_MANIFEST_IDENTITY_MISMATCH")
+                if state:
+                    require(state["source_run"] == manifest["source_run"], "RESUME_SOURCE_RUN_MISMATCH")
             else:
+                require(state is None, "ORIGINAL_MANIFEST_UNAVAILABLE")
                 # No server lease yet: retry only the original failed build run.
                 rows = json.loads(gh("run", "list", "--workflow", "release.yml", "--limit", "50", "--json", "databaseId,headSha,event,status,conclusion"))
                 original = next((r for r in reversed(rows) if r["headSha"] == commit and r["event"] == "push"), None)
@@ -182,10 +219,15 @@ def main():
                 gh("run", "rerun", str(original["databaseId"]), "--failed")
                 watch(args.release, commit, "release.yml", args.no_wait, original["databaseId"], min_attempt=attempt + 1)
                 return
-            # Dispatch an already-reviewed workflow at main; it checks out the fixed tag.
+            # Recovery automation may advance, while product source/assets stay frozen.
+            automation_commit = sync_reviewed_main()
+            if state:
+                remote().step("reconcile", state)
             before = {r["databaseId"] for r in json.loads(gh("run", "list", "--workflow", CONFIG["workflow"], "--limit", "50", "--json", "databaseId"))}
-            gh("workflow", "run", CONFIG["workflow"], "--ref", tag, "-f", "tag=" + tag)
-            watch(args.release, commit, CONFIG["workflow"], args.no_wait, exclude=before, event="workflow_dispatch")
+            request_id = uuid.uuid4().hex
+            gh("workflow", "run", CONFIG["workflow"], "--ref", "main", "-f", "tag=" + tag, "-f", "request_id=" + request_id,
+               "-f", "source_run=" + manifest["source_run"], "-f", "expected_automation_commit=" + automation_commit)
+            watch(args.release, commit, CONFIG["workflow"], args.no_wait, exclude=before, event="workflow_dispatch", automation_commit=automation_commit, request_id=request_id)
     except DeployError as exc:
         print("Release stopped: " + exc.code, file=sys.stderr)
         code = 3 if exc.code == "BUSY" else 4 if exc.code == "MIGRATION_APPROVAL_REQUIRED" else 5 if any(x in exc.code for x in ["UNKNOWN", "INCOMPLETE", "QUERY_STATUS", "RECONCILE"]) else 2 if any(x in exc.code for x in ["REQUIRED", "MISMATCH", "CONFLICT", "INCREASING", "WORKTREE"]) else 1
