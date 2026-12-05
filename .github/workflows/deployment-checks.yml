@@ -1,0 +1,69 @@
+name: deployment-checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/deploy/**'
+      - 'scripts/release*.py'
+      - 'scripts/tests/test_deploy*.py'
+      - '.github/workflows/*release.yml'
+      - '.github/workflows/deployment-checks.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/deploy/**'
+      - 'scripts/release*.py'
+      - 'scripts/tests/test_deploy*.py'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Deployment and release regression tests
+        run: python -m unittest discover -s scripts/tests -p "test_*.py" -v
+      - name: Version and documentation checks
+        run: |
+          python scripts/manage-version.py check
+          python scripts/check-docs.py
+
+  linux-tools:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: server/go.sum
+      - name: Build trusted Linux verifier and sandbox candidate
+        run: |
+          cargo build --locked --release --manifest-path core/Cargo.toml --bin validate-update-catalog
+          bash scripts/package-server.sh
+          mkdir -p deployment-tools
+          cp core/target/release/validate-update-catalog deployment-tools/
+          cp dist/server/*/memo-server-linux-amd64 deployment-tools/
+          sha256sum deployment-tools/* > deployment-tools/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deployment-tools
+          path: deployment-tools/
+          retention-days: 14

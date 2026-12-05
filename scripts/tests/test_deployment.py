@@ -1,0 +1,265 @@
+"""Deployment trust, state/recovery and CLI regression tests. No production writes."""
+import base64
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+from deploy.common import DeployError, atomic_json, canonical, digest, extract, identity, loads
+from deploy.manifest import build
+from deploy.client import Remote
+if os.name == "posix":
+    import pwd
+    from deploy.controller import Controller
+
+
+def manifest(commit="a" * 40):
+    version = "0.2.15"
+    names = [f"djhx-memo-{version}-{s}" for s in ["windows-x64-setup.exe", "windows-x64-setup.exe.sig", "android.apk", "linux-amd64.deb", "web.tar.gz"]]
+    names += [f"djhx-memo-server-{version}-linux-amd64.tar.gz"]
+    return {"version": version, "tag": "v" + version, "commit": commit, "source_run": "123",
+            "files": {n: {"size": 1, "sha256": "b" * 64} for n in names},
+            "server_migrations": [{"version": 1, "sha256": "c" * 64}], "protocols": [2]}
+
+
+def reserve_request(m, **extra):
+    return {"op": "reserve", "manifest": m, "manifest_sha256": hashlib.sha256(canonical(m)).hexdigest(), "expected_phase": "DRAFT_READY", **extra}
+
+
+class Primitives(unittest.TestCase):
+    def test_identity_complete_and_strict(self):
+        self.assertEqual(identity(manifest()), "v0.2.15-" + "a" * 40)
+        for change in [dict(tag="v0.1.1"), dict(commit="../x"), dict(source_run="0"), dict(protocols=[3]), dict(server_migrations=[]), dict(version="00.2.15"), dict(files={})]:
+            m = manifest()
+            m.update(change)
+            with self.subTest(change=change), self.assertRaises(DeployError):
+                identity(m)
+
+    def test_json_duplicate_and_bound(self):
+        for raw in [b'{"op":1,"op":2}', b"[" * 65537, b"not json"]:
+            with self.assertRaises(DeployError):
+                loads(raw)
+
+    def test_atomic_replacement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / "state.json"
+            atomic_json(p, {"phase": "BEFORE"})
+            atomic_json(p, {"phase": "AFTER"})
+            self.assertEqual(loads(p.read_bytes()), {"phase": "AFTER"})
+            self.assertEqual(len(list(Path(temp).iterdir())), 1)
+
+    def archive_case(self, names, types=None, size=1):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        archive = root / "file.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for i, name in enumerate(names):
+                item = tarfile.TarInfo(name)
+                item.type = (types or [tarfile.REGTYPE] * len(names))[i]
+                item.linkname = "/etc/shadow"
+                item.size = size if item.isfile() else 0
+                tar.addfile(item, io.BytesIO(b"x" * size) if item.isfile() else None)
+        return archive, root / "result"
+
+    def test_archive_valid(self):
+        src, out = self.archive_case(["a/b", "c"])
+        extract(src, out)
+        self.assertEqual((out / "a/b").read_bytes(), b"x")
+
+    def test_archive_reject_paths_links_duplicates(self):
+        cases = [(["../escape"], None), (["/etc/passwd"], None), (["a\\b"], None), (["C:/x"], None), (["a", "a"], None), (["a"], [tarfile.SYMTYPE]), (["a"], [tarfile.LNKTYPE]), (["a"], [tarfile.FIFOTYPE])]
+        for names, types in cases:
+            with self.subTest(names=names, types=types), self.assertRaises(DeployError):
+                src, out = self.archive_case(names, types)
+                extract(src, out)
+                self.assertFalse(out.exists())
+
+    def test_archive_total_bound(self):
+        src, out = self.archive_case(["a", "b"], size=3)
+        with self.assertRaisesRegex(DeployError, "ARCHIVE_TOO_LARGE"):
+            extract(src, out, max_size=5)
+
+    def test_manifest_derives_actual_ordered_migrations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "config").mkdir()
+            (root / "server/migrations").mkdir(parents=True)
+            atomic_json(root / "config/release.json", {"version": "0.2.15"})
+            (root / "server/store.go").write_text('var migrationNames = [...]string{"migrations/one.sql", "migrations/two.sql"}')
+            for name in ["one", "two", "ignored"]:
+                (root / f"server/migrations/{name}.sql").write_bytes(name.encode())
+            assets = root / "assets"
+            assets.mkdir()
+            for name in manifest()["files"]:
+                (assets / name).write_bytes(b"x")
+            result = build(root, assets, "a" * 40, 123)
+            self.assertEqual([v["sha256"] for v in result["server_migrations"]], [hashlib.sha256(v).hexdigest() for v in [b"one", b"two"]])
+
+    def test_status_can_return_failure_state(self):
+        c = {"ssh_host": "example.com", "ssh_port": 22, "ssh_user": "deploy"}
+        result = subprocess.CompletedProcess([], 0, b'{"phase":"RESERVED","error":"FAILED"}', b"")
+        with patch("deploy.client.subprocess.run", return_value=result):
+            self.assertEqual(Remote(c).status()["error"], "FAILED")
+
+
+@unittest.skipUnless(os.name == "posix", "POSIX root controller primitives")
+class StateMachine(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.database = self.root / "db.sqlite"
+        with sqlite3.connect(self.database) as db:
+            db.execute("PRAGMA user_version=1")
+            db.execute("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,checksum TEXT)")
+            db.execute("INSERT INTO schema_migrations VALUES(1,?)", ("c" * 64,))
+        feed = self.root / "feed/stable"
+        feed.mkdir(parents=True)
+        atomic_json(feed / "current.json", {"payload_base64": base64.b64encode(b'{"sequence":"25"}').decode()})
+        self.c = {"state_root": str(self.root / "state"), "releases_root": str(self.root / "releases"), "upload_root": str(self.root / "uploads"), "upload_user": pwd.getpwuid(os.getuid()).pw_name, "lock": str(self.root / "lock"), "database": str(self.database), "feed_root": str(self.root / "feed"), "controller_entry": "/fixed-controller", "public_origin": "https://example.com"}
+        self.ctrl = Controller(self.c)
+        self.m = manifest()
+
+    def reserve(self):
+        return self.ctrl.reserve(reserve_request(self.m))
+
+    def req(self, op, state, **extra):
+        return {"op": op, "release": state["release"], "manifest_sha256": state["manifest_sha256"], "source_run": "123", "expected_phase": state["phase"], **extra}
+
+    def test_reservation_idempotent_and_renew_burns_sequence(self):
+        first = self.reserve()
+        self.assertEqual(first["sequence"], 26)
+        self.assertEqual(self.reserve()["sequence"], 26)
+        self.assertEqual(self.ctrl.reserve(reserve_request(self.m, renew_unfrozen=True))["sequence"], 27)
+        self.assertEqual(self.ctrl.live_sequence(), 25)
+
+    def test_other_release_busy(self):
+        self.reserve()
+        with self.assertRaisesRegex(DeployError, "BUSY"):
+            self.ctrl.reserve(reserve_request(manifest("d" * 40)))
+
+    def test_identity_conflict_same_release(self):
+        self.reserve()
+        m = copy.deepcopy(self.m)
+        m["source_run"] = "124"
+        with self.assertRaisesRegex(DeployError, "IDENTITY_CONFLICT"):
+            self.ctrl.reserve(reserve_request(m))
+
+    def test_schema_and_checksum_gate_before_reservation(self):
+        for migrations, error in [([{"version": 1, "sha256": "f" * 64}], "PREFIX"), (self.m["server_migrations"] + [{"version": 2, "sha256": "e" * 64}], "APPROVAL")]:
+            m = copy.deepcopy(self.m)
+            m["server_migrations"] = migrations
+            with self.assertRaisesRegex(DeployError, error):
+                self.ctrl.reserve(reserve_request(m))
+        self.assertIsNone(self.ctrl.active())
+
+    def test_unknown_operation_and_extra_fields(self):
+        with self.assertRaisesRegex(DeployError, "UNKNOWN_OPERATION"):
+            self.ctrl.request({"op": "shell"})
+        with self.assertRaisesRegex(DeployError, "REQUEST_FIELDS"):
+            self.ctrl.reserve(reserve_request(self.m, command="sh"))
+
+    def test_phase_cas_and_no_skip(self):
+        state = self.reserve()
+        with self.assertRaisesRegex(DeployError, "PHASE_CONFLICT"):
+            self.ctrl.request(self.req("commit-feed", state))
+        self.assertEqual(self.ctrl.read(state["release"])["phase"], "RESERVED")
+
+    def test_frozen_sequence_cannot_renew(self):
+        state = self.reserve()
+        full = self.ctrl.read(state["release"])
+        full["bundle_sha256"] = "f" * 64
+        self.ctrl.save(full)
+        with self.assertRaisesRegex(DeployError, "CANNOT_RENEW"):
+            self.ctrl.reserve(reserve_request(self.m, renew_unfrozen=True))
+
+    def test_detached_worker_and_failure_ledger(self):
+        state = self.reserve()
+        with patch("deploy.controller.run", return_value=b"") as launch:
+            self.ctrl.request(self.req("prepare", state, bundle_size=10, bundle_sha256="f" * 64))
+            self.assertIn("systemd-run", launch.call_args.args[0])
+        with patch.object(self.ctrl, "prepare", side_effect=DeployError("ASSET_MISMATCH")):
+            with self.assertRaisesRegex(DeployError, "ASSET_MISMATCH"):
+                self.ctrl.worker(state["release"])
+        result = self.ctrl.status(state["release"])
+        self.assertFalse(result["busy"])
+        self.assertEqual(result["phase"], "RESERVED")
+        self.assertEqual(result["error"], "ASSET_MISMATCH")
+
+    def test_interrupted_worker_needs_explicit_reconcile(self):
+        state = self.reserve()
+        full = self.ctrl.read(state["release"])
+        full.update(busy=True, operation="prepare")
+        self.ctrl.save(full)
+        with patch.object(self.ctrl, "active_unit", return_value=False):
+            result = self.ctrl.request(self.req("reconcile", state))
+        self.assertFalse(result["busy"])
+        self.assertEqual(result["error"], "WORKER_INTERRUPTED_RETRY_SAME_OPERATION")
+
+    def test_phase_progression_exact_order_and_release_lease(self):
+        state = self.reserve()
+        operations = ["prepare", "upgrade-service", "confirm-public-release", "promote-mirror", "promote-site", "commit-feed", "finish"]
+        seen = []
+        for op in operations:
+            state = self.ctrl.status(state["release"])
+            full = self.ctrl.read(state["release"])
+            full.update(busy=True, operation=op)
+            self.ctrl.save(full)
+            with patch.object(self.ctrl, op.replace("-", "_"), side_effect=lambda op=op: seen.append(op)) as unused:
+                # Bound methods receive the state; record it explicitly.
+                unused.side_effect = lambda st, op=op: seen.append(op)
+                self.ctrl.worker(state["release"])
+        self.assertEqual(seen, operations)
+        self.assertEqual(self.ctrl.status(state["release"])["phase"], "COMPLETE")
+        self.assertIsNone(self.ctrl.active())
+
+    def test_status_does_not_block_behind_mutation(self):
+        state = self.reserve()
+        with self.ctrl.lock():
+            self.assertEqual(self.ctrl.status(state["release"])["phase"], "RESERVED")
+
+    def test_feed_lost_ack_is_forward_only_and_retry_same_bytes(self):
+        state = self.reserve()
+        full = self.ctrl.read(state["release"])
+        tree = self.ctrl.tree(full)
+        (tree / "updates/stable").mkdir(parents=True)
+        data = canonical({"payload_base64": base64.b64encode(b'{"sequence":"26"}').decode()})
+        (tree / "updates/stable/current.json").write_bytes(data)
+        with patch.object(self.ctrl, "validate_catalog"), patch("deploy.controller.fetch", side_effect=DeployError("NETWORK_LOST")):
+            with self.assertRaisesRegex(DeployError, "NETWORK_LOST"):
+                self.ctrl.commit_feed(full)
+        self.assertTrue(self.ctrl.read(full["release"])["feed_started"])
+        self.assertEqual(self.ctrl.live_sequence(), 26)
+        with patch.object(self.ctrl, "validate_catalog"), patch("deploy.controller.fetch", return_value=data):
+            self.ctrl.commit_feed(full)
+        self.assertEqual(self.ctrl.live_sequence(), 26)
+        full["sequence"] = 25
+        (tree / "updates/stable/current.json").write_bytes(canonical({"payload_base64": base64.b64encode(b'{"sequence":"25"}').decode()}))
+        with patch.object(self.ctrl, "validate_catalog"), self.assertRaisesRegex(DeployError, "FORWARD_ONLY"):
+            self.ctrl.commit_feed(full)
+
+    def test_upload_symlink_refused_without_copying_target(self):
+        state = self.reserve()
+        full = self.ctrl.read(state["release"])
+        full.update(bundle_size=1, bundle_sha256="b" * 64)
+        (self.ctrl.uploads / state["release"] / "bundle.tar.gz").symlink_to(self.database)
+        with self.assertRaises(OSError):
+            self.ctrl.prepare(full)
+        self.assertFalse((self.ctrl.root / (state["release"] + ".tar.gz")).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

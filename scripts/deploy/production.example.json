@@ -1,0 +1,33 @@
+{
+  "repository": "Koril33/djhx-memo",
+  "state_root": "/var/lib/djhx-memo-deploy",
+  "releases_root": "/opt/djhx-memo/releases",
+  "upload_root": "/var/tmp/djhx-memo-deploy",
+  "upload_user": "koril",
+  "controller_entry": "/usr/local/libexec/djhx-memo-deploy-controller",
+  "tools_root": "/usr/local/lib/djhx-memo-deploy/tools",
+  "validator": "/usr/local/lib/djhx-memo-deploy/validate-update-catalog",
+  "lock": "/var/www/.djhx-memo-deploy.lock",
+  "service": "djhx-memo.service",
+  "service_user": "djhx-memo",
+  "binary": "/usr/local/bin/memo-server",
+  "database": "/var/lib/djhx-memo/db/memo.db",
+  "epoch": "/var/lib/djhx-memo/runtime/epoch",
+  "web": "/var/lib/djhx-memo/web",
+  "site": "/var/www/memo.djhx.site",
+  "download_root": "/var/www/memo.djhx.site-downloads",
+  "feed_root": "/var/www/memo.djhx.site-updates",
+  "local_origin": "http://127.0.0.1:8080",
+  "public_origin": "https://memo.djhx.site",
+  "backup_service": "djhx-memo-paired-backup.service",
+  "backup_timer": "djhx-memo-paired-backup.timer",
+  "backup_script": "/usr/local/libexec/djhx-memo-paired-backup",
+  "backup_export": "/var/lib/djhx-memo-export",
+  "recipient": "/etc/djhx-memo-backup/recipient.pem",
+  "recovery_paths": [
+    "/var/lib/djhx-memo/runtime",
+    "/etc/systemd/system/djhx-memo.service",
+    "/etc/systemd/system/djhx-memo.service.d"
+  ],
+  "allow_initial_web_conversion": true
+}
