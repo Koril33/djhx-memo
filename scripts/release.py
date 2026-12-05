@@ -156,7 +156,9 @@ def main():
                 require(exc.code == "UNKNOWN_RELEASE", exc.code)
                 state = None
             if state:
-                require(state["phase"] != "COMPLETE", "ALREADY_COMPLETE")
+                if state["phase"] == "COMPLETE":
+                    print(json.dumps(state))
+                    return
                 remote().step("reconcile", state)
             else:
                 # No server lease yet: retry only the original failed build run.

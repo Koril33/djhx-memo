@@ -1,5 +1,7 @@
 # 0.2.2 下载镜像与最新 DEB 运行手册
 
+本页记录旧人工维护流程。正常发行由[生产发行入口](production-release.md)自动完成镜像、latest、官网和current推广；紧急使用旧脚本前须先核对[部署租约](../spec/automated-release-deployment.md)，不得与自动化同时切换。
+
 状态：2026-11-22更新，0.2.2已公开并按维护者授权完成生产部署：官网为0.2.2、签名current为序号13、latest302指向0.2.2 DEB。首次准备见[初始化记录](releases/0.2.2-download-initialization.md)，正式部署、传输/清理修复及实际公网验证见[部署记录](releases/0.2.2-deployment.md)。真实客户端覆盖升级仍单独验收；此前草稿阶段结果见[0.2.2记录](releases/0.2.2-validation.md)。
 
 ## 兼容和职责

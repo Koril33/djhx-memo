@@ -75,6 +75,14 @@ class OwnerCLI(unittest.TestCase):
             self.assertEqual(watch.call_args.args[2], "release.yml")
             self.assertEqual(watch.call_args.kwargs["min_attempt"], 2)
 
+    def test_resume_complete_is_success_without_dispatch(self):
+        fake = unittest.mock.Mock()
+        fake.status.return_value = {"release": "v0.2.15-" + "a" * 40, "phase": "COMPLETE"}
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(self.cli, "remote", return_value=fake), patch.object(self.cli, "gh", return_value=json.dumps({"object": {"type": "commit", "sha": "a" * 40}})) as gh:
+            self.cli.main()
+            self.assertEqual(gh.call_count, 1)
+            fake.step.assert_not_called()
+
 
 class ReleaseAssets(unittest.TestCase):
     def test_existing_different_attachment_never_overwritten(self):

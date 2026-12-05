@@ -1,5 +1,7 @@
 # v1 部署、备份与发布
 
+已有正式实例的日常程序/Web升级按[生产发行操作](production-release.md)和[自动化契约](../spec/automated-release-deployment.md)执行。以下初始化、账号管理和恢复命令保留；不得在自动部署租约未结束时手工替换程序或恢复数据库。
+
 状态：2026-11-07 已将 0.1.0 候选服务部署到 `https://memo.djhx.site`，完成公网 TLS、同步与 SSE 烟测；后续已随 0.1.4 升级到同步协议 2。云部署证据见 [部署记录](cloud-deployment.md)，本机异地加密备份见 [说明](backup-local.md)；关机期间的异地 RPO、真实云主机故障恢复及完整 v1 验收不因部署成功而通过。原有隔离备份/恢复检查见 [server-validation](server-validation.md)。
 
 ## 1. 单实例部署

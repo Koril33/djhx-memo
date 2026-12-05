@@ -146,7 +146,7 @@ root只写固定白名单目录，控制器及依赖不置于koril/应用可改�
 
 ## 12. 实施和验收门槛
 
-本轮已验证的能力及限制以[可行性记录](../docs/release-automation-feasibility.md)为准。正式实现至少补齐：
+验证结果见[实施记录](../docs/release-automation-validation.md)，前期环境能力见[可行性记录](../docs/release-automation-feasibility.md)。实现与正式发行的验收门槛如下，逐项以实际记录为准：
 
 1. 发布CLI的脏工作区、版本/code、Gitea/GitHub main/tag身份、既有资产摘要冲突和resume测试。
 2. 主工作流/可复用工作流串联、最小权限、生产tag门禁、draft读取及自动公开测试；不借事件递归假设连接任务。
@@ -155,4 +155,4 @@ root只写固定白名单目录，控制器及依赖不置于koril/应用可改�
 5. 在独立测试feed/站点验证“包可下载→页面→current最后推广”，注入推广后失败并确认只向前修复。
 6. 维护者观察的首次真实发行：核对全部公开资产、Go/Web部署、官网镜像和签名current，并单独记录实际客户端覆盖升级。此前沙箱、构建或spec完成均不能替代此项。
 
-本规范拟替代 [ADR-0019](../docs/adr/0019-update-catalog-website-ci.md) 中部署必须在本机输入sudo密码、CI不持受限服务器写能力的旧边界；原历史记录不改写。正式实现按新[决策提案](../docs/adr/0028-automated-release-deployment.md)审阅后推进。
+本规范按[ADR-0028](../docs/adr/0028-automated-release-deployment.md)替代 [ADR-0019](../docs/adr/0019-update-catalog-website-ci.md) 中部署必须在本机输入sudo密码、CI不持受限服务器写能力的旧边界；原历史记录不改写。
