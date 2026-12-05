@@ -83,7 +83,7 @@ def preflight():
     return source, head, tag
 
 
-def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push"):
+def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1):
     run_url = None
     for _ in range(60):
         rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event"))
@@ -100,7 +100,10 @@ def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None
         print("Dispatched only; deployment has not completed. Use status/resume.")
         return
     while True:
-        info = json.loads(gh("run", "view", str(run_id), "--json", "status,conclusion"))
+        info = json.loads(gh("run", "view", str(run_id), "--json", "status,conclusion,attempt"))
+        if info["attempt"] < min_attempt:
+            time.sleep(3)
+            continue
         if info["status"] == "completed":
             require(info["conclusion"] == "success", "WORKFLOW_FAILED_QUERY_STATUS")
             state = remote().status(release_id)
@@ -160,8 +163,9 @@ def main():
                 rows = json.loads(gh("run", "list", "--workflow", "release.yml", "--limit", "50", "--json", "databaseId,headSha,event,status,conclusion"))
                 original = next((r for r in reversed(rows) if r["headSha"] == commit and r["event"] == "push"), None)
                 require(original and original["status"] == "completed", "ORIGINAL_BUILD_RUN_UNCONFIRMED")
+                attempt = json.loads(gh("run", "view", str(original["databaseId"]), "--json", "attempt"))["attempt"]
                 gh("run", "rerun", str(original["databaseId"]), "--failed")
-                watch(args.release, commit, "release.yml", args.no_wait, original["databaseId"])
+                watch(args.release, commit, "release.yml", args.no_wait, original["databaseId"], min_attempt=attempt + 1)
                 return
             # Dispatch an already-reviewed workflow at main; it checks out the fixed tag.
             before = {r["databaseId"] for r in json.loads(gh("run", "list", "--workflow", CONFIG["workflow"], "--limit", "50", "--json", "databaseId"))}

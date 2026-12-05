@@ -2,7 +2,7 @@
 
 ## 1. 状态、目标与适用范围
 
-本文是待实现的完整流程契约，关键基础能力已在真实 GitHub runner 和 `memo.djhx.site` 的隔离沙箱验证，见[可行性记录](../docs/release-automation-feasibility.md)。环境验证不代表生产自动化已安装，不代表正式 Release、更新目录或真实数据库升级已验收。
+本文是生产自动化的实现契约。环境可行性见[前期记录](../docs/release-automation-feasibility.md)，日常命令与设施见[生产发行操作](../docs/production-release.md)。实施测试、实际安装和首次正式发行分别记录，不以沙箱通过替代正式Release、生产切换或真实客户端覆盖升级验收。
 
 目标：维护者完成源码审阅合并后，用一次明确的发行操作完成四端客户端、core、Go 服务端的构建、签名、正式 Release、Go/Web 部署和官网下载推广；日常不再手动公开 draft、设置部署环境变量或输入 sudo 密码。沿用[统一发行版本](release-versioning.md)，协议、API、本机/服务端 schema 和更新目录序号仍独立。
 
@@ -20,7 +20,7 @@
 | 官网 / 不可变安装包 / 更新目录 | `/var/www/memo.djhx.site`、`/var/www/memo.djhx.site-downloads`、`/var/www/memo.djhx.site-updates` |
 | 发布协调锁 | 复用 `/var/www/.djhx-memo-deploy.lock`，覆盖官网、目录和服务升级操作 |
 
-上表的既有路径已核实；以下路径是拟新增、须一次性安装验证的部署设施：
+上表的既有路径已核实；部署设施如下：
 
 - `config/deploy-production.json`：仓库内非敏感实例入口，只包含目标域名、koril账户、端口和固定远程协议入口，不复制应用发行版本或数据库 schema。
 - `/etc/djhx-memo-deploy/production.json`：root拥有的实际路径和服务策略，不接受CI临时指定数据库、WWW根目录、systemd单元或任意可执行命令。
@@ -32,7 +32,7 @@
 
 ## 3. 唯一日常入口与发布权限
 
-拟新增 `python scripts/release.py publish`、`status`、`resume`；此处是接口设计，当前尚无该脚本。
+日常入口为 `python scripts/release.py publish`、`status`、`resume`，用法见[操作文档](../docs/production-release.md)。
 
 1. `publish`读取统一来源，要求工作区干净、版本副本一致、源码已审阅合并至Gitea main。同步审核后的main及本次指定tag到GitHub，校验两端tag/提交相同；不批量推送私人分支。
 2. tag必须为 `v<version>`，对应提交必须在审核后的main上，且版本/code均高于上一正式发行。创建者须有发行权限；已有tag不同提交直接失败。
@@ -40,7 +40,7 @@
 4. `status`返回各阶段实际结果；`resume`只能复用同一批已核验制品和签名，从账本中断点恢复。它不自动合并、不改版本、不以重新构建覆盖原附件。
 5. 流水线修改须先由维护者审阅后再用于正式tag。生产自动化启用后的日常同schema发行不再重复要求网页确认；涉及迁移的额外授权见第8节。
 
-拟议CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻塞；dry-run只读显示目标和检查结果，不推送、不创建tag/Release、不申请写租约。`status --release ID`只读；`resume --release ID`恢复同一身份，不允许传入另一份源码或隐式批准迁移。默认publish/resume达到COMPLETE才返回0；dry-run/status返回0表示只读动作成功，no-wait返回0仅表示调度成功且必须明确输出尚未完成及run URL。其他返回码为：1操作失败，2输入/前置检查失败，3 BUSY，4需要迁移授权，5状态未知/部分完成需reconcile。
+CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻塞；dry-run只读显示目标和检查结果，不推送、不创建tag/Release、不申请写租约。`status --release ID`只读；`resume --release ID`恢复同一身份，不允许传入另一份源码或隐式批准迁移。未形成服务器账本时，resume重跑原push run中的失败job并等待新attempt；已有账本时先reconcile，再按tag调度，按新run ID、SHA与事件定位任务。默认publish/resume达到COMPLETE才返回0；dry-run/status返回0表示只读动作成功，no-wait返回0仅表示调度成功且必须明确输出尚未完成及run URL。其他返回码为：1操作失败，2输入/前置检查失败，3 BUSY，4需要迁移授权，5状态未知/部分完成需reconcile。
 
 ## 4. GitHub编排与凭据
 
@@ -58,7 +58,7 @@
 
 构建阶段沿用版本检查、回归和四端构建，Web归档与Go包均为必需。所有文件关联版本、完整commit、源run、文件名、尺寸及SHA-256；Windows `.sig`、APK包名/code/原证书、DEB/PE版本、Go version输出、Web release.json均须核对。
 
-拟新增自动生成的部署清单，包含上述身份、协议支持范围、Go目标schema及按顺序的迁移校验值、所需更新器能力、兼容和迁移审批结果。schema信息必须来自实际编译/迁移事实，不在release.json再手写。生产控制器比较数据库 `user_version` 和已执行迁移前缀；只有schema数字相等不足以证明兼容。
+自动生成的部署清单包含上述身份、协议支持范围及Go按顺序的迁移校验值。目标schema由源码migrationNames顺序列表长度得到；更新器能力由同包签名catalog携带。首版不提供远程迁移批准字段，只接受同schema且完整迁移前缀一致的发布。schema信息不在release.json再手写；只有schema数字相等不足以证明兼容。
 
 包的来源授权由受保护CI、固定源码身份和受限SSH通道建立；Windows/Android更新目录继续执行既有密码学验证，SHA清单不替代签名。不得假设既有catalog已经覆盖Go/Web签名，它当前并不承担该职责。
 
@@ -71,7 +71,7 @@
 3. 官网继续沿用现有原子链接和持久feed。当前Web路径是实体目录，首次变为版本链接须在维护窗口保留原目录、建立bootstrap版本、校验内容并切换；不能在普通发版时偷偷转换。
 4. Go稳定入口可以保留常规文件：新文件放同目录临时名，校验并fsync后原子替换，保存可回退旧副本；不要求顺带改service入口。
 5. 配对备份timer当前自带停服/重启逻辑。启用自动部署前，备份和升级必须使用一致的互斥/租约规则，由部署控制器统一承担停服和恢复责任；旧交互部署脚本退出正常生产推广入口，紧急维护也须先查询/接管租约。
-6. 先完成隔离验收，再在维护者观察下执行一次真实发行。专用密钥和正式入口安装属于实施阶段，本轮临时探针不算完成这些动作。
+6. 先完成隔离验收和专用入口安装，再在维护者观察下执行一次真实发行；前期临时探针不算生产安装证据。维护者工作站可保存Git忽略的同一受限钥，用于查询/恢复；凭据不入仓库。
 
 ## 7. 完整状态机与推广顺序
 
@@ -92,6 +92,8 @@
 
 GitHub公开前可通过认证读取draft材料；tag和资产名决定的最终下载URL可以预先写入目录，但在公开且可下载前不得推广该目录。服务先准备好，再公开新客户端；不宣称跨GitHub和服务器存在原子事务。
 
+服务器 `phase` 持久化RESERVED、CATALOG_READY及之后的粗粒度阶段；BUILT/DRAFT_READY属于CI结果，STAGED/BACKED_UP记入同一账本events。后台systemd worker持有共享锁完成一次变更，SSH只提交请求并轮询有界JSON；客户端断线不会直接杀掉升级进程。worker中断后显式reconcile再重试同一操作，依摘要和持久维护标记继续。
+
 Go/Web已就绪但Release公开失败时，保留真实的部分完成状态，允许从公开阶段恢复；不为取得“全绿”盲目重装或回滚数据库。Release已公开但镜像失败时，不推广current，修复下载再继续。稳定版发布不要求各设备同时安装。
 
 ## 8. Go升级、备份与迁移
@@ -101,7 +103,9 @@ Go/Web已就绪但Release公开失败时，保留真实的部分完成状态，�
 - 不把维护窗口中的写入误当成可丢弃数据。已有笔记及附件仍须保全，与首个正式版本前是否承诺客户端向后兼容无关。
 - 升级前暂停配对备份timer并等待已有job结束；不直接叠加调用会自动恢复旧服务的原service。停服后使用旧程序的既有成套备份实现，覆盖SQLite、附件以及独立epoch和运行配置的恢复材料。
 - 备份必须额外保留不可变的本次release-id恢复点。现有daily/weekly文件可能被同日下一次备份替换，不能单独充当每次发行的唯一恢复点。敏感材料加密且权限受限，备份恢复私钥留在服务器外；不上传明文数据库到CI。
+- 发行恢复点包含保留的原始程序和 `attempt-NNNNNN` 加密备份代次；中断的代次原样保留，重试创建新代次，完成标记及摘要落盘后才设置backup_complete。原始程序只保存一次，不以新程序覆盖。
 - 新程序先验证身份，再切换固定程序/Web入口。保留epoch、允许列表和现有开关，尤其不能因为附件目录存在而把scope改成all。健康检查含本机/公网health、实际程序版本/摘要、只读schema/迁移、协议能力、Web首页和引用资源；单一healthz 200不能替代全部检查。
+- Web包的release.json仅在磁盘核对；Go现有资源白名单不公开此文件，不能用公网请求该文件作为健康检查。公网核对/app/和全部构建资源。官网保留固定updates链接；latest DEB通过既有latest-deb.conf的302更新，nginx校验/reload后等待新worker入口核验通过。
 - 不要求零停机；备份大小和迁移决定维护窗口，需实测。确认备份和升级成功之前不清理旧程序或恢复点。
 
 ## 9. 并发、序号与幂等
@@ -110,11 +114,13 @@ Go/Web已就绪但Release公开失败时，保留真实的部分完成状态，�
 
 首版不依赖 `queue: max`。该字段已经本轮真实GitHub接受并运行，但现有actionlint1.7.12不认识它；若以后扩展为多发行排队，须先解决校验器兼容及完整排队/排序验收，不能宽泛屏蔽诊断。绕过入口直接推送冲突tag时仍须明确报告未部署/冲突，而不是把被取消的任务视为发行完成。
 
-服务器每次状态转换持有flock，并以root账本维护跨SSH请求的持久租约。租约绑定release-id、commit、清单摘要、源run、阶段和预留序号；其他发行及定时备份不得绕过它。工作流中断/租约过期后先reconcile实际状态，不自动抢占或盲目回滚。
+服务器每次状态转换持有flock，并以root账本维护跨SSH请求的持久租约。租约绑定release-id、commit、清单摘要、源run、阶段和预留序号；其他发行不得绕过它。定时备份在维护标记或共享锁被持有时由root ExecCondition跳过，构建期间不长期阻塞备份。工作流中断后先reconcile，不自动抢占或盲目回滚；没有按时自动过期并抢占生产租约的机制。
 
 序号在该锁和租约下分配，严格大于线上及账本已预留序号；不能仅并发读取线上current后各自加一。现有build-catalog-manifest支持DJHX_CATALOG_SEQUENCE覆盖，可用作传入已预留值的接口；不能由调用者随意指定未预留序号。相同发行重试复用冻结目录字节；签名过的序号不用于另一份payload。过期目录、撤回和推广后的修复使用更高序号，历史catalog保留。目录issued_at/expires_at仍遵守[更新契约](automatic-updates.md)，序号不因换源、重启或恢复而重置。
 
 上传可按固定目标重试；特权切换失去确认时先查询账本和实际文件摘要。相同字节已经生效则返回已完成，摘要冲突则停止；不能把连接超时当作“服务器一定未执行”。
+
+冻结包先作为不可覆盖的draft附件持久保存并回读核验，再上传服务器。重试若尚无冻结包，只能在RESERVED且未钉住bundle摘要时用reserve的renew_unfrozen申请更高序号；旧序号烧掉。冻结后不得用该参数重新签名。
 
 ## 10. 权限与文件处理边界
 

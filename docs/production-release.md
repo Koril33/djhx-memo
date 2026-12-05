@@ -1,0 +1,41 @@
+# 生产发行操作
+
+行为以[自动发行与部署规范](../spec/automated-release-deployment.md)为准。日常入口读取[公开实例配置](../config/deploy-production.json)，不再要求每次填写域名、WWW目录或sudo密码。
+
+## 正常发行
+
+先审阅并合并本轮workflow、规范和源码到Gitea main，然后在干净的本地main执行：
+
+```sh
+git switch main
+git pull --ff-only origin main
+python scripts/release.py publish --dry-run
+python scripts/release.py publish
+```
+
+版本准备仍用 `scripts/manage-version.py set`；发行入口不会替你改版本、提交或合并。当前源码若已准备好目标版本及Android code，不要再递增一次。dry-run只检查；publish同步审核后的main和本次tag到GitHub，等待构建、Go/Web部署、正式Release及官网/current推广完成。`--no-wait`仅表示已调度，不能作为部署成功证据。
+
+初次发行会在维护窗口把既有Web实体目录保留为 `web.pre-automation-<release-id>`，再切换到版本链接；Go参数、epoch、附件范围及数据库保留。后续同schema发行自动执行。schema变化会在停服前拒绝并要求专项评审与授权；当前入口不提供隐式批准迁移的参数。
+
+## 查询与恢复
+
+`release-id`为 `v版本-完整40位提交`。运行结果包含GitHub URL和服务器阶段。
+
+```sh
+python scripts/release.py status --release vX.Y.Z-FULL_COMMIT
+python scripts/release.py resume --release vX.Y.Z-FULL_COMMIT
+```
+
+resume核对既有tag身份。尚未取得服务器租约时只重跑原构建run中的失败任务；已有账本时检查中断worker，再调用固定tag的生产工作流，复用已冻结的部署包。不得删除/覆盖Release附件来强行重试。若曾同schema回退、状态冲突或原制品丢失，入口会停止，需先检查恢复点与服务器账本。
+
+签名后尚未形成持久部署包就中断时，下一轮烧掉旧预留序号，再分配新序号。已冻结包中的签名字节保持原样；过期目录会被校验器拒绝，不能重新签名覆盖同名包。
+
+## 一次性设施与维护
+
+服务器安装入口为[install.py](../scripts/deploy/install.py)，须由维护者使用已审阅源码和核验摘要的Linux验证器以root安装。配置示例仅供首次生成，重装不覆盖现有 `/etc/djhx-memo-deploy/production.json`。控制器、依赖、固定sudoers规则及备份ExecCondition均由root持有；普通上传文件不会作为root脚本执行。
+
+生产SSH私钥和固定主机公钥放在GitHub `production` Environment的 `DJHX_DEPLOY_SSH_KEY`、`DJHX_DEPLOY_KNOWN_HOSTS`。环境仅允许正式发行tag；构建测试分支没有生产钥。维护者工作站的同一受限钥位于Git忽略的 `.local/production-deploy/id_ed25519`，主机公钥位于同目录 `known_hosts`。换工作站需安全安装受限钥或设置 `DJHX_DEPLOY_KEY_FILE`、`DJHX_DEPLOY_KNOWN_HOSTS_FILE`；不能关闭主机校验。
+
+root私有账本/恢复点在 `/var/lib/djhx-memo-deploy`；安装摘要在 `/etc/djhx-memo-deploy/installed-hashes.json`。升级前生成本次发行独立的配对备份与加密运行配置，备份私钥不进入CI。定时备份只在部署维护窗口与共享锁阻止其并发，构建期间继续正常运行。
+
+旧 `deploy-website.sh` 不再作为正常生产推广入口，`catalog`工作流只读检查附件。紧急人工维护前先查询账本，避免绕过租约修改线上指针。不要自动清理历史catalog、制品、旧程序或恢复点。

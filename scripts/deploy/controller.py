@@ -98,7 +98,24 @@ class Controller:
 
     def active(self):
         p = self.root / "lease.json"
-        return loads(p.read_bytes())["release"] if p.exists() else None
+        if p.exists():
+            release = loads(p.read_bytes())["release"]
+            if self.path(release).exists() and self.read(release)["phase"] == "COMPLETE":
+                return None
+            return release
+        pending = [loads(path.read_bytes(), 256 * 1024)["release"] for path in (self.root / "states").glob("*.json") if loads(path.read_bytes(), 256 * 1024)["phase"] != "COMPLETE"]
+        require(len(pending) <= 1, "LEASE_RECONCILIATION_REQUIRED")
+        return pending[0] if pending else None
+
+    def ensure_reservation(self, state):
+        if state["phase"] == "COMPLETE":
+            return
+        atomic_json(self.root / "lease.json", {"release": state["release"]})
+        stage = self.uploads / state["release"]
+        stage.mkdir(mode=0o700, exist_ok=True)
+        require(stage.is_dir() and not stage.is_symlink(), "UNSAFE_UPLOAD_DIRECTORY")
+        user = pwd.getpwnam(self.c["upload_user"])
+        os.chown(stage, user.pw_uid, user.pw_gid)
 
     def schema(self):
         p = Path(self.c["database"])
@@ -131,6 +148,7 @@ class Controller:
             if self.path(release).exists():
                 state = self.read(release)
                 require(state["manifest_sha256"] == mh, "IDENTITY_CONFLICT")
+                self.ensure_reservation(state)
                 if request.get("renew_unfrozen"):
                     require(state["phase"] == "RESERVED" and not state.get("bundle_sha256") and not state.get("busy"), "CANNOT_RENEW_FROZEN_SEQUENCE")
                     seqfile = self.root / "sequence.json"
@@ -151,11 +169,7 @@ class Controller:
                      "manifest": manifest, "manifest_sha256": mh, "source_run": manifest["source_run"],
                      "busy": False, "error": None}
             self.save(state, "RESERVED")
-            atomic_json(self.root / "lease.json", {"release": release})
-            stage = self.uploads / release
-            stage.mkdir(mode=0o700)
-            user = pwd.getpwnam(self.c["upload_user"])
-            os.chown(stage, user.pw_uid, user.pw_gid)
+            self.ensure_reservation(state)
             return self.view(state)
 
     def request(self, request):
@@ -334,9 +348,12 @@ class Controller:
 
     def link(self, destination, target):
         destination = Path(destination)
-        pending = destination.with_name("." + destination.name + ".deploy-link")
-        require(not pending.exists() and not pending.is_symlink(), "PENDING_LINK_EXISTS")
-        os.symlink(str(target), pending)
+        pending = destination.with_name("." + destination.name + ".deploy-link-" + hashlib.sha256(str(target).encode()).hexdigest()[:16])
+        if pending.is_symlink():
+            require(os.readlink(pending) == str(target), "PENDING_LINK_CONFLICT")
+        else:
+            require(not pending.exists(), "PENDING_LINK_CONFLICT")
+            os.symlink(str(target), pending)
         os.replace(pending, destination)
         sync_dir(destination.parent)
 
@@ -397,18 +414,28 @@ class Controller:
                     require(self.c.get("allow_initial_web_conversion") is True and web.is_dir(), "WEB_BOOTSTRAP_APPROVAL_REQUIRED")
                     old_web = self.releases / ("bootstrap-" + state["release"])
                     if not old_web.exists():
-                        copy_tree(web, old_web)
+                        pending = old_web.with_name("." + old_web.name + "-prepare")
+                        if pending.exists():
+                            require(pending.is_dir() and not pending.is_symlink(), "UNSAFE_PARTIAL_BOOTSTRAP")
+                            shutil.rmtree(pending)
+                        copy_tree(web, pending)
+                        os.rename(pending, old_web)
+                        sync_dir(self.releases)
                     state["old_web"] = str(old_web)
                 self.save(state)
             run(["systemctl", "stop", self.c["service"]])
             if not state.get("backup_complete"):
+                attempts = [int(p.name[8:]) for p in recovery.glob("attempt-*") if p.name[8:].isdigit()]
+                generation = max(attempts, default=0) + 1
+                attempt = recovery / f"attempt-{generation:06d}"
+                attempt.mkdir(mode=0o700)
                 env = dict(os.environ, DJHX_ATTACHMENT_AUTO_GC="0")
                 run(["runuser", "-u", self.c["service_user"], "--", self.c["backup_script"]], timeout=1800, env=env)
                 day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
                 source = Path(self.c["backup_export"]) / f"memo-paired-daily-{day}.cms"
                 require(source.is_file() and not source.is_symlink() and source.stat().st_size > 0, "MISSING_ENCRYPTED_BACKUP")
-                atomic_bytes(recovery / "paired.cms", source.read_bytes())
-                run(["openssl", "cms", "-cmsout", "-inform", "DER", "-in", recovery / "paired.cms", "-noout"])
+                atomic_bytes(attempt / "paired.cms", source.read_bytes())
+                run(["openssl", "cms", "-cmsout", "-inform", "DER", "-in", attempt / "paired.cms", "-noout"])
                 # Encrypt epoch, service unit/drop-ins and configured runtime material separately.
                 import tarfile
                 import io
@@ -419,7 +446,9 @@ class Controller:
                         require(p.exists() and not p.is_symlink(), "UNSAFE_RECOVERY_PATH")
                         archive.add(p, arcname=p.as_posix().lstrip("/"), recursive=True)
                 encrypted = run(["openssl", "cms", "-encrypt", "-aes-256-gcm", "-binary", "-outform", "DER", "-recip", self.c["recipient"], "-keyopt", "rsa_padding_mode:oaep", "-keyopt", "rsa_oaep_md:sha256"], data=memory.getvalue())
-                atomic_bytes(recovery / "runtime.cms", encrypted)
+                atomic_bytes(attempt / "runtime.cms", encrypted)
+                atomic_json(attempt / "complete.json", {"paired_sha256": digest(attempt / "paired.cms"), "runtime_sha256": digest(attempt / "runtime.cms")})
+                state["backup_generation"] = generation
                 state["backup_complete"] = True
                 self.save(state, "BACKED_UP")
             require(self.schema()[1] == state["manifest"]["server_migrations"], "MIGRATION_APPROVAL_REQUIRED")
@@ -511,11 +540,19 @@ class Controller:
             run(["nginx", "-t"])
             self.link(site, self.tree(state) / "site")
             run(["systemctl", "reload", "nginx"])
-            require(fetch(self.c["public_origin"] + "/downloads.json") == (self.tree(state) / "site/downloads.json").read_bytes(), "PUBLIC_SITE_MISMATCH")
-            require(fetch(self.c["public_origin"] + "/") == (self.tree(state) / "site/index.html").read_bytes(), "PUBLIC_SITE_INDEX_MISMATCH")
-            deb = f"djhx-memo-{version}-linux-amd64.deb"
-            fetch(self.c["public_origin"] + "/downloads/latest/djhx-memo-linux-amd64.deb", state["manifest"]["files"][deb])
-            require(fetch(self.c["public_origin"] + "/updates/stable/current.json") == (Path(self.c["feed_root"]) / "stable/current.json").read_bytes(), "SITE_FEED_ROUTE_BROKEN")
+            # reload returns before replacement workers have accepted connections.
+            for attempt in range(30):
+                try:
+                    require(fetch(self.c["public_origin"] + "/downloads.json") == (self.tree(state) / "site/downloads.json").read_bytes(), "PUBLIC_SITE_MISMATCH")
+                    require(fetch(self.c["public_origin"] + "/") == (self.tree(state) / "site/index.html").read_bytes(), "PUBLIC_SITE_INDEX_MISMATCH")
+                    deb = f"djhx-memo-{version}-linux-amd64.deb"
+                    fetch(self.c["public_origin"] + "/downloads/latest/djhx-memo-linux-amd64.deb", state["manifest"]["files"][deb])
+                    require(fetch(self.c["public_origin"] + "/updates/stable/current.json") == (Path(self.c["feed_root"]) / "stable/current.json").read_bytes(), "SITE_FEED_ROUTE_BROKEN")
+                    break
+                except DeployError:
+                    if attempt == 29:
+                        raise
+                    time.sleep(1)
         except Exception:
             self.link(site, state["old_site"])
             atomic_bytes(latest_config, base64.b64decode(state["old_latest"]), 0o644)

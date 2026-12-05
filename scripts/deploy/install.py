@@ -44,6 +44,11 @@ def install(source, validator, public_key):
     for name in ["/var/lib/djhx-memo-deploy", "/var/tmp/djhx-memo-deploy"]:
         Path(name).mkdir(exist_ok=True, mode=0o700 if "lib/" in name else 0o711)
     Path("/var/tmp/djhx-memo-deploy").chmod(0o711)
+    upload_lock = Path("/var/tmp/djhx-memo-deploy/.upload.lock")
+    if not upload_lock.exists():
+        atomic_bytes(upload_lock, b"", 0o600)
+        user = pwd.getpwnam("koril")
+        os.chown(upload_lock, user.pw_uid, user.pw_gid)
     sudo = Path("/etc/sudoers.d/djhx-memo-deploy")
     rule = b'koril ALL=(root) NOPASSWD: /usr/local/libexec/djhx-memo-deploy-controller ""\n'
     pending = config_dir / "sudoers-candidate"

@@ -25,6 +25,86 @@ if os.name == "posix":
     from deploy.controller import Controller
 
 
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCRIPTS / (name + ".py"))
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+
+class OwnerCLI(unittest.TestCase):
+    def setUp(self):
+        self.cli = load_script("release")
+
+    def test_dirty_tree_fails_before_remote_mutation(self):
+        with patch.object(self.cli, "git", return_value=" M changed") as git:
+            with self.assertRaisesRegex(DeployError, "WORKTREE_NOT_CLEAN"):
+                self.cli.preflight()
+            self.assertEqual(git.call_args_list[0].args, ("status", "--porcelain"))
+            self.assertEqual(git.call_count, 1)
+
+    def test_publish_dry_run_never_tags_or_pushes(self):
+        with patch.object(sys, "argv", ["release.py", "publish", "--dry-run"]), patch.object(self.cli, "preflight", return_value=({"android_version_code": 30}, "a" * 40, "v0.2.15")), patch.object(self.cli, "git") as git:
+            self.cli.main()
+            git.assert_not_called()
+
+    def test_resume_watch_excludes_older_run_and_wrong_source(self):
+        rows = [{"databaseId": 1, "headSha": "a" * 40, "event": "workflow_dispatch", "url": "old"}, {"databaseId": 2, "headSha": "b" * 40, "event": "workflow_dispatch", "url": "wrong"}]
+        valid = {"databaseId": 3, "headSha": "a" * 40, "event": "workflow_dispatch", "url": "new"}
+        with patch.object(self.cli, "gh", side_effect=[json.dumps(rows), json.dumps(rows + [valid])]) as gh, patch.object(self.cli.time, "sleep"), patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.cli.watch("v0.2.15-" + "a" * 40, "a" * 40, "production-release.yml", no_wait=True, exclude={1}, event="workflow_dispatch")
+            self.assertIn("new", out.getvalue())
+            self.assertNotIn("old", out.getvalue())
+            self.assertEqual(gh.call_count, 2)
+
+    def test_resume_before_reservation_reruns_original_build(self):
+        cli = self.cli
+        def gh(*args):
+            if args[0] == "api":
+                return json.dumps({"object": {"type": "commit", "sha": "a" * 40}})
+            if args[:2] == ("run", "list"):
+                return json.dumps([{"databaseId": 7, "headSha": "a" * 40, "event": "push", "status": "completed"}])
+            if args[:2] == ("run", "view"):
+                return '{"attempt":1}'
+            return ""
+        fake_remote = unittest.mock.Mock()
+        fake_remote.status.side_effect = DeployError("UNKNOWN_RELEASE")
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake_remote), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
+            cli.main()
+            self.assertIn(unittest.mock.call("run", "rerun", "7", "--failed"), calls.call_args_list)
+            self.assertEqual(watch.call_args.args[2], "release.yml")
+            self.assertEqual(watch.call_args.kwargs["min_attempt"], 2)
+
+
+class ReleaseAssets(unittest.TestCase):
+    def test_existing_different_attachment_never_overwritten(self):
+        ci = load_script("release-ci")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            asset = root / "asset.bin"
+            asset.write_bytes(b"expected")
+            def download(*args):
+                directory = Path(args[args.index("--dir") + 1])
+                (directory / asset.name).write_bytes(b"different")
+            with patch.object(ci, "release", return_value={"assets": [{"name": asset.name}]}), patch.object(ci, "gh", side_effect=download) as gh:
+                with self.assertRaisesRegex(DeployError, "RELEASE_ASSET_CONFLICT"):
+                    ci.attach("v0.2.15", asset, root)
+                self.assertFalse(any("upload" in call.args for call in gh.call_args_list))
+
+    def test_existing_same_attachment_is_reused(self):
+        ci = load_script("release-ci")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            asset = root / "asset.bin"
+            asset.write_bytes(b"expected")
+            def download(*args):
+                directory = Path(args[args.index("--dir") + 1])
+                (directory / asset.name).write_bytes(asset.read_bytes())
+            with patch.object(ci, "release", return_value={"assets": [{"name": asset.name}]}), patch.object(ci, "gh", side_effect=download) as gh:
+                ci.attach("v0.2.15", asset, root)
+                self.assertEqual(gh.call_count, 1)
+
+
 def manifest(commit="a" * 40):
     version = "0.2.15"
     names = [f"djhx-memo-{version}-{s}" for s in ["windows-x64-setup.exe", "windows-x64-setup.exe.sig", "android.apk", "linux-amd64.deb", "web.tar.gz"]]
@@ -145,6 +225,24 @@ class StateMachine(unittest.TestCase):
         self.assertEqual(self.reserve()["sequence"], 26)
         self.assertEqual(self.ctrl.reserve(reserve_request(self.m, renew_unfrozen=True))["sequence"], 27)
         self.assertEqual(self.ctrl.live_sequence(), 25)
+
+    def test_reservation_repairs_interrupted_lease_and_upload_directory(self):
+        state = self.reserve()
+        (self.ctrl.root / "lease.json").unlink()
+        (self.ctrl.uploads / state["release"]).rmdir()
+        self.assertEqual(self.ctrl.status()["release"], state["release"])
+        self.reserve()
+        self.assertTrue((self.ctrl.root / "lease.json").is_file())
+        self.assertTrue((self.ctrl.uploads / state["release"]).is_dir())
+
+    def test_interrupted_pending_link_is_completed_for_same_target(self):
+        destination = self.root / "current"
+        target = self.root / "next"
+        pending = destination.with_name(".current.deploy-link-" + hashlib.sha256(str(target).encode()).hexdigest()[:16])
+        pending.symlink_to(target)
+        self.ctrl.link(destination, target)
+        self.assertEqual(os.readlink(destination), str(target))
+        self.assertFalse(pending.is_symlink())
 
     def test_other_release_busy(self):
         self.reserve()

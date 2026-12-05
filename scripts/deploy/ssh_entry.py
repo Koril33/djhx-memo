@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,14 @@ def main(upload_root, controller):
             require(size <= MAX_BUNDLE and re.fullmatch(r"[a-f0-9]{64}", args[3]), "INVALID_UPLOAD")
             parent = Path(upload_root) / release
             require(parent.is_dir() and not parent.is_symlink() and parent.stat().st_uid == os.getuid(), "NO_RESERVATION")
+            import fcntl
+            lock_fd = os.open(Path(upload_root) / ".upload.lock", os.O_RDWR | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(lock_fd)
+                raise DeployError("UPLOAD_BUSY") from None
+            require(shutil.disk_usage(parent).free > size + 1024 * 1024 * 1024, "INSUFFICIENT_UPLOAD_SPACE")
             # root opens every upload component O_NOFOLLOW and pins copied bytes.
             fd, name = tempfile.mkstemp(prefix=".upload-", dir=parent)
             try:
@@ -53,6 +62,7 @@ def main(upload_root, controller):
             finally:
                 if os.path.exists(name):
                     os.unlink(name)
+                os.close(lock_fd)
             print('{"uploaded":true}')
             return
         else:
