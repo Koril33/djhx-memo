@@ -71,7 +71,7 @@ class Sandbox:
         (b / "site-old/index.html").write_text("old site", encoding="utf-8")
         (b / "site").symlink_to(b / "site-old")
         (b / "feed/stable").mkdir(parents=True)
-        atomic_bytes(b / "feed/stable/current.json", canonical({"payload_base64": base64.b64encode(b'{"sequence":"25"}').decode()}), 0o644)
+        atomic_bytes(b / "feed/stable/current.json", canonical({"payload_base64": base64.b64encode(b'{"sequence":"25","targets":{"windows":{"version":"0.2.14"}}}').decode()}), 0o644)
         (b / "site-old/updates").symlink_to(b / "feed")
         (b / "downloads").mkdir()
         atomic_bytes(b / "downloads/latest-deb.conf", b"return 302 /old.deb;\n", 0o644)

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import sqlite3
 import stat
@@ -16,7 +17,7 @@ import tempfile
 import time
 import urllib.request
 
-from deploy.common import (DeployError, MAX_BUNDLE, atomic_bytes, atomic_json,
+from deploy.common import (DeployError, MAX_BUNDLE, VERSION, atomic_bytes, atomic_json,
                            canonical, checked_file, copy_tree, digest, extract,
                            identity, loads, public_tree, require, sync_dir, valid_id)
 
@@ -161,6 +162,11 @@ class Controller:
             version, prefix = self.schema()
             require(prefix == manifest["server_migrations"][:version], "MIGRATION_PREFIX_MISMATCH")
             require(version == len(manifest["server_migrations"]), "MIGRATION_APPROVAL_REQUIRED")
+            live = loads(base64.b64decode(loads(Path(self.c["feed_root"], "stable/current.json").read_bytes())["payload_base64"]))
+            versions = [target["version"] for target in live["targets"].values()]
+            require(versions and all(isinstance(v, str) and re.fullmatch(VERSION, v) for v in versions), "INVALID_LIVE_RELEASE_VERSION")
+            as_tuple = lambda v: tuple(map(int, v.split(".")))
+            require(as_tuple(manifest["version"]) > max(as_tuple(v) for v in versions), "RELEASE_VERSION_NOT_INCREASING")
             seqfile = self.root / "sequence.json"
             previous = loads(seqfile.read_bytes())["sequence"] if seqfile.exists() else 0
             sequence = max(previous, self.live_sequence()) + 1
@@ -204,7 +210,6 @@ class Controller:
             require(state["phase"] == request["expected_phase"] == before, "PHASE_CONFLICT")
             if request["op"] == "prepare":
                 require(type(request["bundle_size"]) is int and 0 < request["bundle_size"] <= MAX_BUNDLE, "INVALID_BUNDLE_SIZE")
-                import re
                 require(isinstance(request["bundle_sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", request["bundle_sha256"]), "INVALID_BUNDLE_DIGEST")
                 require(state.get("bundle_sha256", request["bundle_sha256"]) == request["bundle_sha256"], "BUNDLE_CONFLICT")
                 state["bundle_sha256"], state["bundle_size"] = request["bundle_sha256"], request["bundle_size"]

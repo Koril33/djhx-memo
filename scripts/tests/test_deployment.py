@@ -43,6 +43,11 @@ class OwnerCLI(unittest.TestCase):
             self.assertEqual(git.call_args_list[0].args, ("status", "--porcelain"))
             self.assertEqual(git.call_count, 1)
 
+    def test_another_tag_build_is_busy_before_server_reservation(self):
+        with patch.object(self.cli, "gh", return_value=json.dumps([{"headSha": "b" * 40, "headBranch": "v0.2.14", "status": "in_progress", "event": "push"}])):
+            with self.assertRaisesRegex(DeployError, "BUSY"):
+                self.cli.check_outstanding_runs("a" * 40)
+
     def test_publish_dry_run_never_tags_or_pushes(self):
         with patch.object(sys, "argv", ["release.py", "publish", "--dry-run"]), patch.object(self.cli, "preflight", return_value=({"android_version_code": 30}, "a" * 40, "v0.2.15")), patch.object(self.cli, "git") as git:
             self.cli.main()
@@ -216,7 +221,7 @@ class StateMachine(unittest.TestCase):
             db.execute("INSERT INTO schema_migrations VALUES(1,?)", ("c" * 64,))
         feed = self.root / "feed/stable"
         feed.mkdir(parents=True)
-        atomic_json(feed / "current.json", {"payload_base64": base64.b64encode(b'{"sequence":"25"}').decode()})
+        atomic_json(feed / "current.json", {"payload_base64": base64.b64encode(b'{"sequence":"25","targets":{"windows":{"version":"0.2.14"}}}').decode()})
         self.c = {"state_root": str(self.root / "state"), "releases_root": str(self.root / "releases"), "upload_root": str(self.root / "uploads"), "upload_user": pwd.getpwuid(os.getuid()).pw_name, "lock": str(self.root / "lock"), "database": str(self.database), "feed_root": str(self.root / "feed"), "controller_entry": "/fixed-controller", "public_origin": "https://example.com"}
         self.ctrl = Controller(self.c)
         self.m = manifest()
@@ -256,6 +261,11 @@ class StateMachine(unittest.TestCase):
         self.reserve()
         with self.assertRaisesRegex(DeployError, "BUSY"):
             self.ctrl.reserve(reserve_request(manifest("d" * 40)))
+
+    def test_older_release_cannot_reserve_after_higher_live_version(self):
+        atomic_json(self.root / "feed/stable/current.json", {"payload_base64": base64.b64encode(b'{"sequence":"26","targets":{"windows":{"version":"0.2.16"}}}').decode()})
+        with self.assertRaisesRegex(DeployError, "RELEASE_VERSION_NOT_INCREASING"):
+            self.reserve()
 
     def test_identity_conflict_same_release(self):
         self.reserve()

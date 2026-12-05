@@ -45,12 +45,23 @@ def version_tuple(value):
     return tuple(map(int, value.split(".")))
 
 
+def check_outstanding_runs(head):
+    # A release is already outstanding while its packages are still building,
+    # before the production controller can grant a server lease.
+    for workflow in ["release.yml", CONFIG["workflow"]]:
+        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "100", "--json", "headSha,headBranch,status,event"))
+        for row in rows:
+            formal = re.fullmatch("v" + VERSION, row.get("headBranch") or "")
+            require(not (formal and row["status"] != "completed" and row["headSha"] != head), "BUSY")
+
+
 def preflight():
     require(not git("status", "--porcelain"), "WORKTREE_NOT_CLEAN")
     require(git("branch", "--show-current") == "main", "REVIEWED_MAIN_REQUIRED")
     head = git("rev-parse", "HEAD")
     git("fetch", "--no-tags", "origin", "main")
     require(git("rev-parse", "FETCH_HEAD") == head, "ORIGIN_MAIN_MISMATCH")
+    check_outstanding_runs(head)
     run([sys.executable, "scripts/manage-version.py", "check"])
     source = loads((ROOT / "config/release.json").read_bytes())
     previous = json.loads(gh("release", "view", "--json", "tagName"))["tagName"]
