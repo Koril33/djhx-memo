@@ -26,7 +26,7 @@ on:
         type: string
         required: true
       verify_only:
-        description: Read-only source/manifest rehearsal; no production environment
+        description: Read-only source/run/version rehearsal; no production environment
         type: boolean
         default: false
       request_id:

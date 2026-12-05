@@ -78,3 +78,5 @@ Python顺序修复已合并至Gitea main `5696f11`，但仅合并这一补丁无
 最初两次只读演练（47475247786、47475456782）尝试用contents:read下载草稿manifest失败。没有通过增加演练写权限绕过；改为预检只读Git/原run元数据，现有写权限的deploy job在SSH访问前认证manifest。使用本机owner权限执行check-manifest、指向旧tag独立worktree，实际验证原草稿身份及source_run成功。该验证不申请生产租约、不签名、不部署。
 
 production Environment已配置为仅`v*`tag及精确main分支，保留原Secrets；普通分支不能取得生产钥。独立鉴权评审确认分支门禁、只读模式、两份源码、manifest前置验证与nonce/SHA竞态处理没有发现新的阻塞。root控制器、SSH授权及生产数据未改动，正式恢复仍由维护者审阅合并后运行resume。
+
+最终回归：[47476104067](https://github.com/Koril33/djhx-memo/actions/runs/47476104067)，Linux全部47项通过，Windows30项通过、17项POSIX跳过，Linux工具构建通过。负向门禁：[47476109259](https://github.com/Koril33/djhx-memo/actions/runs/47476109259)，在普通测试分支明确请求verify_only=false，source-check按预期报REVIEWED_AUTOMATION_REF_REQUIRED，deploy跳过且未进入production Environment。本轮另通过Actionlint、版本副本、文档链接、差异检查及源码/历史/提交元信息密钥扫描（均0条发现）。测试没有移动v0.2.15、重建安装包或启动生产恢复。
