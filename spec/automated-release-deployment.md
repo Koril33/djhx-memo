@@ -44,6 +44,8 @@ CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻�
 
 ## 4. GitHub编排与凭据
 
+本机等待器只对gh run list/view这两类只读查询作最多3次重试，每次超时30秒；派发、tag推送、公开和部署操作不适用此重试。查询持续失败按状态未知返回5，不声明GitHub任务失败或取消，也不自动再次部署。实际workflow返回失败仍作为独立失败结果报告。
+
 - 发行主工作流直接编排jobs或调用同提交的 `workflow_call` 子工作流。不得依赖用 `GITHUB_TOKEN` 公开Release后必然触发 `release: published`；该事件链通常不会产生另一轮workflow。无需仅为串联工作流增加个人PAT。
 - 构建、包签名、更新目录签名沿用既有分离的Secrets。新增production Environment的专用部署SSH密钥；不把koril登录密码、sudo密码、备份解密私钥放入CI。
 - SSH必须固定主机公钥、BatchMode、连接及失联超时；禁止关闭主机校验。部署密钥对应koril，但使用 `restrict` 和root拥有的forced-command入口，只允许本协议操作，拒绝任意shell、SCP/SFTP通用命令、PTY和转发。

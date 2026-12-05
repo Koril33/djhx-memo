@@ -36,6 +36,22 @@ class OwnerCLI(unittest.TestCase):
     def setUp(self):
         self.cli = load_script("release")
 
+    def test_status_query_transient_failure_recovers_without_dispatch(self):
+        with patch.object(self.cli, "gh", side_effect=[DeployError("COMMAND_FAILED: gh"), '{"status":"in_progress"}']) as gh, patch.object(self.cli.time, "sleep"):
+            self.assertEqual(json.loads(self.cli.gh_status_query("run", "view", "123"))["status"], "in_progress")
+        self.assertEqual(gh.call_count, 2)
+        self.assertTrue(all(call.args[:2] == ("run", "view") for call in gh.call_args_list))
+
+    def test_status_query_timeout_is_bounded_and_reports_unknown_state(self):
+        with patch.object(self.cli, "gh", side_effect=DeployError("COMMAND_TIMEOUT: gh")) as gh, patch.object(self.cli.time, "sleep"), self.assertRaisesRegex(DeployError, "STATUS_QUERY_UNAVAILABLE_QUERY_STATUS"):
+            self.cli.gh_status_query("run", "view", "123")
+        self.assertEqual(gh.call_count, 3)
+
+    def test_status_retry_cannot_be_used_for_dispatch(self):
+        with patch.object(self.cli, "gh") as gh, self.assertRaisesRegex(DeployError, "STATUS_QUERY_ONLY"):
+            self.cli.gh_status_query("workflow", "run", "production-release.yml")
+        gh.assert_not_called()
+
     def test_dirty_tree_fails_before_remote_mutation(self):
         with patch.object(self.cli, "git", return_value=" M changed") as git:
             with self.assertRaisesRegex(DeployError, "WORKTREE_NOT_CLEAN"):

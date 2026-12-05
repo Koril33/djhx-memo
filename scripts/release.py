@@ -18,8 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = loads((ROOT / "config/deploy-production.json").read_bytes())
 
 
-def run(args):
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+def run(args, timeout=None):
+    try:
+        result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise DeployError("COMMAND_TIMEOUT: " + args[0]) from exc
     require(result.returncode == 0, "COMMAND_FAILED: " + args[0])
     return result.stdout.strip()
 
@@ -28,8 +31,23 @@ def git(*args):
     return run(["git", *args])
 
 
-def gh(*args):
-    return run(["gh", *args] + ([] if args[0] == "api" else ["--repo", CONFIG["repository"]]))
+def gh(*args, timeout=None):
+    return run(["gh", *args] + ([] if args[0] == "api" else ["--repo", CONFIG["repository"]]), timeout=timeout)
+
+
+def gh_status_query(*args):
+    """Retry only read-only run polling; never repeat a dispatch or publication."""
+    require(args[:2] in {("run", "list"), ("run", "view")}, "STATUS_QUERY_ONLY")
+    for attempt in range(3):
+        try:
+            return gh(*args, timeout=30)
+        except DeployError as exc:
+            if exc.code not in {"COMMAND_FAILED: gh", "COMMAND_TIMEOUT: gh"}:
+                raise
+            if attempt == 2:
+                raise DeployError("STATUS_QUERY_UNAVAILABLE_QUERY_STATUS") from None
+            print("Status query unavailable; retrying. The remote workflow is not cancelled.", file=sys.stderr)
+            time.sleep(attempt + 1)
 
 
 def remote():
@@ -130,7 +148,7 @@ def preflight():
 def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1, automation_commit=None, request_id=None):
     run_url = None
     for _ in range(60):
-        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event,displayTitle"))
+        rows = json.loads(gh_status_query("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event,displayTitle"))
         found = next((row for row in rows if (request_id is not None or row["headSha"] == (automation_commit or commit)) and row["event"] == event
                       and row["databaseId"] not in (exclude or set())
                       and (request_id is None or row.get("displayTitle", "").endswith(" request:" + request_id))
@@ -145,7 +163,7 @@ def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None
         print("Dispatched only; deployment has not completed. Use status/resume.")
         return
     while True:
-        info = json.loads(gh("run", "view", str(run_id), "--json", "status,conclusion,attempt"))
+        info = json.loads(gh_status_query("run", "view", str(run_id), "--json", "status,conclusion,attempt"))
         if info["attempt"] < min_attempt:
             time.sleep(3)
             continue
