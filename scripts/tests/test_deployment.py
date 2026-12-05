@@ -44,7 +44,7 @@ class OwnerCLI(unittest.TestCase):
             self.assertEqual(git.call_count, 1)
 
     def test_another_tag_build_is_busy_before_server_reservation(self):
-        with patch.object(self.cli, "gh", return_value=json.dumps([{"headSha": "b" * 40, "headBranch": "v0.2.14", "status": "in_progress", "event": "push"}])):
+        with patch.object(self.cli, "gh", return_value=json.dumps([{"headSha": "b" * 40, "headBranch": "v0.2.14", "status": "in_progress", "event": "push", "workflowName": "release"}])):
             with self.assertRaisesRegex(DeployError, "BUSY"):
                 self.cli.check_outstanding_runs("a" * 40)
 

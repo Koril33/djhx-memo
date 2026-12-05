@@ -48,11 +48,13 @@ def version_tuple(value):
 def check_outstanding_runs(head):
     # A release is already outstanding while its packages are still building,
     # before the production controller can grant a server lease.
-    for workflow in ["release.yml", CONFIG["workflow"]]:
-        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "100", "--json", "headSha,headBranch,status,event"))
-        for row in rows:
-            formal = re.fullmatch("v" + VERSION, row.get("headBranch") or "")
-            require(not (formal and row["status"] != "completed" and row["headSha"] != head), "BUSY")
+    # Listing all runs also works before the new workflow reaches GitHub main.
+    rows = json.loads(gh("run", "list", "--limit", "100", "--json", "headSha,headBranch,status,event,workflowName"))
+    for row in rows:
+        if row["workflowName"] not in {"release", "production-release"}:
+            continue
+        formal = re.fullmatch("v" + VERSION, row.get("headBranch") or "")
+        require(not (formal and row["status"] != "completed" and row["headSha"] != head), "BUSY")
 
 
 def preflight():
