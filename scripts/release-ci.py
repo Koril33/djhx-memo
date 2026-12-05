@@ -21,7 +21,10 @@ REPO = "Koril33/djhx-memo"
 
 def command(args, **kwargs):
     result = subprocess.run([str(x) for x in args], capture_output=True, **kwargs)
-    require(result.returncode == 0, "CI_COMMAND_FAILED")
+    labels = {("gh", "release", "download"): "GH_RELEASE_DOWNLOAD", ("gh", "api"): "GH_API",
+              ("git", "fetch"): "GIT_FETCH", ("git", "rev-parse"): "GIT_REV_PARSE", ("git", "merge-base"): "GIT_ANCESTRY"}
+    category = next((value for prefix, value in labels.items() if tuple(str(x) for x in args[:len(prefix)]) == prefix), "COMMAND")
+    require(result.returncode == 0, "CI_COMMAND_FAILED_" + category)
     return result.stdout
 
 
