@@ -6,7 +6,7 @@
 
 目标：维护者完成源码审阅合并后，用一次明确的发行操作完成四端客户端、core、Go 服务端的构建、签名、正式 Release、Go/Web 部署和官网下载推广；日常不再手动公开 draft、设置部署环境变量或输入 sudo 密码。沿用[统一发行版本](release-versioning.md)，协议、API、本机/服务端 schema 和更新目录序号仍独立。
 
-不因推送普通开发分支、PR 或 main 而部署生产；不移动既有 tag，不覆盖不同摘要的既有制品，不自动恢复旧数据库，不修改 Android 原证书、更新信任根或账号功能范围。每次发行仍使用一个固定源码提交；文档不另设版本。
+不因推送普通开发分支、PR 或 main 而部署生产；不移动既有 tag，不覆盖不同摘要的既有制品，不自动恢复旧数据库，不修改 Android 原证书、更新信任根或账号功能范围。每次发行的产品源码仍使用一个固定提交；恢复可以使用已审阅main中的较新部署编排，必须分别记录automation commit和原产品commit，不能把main产品内容混入旧发行。
 
 ## 2. 实例与配置所有权
 
@@ -37,10 +37,10 @@
 1. `publish`读取统一来源，要求工作区干净、版本副本一致、源码已审阅合并至Gitea main。同步审核后的main及本次指定tag到GitHub，校验两端tag/提交相同；不批量推送私人分支。
 2. tag必须为 `v<version>`，对应提交必须在审核后的main上，且版本/code均高于上一正式发行。创建者须有发行权限；已有tag不同提交直接失败。
 3. 推送tag是本次正式发行与部署的明确意图；普通workflow_dispatch默认为只构建。生产重试只能指定已核验的release-id/源run，不接受任意分支部署。
-4. `status`返回各阶段实际结果；`resume`只能复用同一批已核验制品和签名，从账本中断点恢复。它不自动合并、不改版本、不以重新构建覆盖原附件。
+4. `status`返回各阶段实际结果；`resume`只能复用同一批已核验制品和签名，从账本中断点恢复。已有deployment-manifest即进入部署恢复，不要求服务器已有租约；只有尚无manifest时才重跑原构建失败job。它不自动合并、不改版本、不以重新构建覆盖原附件。
 5. 流水线修改须先由维护者审阅后再用于正式tag。生产自动化启用后的日常同schema发行不再重复要求网页确认；涉及迁移的额外授权见第8节。
 
-CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻塞；dry-run只读显示目标和检查结果，不推送、不创建tag/Release、不申请写租约。`status --release ID`只读；`resume --release ID`恢复同一身份，不允许传入另一份源码或隐式批准迁移。未形成服务器账本时，resume重跑原push run中的失败job并等待新attempt；已有账本时先reconcile，再按tag调度，按新run ID、SHA与事件定位任务。默认publish/resume达到COMPLETE才返回0；dry-run/status返回0表示只读动作成功，no-wait返回0仅表示调度成功且必须明确输出尚未完成及run URL。其他返回码为：1操作失败，2输入/前置检查失败，3 BUSY，4需要迁移授权，5状态未知/部分完成需reconcile。
+CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻塞；dry-run只读显示目标和检查结果，不推送、不创建tag/Release、不申请写租约。`status --release ID`只读；`resume --release ID`恢复同一身份，不允许传入另一份产品源码或隐式批准迁移。已有manifest时，要求干净本地main与Gitea main一致，只快进同步到GitHub，显式dispatch main上的production-release。已有账本先reconcile；按新run ID、automation SHA与事件跟进，最终查询原release-id的COMPLETE。无manifest时保留原失败构建重跑及attempt识别。默认publish/resume达到COMPLETE才返回0；dry-run/status返回0表示只读动作成功，no-wait返回0仅表示调度成功且必须明确输出尚未完成及run URL。其他返回码为：1操作失败，2输入/前置检查失败，3 BUSY，4需要迁移授权，5状态未知/部分完成需reconcile。
 
 ## 4. GitHub编排与凭据
 
@@ -49,6 +49,10 @@ CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻�
 - SSH必须固定主机公钥、BatchMode、连接及失联超时；禁止关闭主机校验。部署密钥对应koril，但使用 `restrict` 和root拥有的forced-command入口，只允许本协议操作，拒绝任意shell、SCP/SFTP通用命令、PTY和转发。
 - root操作只经 `sudo -n` 调用固定控制器的列举操作；参数/JSON有长度和字段白名单。不得授予免密 `bash`、任意Python脚本、任意systemctl或执行staging脚本的权限。现有人工维护钥及sudo能力不因自动化被删除。
 - production凭据仅供已审核main上的发行tag或限定的resume使用。隔离演练使用单独Environment/密钥/目录，不能借构建分支获取正式部署权限。
+
+恢复编排的额外边界：production Environment仅允许`v*`tag与精确main分支。工作流先以contents:read运行source-check，验证tag格式、产品提交在GitHub main历史、manifest的tag/commit/source_run，以及原run确为release.yml的push构建；产品版本检查也在无Environment的job中执行。非演练编排只能来自对应tag或main的显式workflow_dispatch，普通branch被拒绝。verify_only分支演练只运行source-check，deploy job无条件跳过且不取得production Environment。普通main push仍不触发部署。
+
+生产job按source-check固定的两个SHA分别checkout：automation目录仅运行部署编排，release-source目录用于迁移事实、目录构建器/签名验证器、官网构建和原产品版本检查；Go/Web/原生包继续取原Release附件。旧manifest不追加automation字段或重新上传；完成摘要分别记录两个commit。用户需先审阅恢复workflow变更再执行resume。
 
 远程协议分为固定 `status`、受限 `upload` 和 `request` 三种入口；不提供任意路径下载或通用shell。upload仅接收本发行固定的bundle.tar.gz、声明尺寸及摘要，写入指定staging，不能执行文件。request操作白名单为reserve、prepare、upgrade-service、verify-service、confirm-public-release、promote-mirror、promote-site、commit-feed、finish、reconcile。verify-service不推进phase，每次公开前重新核实Go/Web及catalog，防止resume把历史SERVICE_READY误当成此刻健康。操作名不拼进shell。
 

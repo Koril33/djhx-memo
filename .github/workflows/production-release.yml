@@ -6,12 +6,19 @@ on:
       tag:
         type: string
         required: true
+      verify_only:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
         description: Existing reviewed release tag to resume (never rebuild)
         type: string
         required: true
+      verify_only:
+        description: Read-only source/manifest rehearsal; no production environment
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,8 +28,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  source-check:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      source_commit: ${{ steps.identity.outputs.source_commit }}
+      automation_commit: ${{ steps.identity.outputs.automation_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check immutable product and reviewed automation identities
+        id: identity
+        env:
+          TAG: ${{ inputs.tag }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          if [ "$VERIFY_ONLY" = true ]; then args+=(--read-only); fi
+          python scripts/release-ci.py check-source --tag "$TAG" "${args[@]}"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.identity.outputs.source_commit }}
+          path: release-source
+          fetch-depth: 0
+      - name: Check original product version with initialized Python
+        working-directory: release-source
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python scripts/manage-version.py check --tag "$TAG"
+
   deploy:
-    if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
+    needs: source-check
+    if: ${{ !inputs.verify_only && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     environment: production
@@ -31,32 +76,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.source-check.outputs.automation_commit }}
+          path: automation
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source-check.outputs.source_commit }}
+          path: release-source
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Enforce reviewed immutable tag
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          test "$GITHUB_REF" = "refs/tags/$TAG"
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor HEAD origin/main
-          python scripts/manage-version.py check --tag "$TAG"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: |
-            desktop/package-lock.json
-            website/package-lock.json
+            release-source/desktop/package-lock.json
+            release-source/website/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
-      - name: Prepare signing verifier and website
+          workspaces: release-source/core
+      - name: Prepare original signing verifier and website
+        working-directory: release-source
         env:
           TAG: ${{ inputs.tag }}
         run: |
@@ -81,7 +126,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
           DJHX_DEPLOY_KEY_FILE: ${{ runner.temp }}/deploy-key
           DJHX_DEPLOY_KNOWN_HOSTS_FILE: ${{ runner.temp }}/deploy-known-hosts
-        run: python scripts/release-ci.py deploy --tag "$TAG" --work "$RUNNER_TEMP/production-release"
+        run: |
+          python automation/scripts/release-ci.py deploy --tag "$TAG" \
+            --source "$GITHUB_WORKSPACE/release-source" --work "$RUNNER_TEMP/production-release"
       - name: Remove credentials
         if: always()
         run: rm -f -- "$RUNNER_TEMP/deploy-key" "$RUNNER_TEMP/deploy-known-hosts"

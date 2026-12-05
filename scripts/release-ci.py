@@ -12,6 +12,7 @@ import tarfile
 
 from deploy.client import Remote
 from deploy.common import DeployError, canonical, digest, identity, loads, require
+from deploy.common import VERSION
 from deploy.manifest import build
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,7 @@ def command(args, **kwargs):
 
 
 def gh(*args):
-    return command(["gh", *args, "--repo", REPO])
+    return command(["gh", *args] + ([] if args[0] == "api" else ["--repo", REPO]))
 
 
 def release(tag):
@@ -62,14 +63,15 @@ def draft(assets, commit, source_run):
     print(f"DRAFT_READY {tag} {commit}")
 
 
-def frozen_bundle(root, assets, manifest, state, output):
+def frozen_bundle(root, assets, manifest, state, output, source=None):
     """Called only after a fresh sequence reservation. Freeze before any live change."""
     version, tag = manifest["version"], manifest["tag"]
+    source = Path(source) if source else ROOT
     env = dict(os.environ, DJHX_CATALOG_SEQUENCE=str(state["sequence"]))
-    command([sys.executable, ROOT / "scripts/build-catalog-manifest.py", "--tag", tag, "--commit", manifest["commit"], "--assets-dir", assets, "--output", root / "catalog-input.json"], env=env)
-    command([sys.executable, ROOT / "scripts/prepare-update-catalog.py", root / "catalog-input.json", "--output", root / "bundle/updates/stable"])
-    command([sys.executable, ROOT / "scripts/prepare-download-assets.py", "--tag", tag, "--assets", assets, "--output", root / "bundle/downloads"])
-    shutil.copytree(ROOT / "website/dist", root / "bundle/site")
+    command([sys.executable, source / "scripts/build-catalog-manifest.py", "--tag", tag, "--commit", manifest["commit"], "--assets-dir", assets, "--output", root / "catalog-input.json"], env=env)
+    command([sys.executable, source / "scripts/prepare-update-catalog.py", root / "catalog-input.json", "--output", root / "bundle/updates/stable"])
+    command([sys.executable, source / "scripts/prepare-download-assets.py", "--tag", tag, "--assets", assets, "--output", root / "bundle/downloads"])
+    shutil.copytree(source / "website/dist", root / "bundle/site")
     shutil.copytree(assets, root / "bundle/assets", ignore=shutil.ignore_patterns("deployment-bundle-*", "deployment-manifest.json"))
     (root / "bundle/manifest.json").write_bytes(canonical(manifest) + b"\n")
     with tarfile.open(output, "x:gz") as archive:
@@ -77,16 +79,49 @@ def frozen_bundle(root, assets, manifest, state, output):
             archive.add(path, arcname=path.relative_to(root / "bundle").as_posix(), recursive=False)
 
 
-def deploy(tag, work):
+def check_source(tag, read_only=False):
+    """No SSH, signing or writes to Releases; safe in a read-only CI rehearsal."""
+    import re
+    import tempfile
+    require(re.fullmatch("v" + VERSION, tag), "INVALID_RELEASE_TAG")
+    event, ref = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")
+    if read_only:
+        require(event == "workflow_dispatch", "READ_ONLY_DISPATCH_REQUIRED")
+    else:
+        require(ref == "refs/tags/" + tag or (event == "workflow_dispatch" and ref == "refs/heads/main"), "REVIEWED_AUTOMATION_REF_REQUIRED")
+    command(["git", "fetch", "--no-tags", "origin", "main"], cwd=ROOT)
+    automation = command(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+    if not read_only:
+        command(["git", "merge-base", "--is-ancestor", automation, "origin/main"], cwd=ROOT)
+    commit = command(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], cwd=ROOT).decode().strip()
+    command(["git", "merge-base", "--is-ancestor", commit, "origin/main"], cwd=ROOT)
+    with tempfile.TemporaryDirectory(prefix="release-source-") as directory:
+        gh("release", "download", tag, "--pattern", "deployment-manifest.json", "--dir", directory)
+        manifest = loads((Path(directory) / "deployment-manifest.json").read_bytes())
+    require(identity(manifest) == tag + "-" + commit, "SOURCE_IDENTITY_MISMATCH")
+    original = loads(gh("api", f"repos/{REPO}/actions/runs/{manifest['source_run']}"), 4 * 1024 * 1024)
+    require(original["head_sha"] == commit and original["event"] == "push" and original["path"].split("@")[0] == ".github/workflows/release.yml", "ORIGINAL_BUILD_RUN_MISMATCH")
+    result = {"source_commit": commit, "automation_commit": automation, "source_run": manifest["source_run"]}
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as out:
+            for key, value in result.items():
+                out.write(f"{key}={value}\n")
+    print(json.dumps({**result, "read_only": read_only}))
+    return result
+
+
+def deploy(tag, work, source=None):
+    source = Path(source).resolve() if source else ROOT
     work.mkdir(parents=True, exist_ok=False)
     assets = work / "assets"
     assets.mkdir()
     gh("release", "download", tag, "--dir", assets, "--pattern", "djhx-memo-*", "--pattern", "SHA256SUMS", "--pattern", "deployment-manifest.json")
     manifest = loads((assets / "deployment-manifest.json").read_bytes())
     release_id = identity(manifest)
-    commit = command(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+    commit = command(["git", "rev-parse", "HEAD"], cwd=source).decode().strip()
     require(commit == manifest["commit"] and tag == manifest["tag"], "SOURCE_IDENTITY_MISMATCH")
-    require(build(ROOT, assets, commit, manifest["source_run"]) == manifest, "REBUILT_MANIFEST_MISMATCH")
+    require(build(source, assets, commit, manifest["source_run"]) == manifest, "REBUILT_MANIFEST_MISMATCH")
     remote = Remote(loads((ROOT / "config/deploy-production.json").read_bytes()))
     existing = release(tag)
     bundle_name = "deployment-bundle-" + release_id + ".tar.gz"
@@ -101,7 +136,7 @@ def deploy(tag, work):
         if frozen:
             gh("release", "download", tag, "--pattern", bundle_name, "--dir", work)
         else:
-            frozen_bundle(work, assets, manifest, state, bundle)
+            frozen_bundle(work, assets, manifest, state, bundle, source)
             attach(tag, bundle, work)
             # Confirm the durable authenticated copy before service effects.
             verify = work / "durable-copy"
@@ -129,7 +164,7 @@ def deploy(tag, work):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
-            out.write(f"Release `{tag}` / `{manifest['commit']}`: **COMPLETE**. Catalog sequence {state['sequence']}.\n")
+            out.write(f"Release `{tag}` / `{manifest['commit']}`: **COMPLETE**. Catalog sequence {state['sequence']}. Automation `{os.environ.get('GITHUB_SHA', 'local')}`.\n")
 
 
 def main():
@@ -142,12 +177,18 @@ def main():
     p = sub.add_parser("deploy")
     p.add_argument("--tag", required=True)
     p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--source", type=Path)
+    p = sub.add_parser("check-source")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--read-only", action="store_true")
     args = parser.parse_args()
     try:
         if args.cmd == "draft":
             draft(args.assets, args.commit, args.source_run)
+        elif args.cmd == "deploy":
+            deploy(args.tag, args.work, args.source)
         else:
-            deploy(args.tag, args.work)
+            check_source(args.tag, args.read_only)
     except DeployError as exc:
         print("Release stopped: " + exc.code, file=sys.stderr)
         raise SystemExit({"BUSY": 3, "MIGRATION_APPROVAL_REQUIRED": 4}.get(exc.code, 1)) from None

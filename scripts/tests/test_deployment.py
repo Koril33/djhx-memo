@@ -74,7 +74,7 @@ class OwnerCLI(unittest.TestCase):
             return ""
         fake_remote = unittest.mock.Mock()
         fake_remote.status.side_effect = DeployError("UNKNOWN_RELEASE")
-        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake_remote), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake_remote), patch.object(cli, "release_manifest", return_value=None), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
             cli.main()
             self.assertIn(unittest.mock.call("run", "rerun", "7", "--failed"), calls.call_args_list)
             self.assertEqual(watch.call_args.args[2], "release.yml")
@@ -87,6 +87,105 @@ class OwnerCLI(unittest.TestCase):
             self.cli.main()
             self.assertEqual(gh.call_count, 1)
             fake.step.assert_not_called()
+
+    def test_resume_existing_draft_without_lease_uses_main_and_old_product(self):
+        cli = self.cli
+        fake = unittest.mock.Mock()
+        fake.status.side_effect = DeployError("UNKNOWN_RELEASE")
+        def gh(*args):
+            if args[0] == "api":
+                return json.dumps({"object": {"type": "commit", "sha": "a" * 40}})
+            if args[:2] == ("run", "list"):
+                return '[{"databaseId":7}]'
+            return ""
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake), patch.object(cli, "release_manifest", return_value=manifest()), patch.object(cli, "sync_reviewed_main", return_value="b" * 40), patch.object(cli, "gh", side_effect=gh) as calls, patch.object(cli, "watch") as watch:
+            cli.main()
+        self.assertIn(unittest.mock.call("workflow", "run", "production-release.yml", "--ref", "main", "-f", "tag=v0.2.15"), calls.call_args_list)
+        self.assertFalse(any(call.args[:2] == ("run", "rerun") for call in calls.call_args_list))
+        self.assertEqual(watch.call_args.args[:2], ("v0.2.15-" + "a" * 40, "a" * 40))
+        self.assertEqual(watch.call_args.kwargs["automation_commit"], "b" * 40)
+
+    def test_resume_manifest_mismatch_prevents_sync_and_dispatch(self):
+        cli = self.cli
+        fake = unittest.mock.Mock()
+        fake.status.side_effect = DeployError("UNKNOWN_RELEASE")
+        with patch.object(sys, "argv", ["release.py", "resume", "--release", "v0.2.15-" + "a" * 40]), patch.object(cli, "remote", return_value=fake), patch.object(cli, "gh", return_value=json.dumps({"object": {"type": "commit", "sha": "a" * 40}})), patch.object(cli, "release_manifest", return_value=manifest("b" * 40)), patch.object(cli, "sync_reviewed_main") as sync, self.assertRaises(SystemExit):
+            cli.main()
+        sync.assert_not_called()
+
+    def test_manifest_network_error_does_not_look_like_missing_draft(self):
+        result = subprocess.CompletedProcess([], 1, "", "connection timed out")
+        with patch.object(self.cli.subprocess, "run", return_value=result), self.assertRaisesRegex(DeployError, "RELEASE_METADATA_UNAVAILABLE"):
+            self.cli.release_manifest("v0.2.15")
+
+    def test_watch_recovery_run_uses_automation_sha_and_original_release_status(self):
+        cli = self.cli
+        rows = [{"databaseId": 8, "headSha": "b" * 40, "event": "workflow_dispatch", "url": "recovery"}]
+        fake = unittest.mock.Mock()
+        fake.status.return_value = {"phase": "COMPLETE"}
+        with patch.object(cli, "gh", side_effect=[json.dumps(rows), '{"status":"completed","conclusion":"success","attempt":1}']), patch.object(cli, "remote", return_value=fake):
+            cli.watch("v0.2.15-" + "a" * 40, "a" * 40, "production-release.yml", automation_commit="b" * 40, event="workflow_dispatch")
+        fake.status.assert_called_once_with("v0.2.15-" + "a" * 40)
+
+
+class RecoverySource(unittest.TestCase):
+    def setUp(self):
+        self.ci = load_script("release-ci")
+
+    def simulate(self, event, ref, read_only=False, original_commit="a" * 40):
+        ci = self.ci
+        m = manifest()
+        def command(args, **kwargs):
+            if args[:3] == ["git", "rev-parse", "HEAD"]:
+                return ("b" * 40).encode()
+            if args[:2] == ["git", "rev-parse"]:
+                return ("a" * 40).encode()
+            return b""
+        def gh(*args):
+            if args[:2] == ("release", "download"):
+                (Path(args[args.index("--dir") + 1]) / "deployment-manifest.json").write_bytes(canonical(m))
+                return b""
+            return canonical({"head_sha": original_commit, "event": "push", "path": ".github/workflows/release.yml"})
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref}), patch.object(ci, "command", side_effect=command), patch.object(ci, "gh", side_effect=gh), patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
+            return ci.check_source("v0.2.15", read_only)
+
+    def test_reviewed_main_preserves_original_product_identity(self):
+        result = self.simulate("workflow_dispatch", "refs/heads/main")
+        self.assertEqual(result["source_commit"], "a" * 40)
+        self.assertEqual(result["automation_commit"], "b" * 40)
+
+    def test_unreviewed_branch_cannot_deploy(self):
+        with self.assertRaisesRegex(DeployError, "REVIEWED_AUTOMATION_REF_REQUIRED"):
+            self.simulate("workflow_dispatch", "refs/heads/topic")
+
+    def test_branch_read_only_rehearsal_retains_original_identity(self):
+        self.assertEqual(self.simulate("workflow_dispatch", "refs/heads/topic", True)["source_commit"], "a" * 40)
+
+    def test_original_build_run_mismatch_rejected(self):
+        with self.assertRaisesRegex(DeployError, "ORIGINAL_BUILD_RUN_MISMATCH"):
+            self.simulate("workflow_dispatch", "refs/heads/main", original_commit="c" * 40)
+
+    def test_tag_with_shell_metacharacters_rejected(self):
+        with self.assertRaisesRegex(DeployError, "INVALID_RELEASE_TAG"):
+            self.ci.check_source("v0.2.15;id")
+
+    def test_deploy_checks_product_checkout_instead_of_automation_head(self):
+        ci = self.ci
+        m = manifest()
+        fake = unittest.mock.Mock()
+        fake.status.return_value = {"release": None, "phase": "IDLE"}
+        fake.reserve.return_value = {"release": identity(m), "phase": "COMPLETE"}
+        def gh(*args):
+            if args[:2] == ("release", "download"):
+                (Path(args[args.index("--dir") + 1]) / "deployment-manifest.json").write_bytes(canonical(m))
+            return b""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "product"
+            source.mkdir()
+            with patch.object(ci, "gh", side_effect=gh), patch.object(ci, "command", return_value=("a" * 40).encode()) as git, patch.object(ci, "build", return_value=m) as build, patch.object(ci, "Remote", return_value=fake), patch.object(ci, "release", return_value={"assets": []}), patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                ci.deploy("v0.2.15", Path(directory) / "work", source)
+            self.assertEqual(git.call_args.kwargs["cwd"], source.resolve())
+            self.assertEqual(build.call_args.args[0], source.resolve())
 
 
 class ReleaseAssets(unittest.TestCase):
