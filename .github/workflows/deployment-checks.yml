@@ -15,6 +15,7 @@ on:
       - 'scripts/deploy/**'
       - 'scripts/release*.py'
       - 'scripts/tests/test_deploy*.py'
+      - '.github/workflows/deployment-checks.yml'
 
 permissions:
   contents: read
