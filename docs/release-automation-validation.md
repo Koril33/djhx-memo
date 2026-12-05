@@ -66,3 +66,15 @@
 本机对同一run做只读GitHub API探测：清除HTTP_PROXY/HTTPS_PROXY/ALL_PROXY变量后成功（约0.86秒），显式使用HTTP代理127.0.0.1:7897也成功（约0.73秒）。这是当次环境观察，不代表其他终端或网络时段必然可直达GitHub；代理配置方式已加入[操作文档](production-release.md)。
 
 修复支本机运行33项回归（通过16项，17项POSIX跳过）、版本副本、文档链接、Actionlint 1.7.12与Git差异检查通过。没有重跑正式发行或移动tag；这些检查不代表旧tag的生产job已恢复。
+
+## 固定旧发行的恢复入口补齐
+
+Python顺序修复已合并至Gitea main `5696f11`，但仅合并这一补丁无法改变旧tag工作流。原resume在无服务器账本时总是重跑旧构建，也因此无法处理本次“已有草稿、尚未取得租约”的失败。恢复修复分支为 `codex/resume-fixed-release`。
+
+新入口先识别原deployment-manifest；存在时同步已审阅main的部署编排，产品源码和安装包仍固定到 `v0.2.15 / 5a78d87785d1653edc2f737ccdd38544ebb8fa56`、原run `47470369464`。两份checkout避免混入新main产品内容；无manifest时保留失败构建的原有处理。命令见[首次发行恢复操作](production-release.md)。
+
+真实GitHub只读恢复演练：[47475742718](https://github.com/Koril33/djhx-memo/actions/runs/47475742718)，source-check成功验证旧产品tag/提交、原push run和Python 3.11下的原产品版本，deploy按verify_only明确跳过；没有取得production Environment或SSH钥。脚本检查：[47475746486](https://github.com/Koril33/djhx-memo/actions/runs/47475746486)，Windows/Linux与Linux工具构建全部通过。身份检查的自动化提交为 `13eca07`，产品仍是上述原提交。
+
+最初两次只读演练（47475247786、47475456782）尝试用contents:read下载草稿manifest失败。没有通过增加演练写权限绕过；改为预检只读Git/原run元数据，现有写权限的deploy job在SSH访问前认证manifest。使用本机owner权限执行check-manifest、指向旧tag独立worktree，实际验证原草稿身份及source_run成功。该验证不申请生产租约、不签名、不部署。
+
+production Environment已配置为仅`v*`tag及精确main分支，保留原Secrets；普通分支不能取得生产钥。独立鉴权评审确认分支门禁、只读模式、两份源码、manifest前置验证与nonce/SHA竞态处理没有发现新的阻塞。root控制器、SSH授权及生产数据未改动，正式恢复仍由维护者审阅合并后运行resume。

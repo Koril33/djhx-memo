@@ -50,7 +50,9 @@ CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻�
 - root操作只经 `sudo -n` 调用固定控制器的列举操作；参数/JSON有长度和字段白名单。不得授予免密 `bash`、任意Python脚本、任意systemctl或执行staging脚本的权限。现有人工维护钥及sudo能力不因自动化被删除。
 - production凭据仅供已审核main上的发行tag或限定的resume使用。隔离演练使用单独Environment/密钥/目录，不能借构建分支获取正式部署权限。
 
-恢复编排的额外边界：production Environment仅允许`v*`tag与精确main分支。工作流先以contents:read运行source-check，验证tag格式、产品提交在GitHub main历史、manifest的tag/commit/source_run，以及原run确为release.yml的push构建；产品版本检查也在无Environment的job中执行。非演练编排只能来自对应tag或main的显式workflow_dispatch，普通branch被拒绝。verify_only分支演练只运行source-check，deploy job无条件跳过且不取得production Environment。普通main push仍不触发部署。
+恢复编排的额外边界：production Environment仅允许`v*`tag与精确main分支。工作流先以contents:read运行source-check，验证tag格式、产品提交在GitHub main历史，以及指定原run确为release.yml中相同产品提交的push构建；产品版本检查也在无Environment的job中执行。CLI从原manifest提供source_run，自动tag调用则使用原github.run_id。草稿manifest需要推送权限才能读取，因此在deploy现有contents:write权限下、安装SSH钥之前单独认证其tag/commit/source_run与预检输出完全相同，不提升只读演练权限。
+
+非演练编排只能来自对应tag或main的显式workflow_dispatch，普通branch被拒绝。verify_only分支演练只运行source-check，deploy job无条件跳过且不取得production Environment。普通main push仍不触发部署。CLI还传入预期automation SHA和唯一request_id：main在调度时前进则预检明确失败，终端按nonce定位对应run并给出真实失败链接，不误跟同main提交上的其他发行/演练。
 
 生产job按source-check固定的两个SHA分别checkout：automation目录仅运行部署编排，release-source目录用于迁移事实、目录构建器/签名验证器、官网构建和原产品版本检查；Go/Web/原生包继续取原Release附件。旧manifest不追加automation字段或重新上传；完成摘要分别记录两个commit。用户需先审阅恢复workflow变更再执行resume。
 

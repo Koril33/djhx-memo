@@ -22,7 +22,7 @@
 - 同步、迁移与鉴权变更必须独立交叉评审。规范建立不代表已评审；提交说明注明实际检查及未验证项。
 - CI/CD 使用 GitHub Actions，见 [ADR-0017](docs/adr/0017-github-actions-ci.md)、[ADR-0019](docs/adr/0019-update-catalog-website-ci.md) 与 [CI/CD 计划](docs/ci-cd-plan.md)。构建与可自动化检查由 CI 承担，真实设备验收、生产部署及 Release 公开仍按对应授权执行。
 - CI workflow 改动须经维护者审阅后再打 tag，不得由同一提交者既改 workflow 又自行发版。既有版本的公开或部署授权不泛化到后续发行。
-- 正式发行按[生产发行操作](docs/production-release.md)与[自动部署契约](spec/automated-release-deployment.md)执行；维护者在审阅合并后运行 `release.py publish` 创建的正式tag表示本次Go/Web部署、公开及目录推广授权。普通分支、PR、main和手动构建不部署生产；不得通过旧交互脚本绕过部署租约。
+- 正式发行按[生产发行操作](docs/production-release.md)与[自动部署契约](spec/automated-release-deployment.md)执行；维护者在审阅合并后运行 `release.py publish` 创建的正式tag表示本次Go/Web部署、公开及目录推广授权。普通分支、PR、普通main推送和手动构建不部署生产；显式resume可用已审阅main的部署编排恢复固定旧tag制品，不改变原产品身份。不得通过旧交互脚本绕过部署租约。
 - 本地检查入口为 `bash scripts/validate-local.sh <模块>`，构建入口见各模块 README；文档改动检查链接、契约引用和 Git 差异。不宣称未运行的检查通过。
 - 引入依赖前查阅 ADR，说明理由、许可证、维护情况和锁定版本；新依赖或框架未被现有 ADR 覆盖时追加 ADR。
 

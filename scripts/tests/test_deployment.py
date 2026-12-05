@@ -211,6 +211,35 @@ class RecoverySource(unittest.TestCase):
             self.assertEqual(git.call_args.kwargs["cwd"], source.resolve())
             self.assertEqual(build.call_args.args[0], source.resolve())
 
+    def test_frozen_bundle_uses_original_website_and_tools(self):
+        ci = self.ci
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            product, automation = root / "product", root / "automation"
+            for path, content in [(product, b"original website"), (automation, b"new main website")]:
+                (path / "website/dist").mkdir(parents=True)
+                (path / "website/dist/index.html").write_bytes(content)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "fixture.bin").write_bytes(b"original artifact")
+            work = root / "work"
+            work.mkdir()
+            def command(args, **kwargs):
+                if "--output" in args:
+                    destination = Path(args[args.index("--output") + 1])
+                    if destination.suffix == ".json":
+                        destination.write_bytes(b"{}")
+                    else:
+                        destination.mkdir(parents=True)
+                return b""
+            output = work / "bundle.tar.gz"
+            with patch.object(ci, "ROOT", automation), patch.object(ci, "command", side_effect=command) as commands:
+                ci.frozen_bundle(work, assets, manifest(), {"sequence": 26}, output, product)
+            with tarfile.open(output) as archive:
+                self.assertEqual(archive.extractfile("site/index.html").read(), b"original website")
+                self.assertEqual(archive.extractfile("assets/fixture.bin").read(), b"original artifact")
+            self.assertTrue(all(Path(call.args[0][1]).is_relative_to(product) for call in commands.call_args_list))
+
 
 class ReleaseAssets(unittest.TestCase):
     def test_existing_different_attachment_never_overwritten(self):
