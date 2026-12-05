@@ -92,3 +92,13 @@ production Environment已配置为仅`v*`tag及精确main分支，保留原Secre
 回退后核实旧Go 0.1.11正常运行、二进制摘要与保留原件一致，实际argv指纹和epoch与升级前一致，服务端迁移前缀/schema8一致，Web指向保留的旧目录，备份timer运行，current仍25。没有自动恢复数据库。确认原恢复点完整、真实资源验证通过后，在部署锁内保存原账本快照并记录OPERATOR_ACK_NGINX_TEMP_OWNER_REPAIRED_AND_REAL_ASSETS_VERIFIED，解除本次rolled_back标记，保留CATALOG_READY/固定包/序号26，并令backup_complete=false，要求下一次恢复新建备份代次。
 
 此处只修复服务器运行环境并记录人工确认，没有重新发布。维护者可以直接使用同一release-id执行resume；无需先合并此文档记录或更改tag/版本。
+
+## 本机状态查询中断与公开附件截断
+
+2026-12-05，维护者恢复产生[run 47526910190](https://github.com/Koril33/djhx-memo/actions/runs/47526910190)，本机等待器报COMMAND_FAILED: gh退出；远端当时仍在运行，Go/Web已SERVICE_READY，Release已公开。该错误来自打印run URL之后的gh run view查询；原助手未保留stderr，具体非零退出原因未确认，不能据此认定远端任务失败。新增只读轮询超时/有限重试，不重试任何派发或发布写操作。
+
+此后远端confirm-public-release确实失败PUBLIC_ASSET_MISMATCH。逐项核对GitHub API资产digest与原manifest全部一致，但独立下载APK复现：HTTP200、Content-Length40966010，实际EOF34321575字节。不能用API摘要或修改清单绕过实际下载校验。
+
+新增4MiB Range传输模块，严格检查206范围和最终大小/SHA，支持截断续传及忽略Range的重置全量，限制请求预算；独立安全复核未发现降校验或新增特权执行入口。实际经维护者此前授权的7897代理，通过仅监听服务器loopback的临时SSH隧道下载6个公开原制品，全量大小/SHA均正确，APK约112秒。随后先放root拥有的http.py，再更新controller导入与安装摘要；应用和workflow未修改。所有57项Linux回归通过，Windows40项通过、17项POSIX跳过，含7项HTTP边界及3项状态查询故障测试。
+
+临时代理只配置在该release-id的systemd worker drop-in，memo.djhx.site/loopback走NO_PROXY，不改变Go运行环境或其他服务。首次切代理只终止只读确认worker，不重启应用、不重签；随后用已审阅main的同一流程建立[继续恢复run 47530434771](https://github.com/Koril33/djhx-memo/actions/runs/47530434771)，继续固定原tag/制品。临时隧道与drop-in在确认完成后清理；本轮不把临时本机代理当作未来无人值守出站网络已解决。
