@@ -44,6 +44,11 @@ def install(source, validator, public_key):
     for name in ["/var/lib/djhx-memo-deploy", "/var/tmp/djhx-memo-deploy"]:
         Path(name).mkdir(exist_ok=True, mode=0o700 if "lib/" in name else 0o711)
     Path("/var/tmp/djhx-memo-deploy").chmod(0o711)
+    lock = Path("/var/www/.djhx-memo-deploy.lock")
+    require(not lock.is_symlink(), "UNSAFE_DEPLOY_LOCK")
+    if not lock.exists():
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
     upload_lock = Path("/var/tmp/djhx-memo-deploy/.upload.lock")
     if not upload_lock.exists():
         atomic_bytes(upload_lock, b"", 0o600)
