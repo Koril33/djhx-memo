@@ -1,5 +1,7 @@
 # desktop
 
+> **0.3.0 存储目标，待实施：** [正式规范](../spec/client-storage.md)定义 `site.djhx.memo`、Known Folder/XDG 分层目录、JSON 偏好与空间登记、目录迁移和备份恢复；[实施计划](../docs/client-storage-implementation.md)列出关口。本页现有 localStorage、旧 ID、安装键和命令描述当前/历史代码，不能视为新设计必须兼容，也不能提前替换为尚未实现的命令。
+
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 历史客户端 **0.1.10** 已公开发布，统一sunrise图形与中英文名称，支持当前笔记Markdown导出并调整删除留白；Windows日常0.1.8→0.1.10与Linux实际DEB覆盖升级通过，具体范围见[本轮记录](../docs/releases/0.1.10-validation.md)。Windows使用原签名更新目录，Linux继续DEB系统包管理。原0.1.7安装屏障与既有数据身份保持。

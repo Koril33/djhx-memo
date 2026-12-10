@@ -1,5 +1,7 @@
 # 统一发行版本
 
+> 客户端身份和存储的重设计归入 [0.3.0 目标契约](client-storage.md)，当前仅提交待实施文档，不更新版本来源或受管理副本。v1 前不承诺旧包/格式兼容；这不改变统一软件版本、Android code 递增、历史 tag/制品不可覆盖及发行授权规则。
+
 ## 范围与来源
 
 Windows、Linux、Android、Web、core 和 Go 服务端属于同一个发行单元，共用 [config/release.json](../config/release.json) 中的稳定 SemVer `version`。Android 使用同文件的正整数 `android_version_code`，新发行严格递增。官网、开发工具和第三方依赖不在统一编号范围内。

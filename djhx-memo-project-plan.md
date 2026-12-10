@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 0.3.0 客户端存储专项（待实施）
+
+维护者已接受[存储规范](spec/client-storage.md)与[实施计划](docs/client-storage-implementation.md)：应用身份目标 `site.djhx.memo`，profiles 保留 JSON，三端目录分层、用户访问、桌面迁移及完整备份恢复。v1 前不以旧包/目录/格式兼容为设计限制，但先保全实际数据。此次仅文档，不改功能代码或版本元数据，不构建/发布 0.3.0；下文旧 ID 及身份保持约束属于历史背景。
+
 ## 原始计划与历史增量
 
 - 版本：v0.2，v1 实施基线

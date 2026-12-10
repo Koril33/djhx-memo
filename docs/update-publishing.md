@@ -1,5 +1,7 @@
 # Windows / Android 自动更新发布
 
+> 0.3.0 应用身份与更新存储目标见[存储规范](../spec/client-storage.md)，待实施。本页旧 ID、历史包名和固定来源命令仍对应现有工具，不可据此签发新身份目录；实施时须配套更新工具及身份验证，不兼容旧 ID 自动覆盖升级，不重置防回放或信任根。
+
 正常发行改用[生产发行入口](production-release.md)，按[自动化契约](../spec/automated-release-deployment.md)预留序号、冻结签名并最后推广current。以下保留历史工具与人工维护背景；紧急维护也须先检查部署租约，不据旧说明重签同序号或回退current。
 
 > 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。

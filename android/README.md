@@ -1,5 +1,7 @@
 # Android 客户端
 
+> **0.3.0 存储目标，待实施：** [正式规范](../spec/client-storage.md)采用 `site.djhx.memo`，内部目录分层、JSON 偏好与 profiles、SAF 输出和备份恢复；新 ID 不覆盖旧 ID，先保全实际数据。[实施计划](../docs/client-storage-implementation.md)规定验收。本页 `app.djhx.memo`、SharedPreferences 和 instrumentation 命令仍对应现有代码，待实施后同步更新，不表示新身份已生效。
+
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 **0.1.10/code11已公开发布**，统一品牌、单篇Markdown导出和删除留白；API35正式0.1.9→0.1.10安装/原笔记保留通过，边界见[0.1.10记录](../docs/releases/0.1.10-validation.md)。
