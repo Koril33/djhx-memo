@@ -4,7 +4,7 @@
 
 ## 入口
 
-- 0.3.0 存储专项（待实施）：[正式规范](../spec/client-storage.md)、[实施计划](client-storage-implementation.md)、[ADR-0030](adr/0030-client-storage.md)；当前仅文档，不更新源码版本或发布。
+- 0.3.0 存储专项（待实施）：[正式规范](../spec/client-storage.md)、[实施计划](client-storage-implementation.md)、[ADR-0030](adr/0030-client-storage.md)、[设计交叉评审与修订复核](reviews/client-storage-0.3.0-review.md)；当前仅文档，不更新源码版本或发布。
 
 - 使用：[quick-start](quick-start.md)　安装、离线使用与接入自有服务器。
 - 0.2.9 候选：[首次云同步修复与发布验证](releases/0.2.9-validation.md)。
