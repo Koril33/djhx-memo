@@ -1,0 +1,1651 @@
+{
+  "purpose": "Structural vectors only; placeholder lengths/hashes and plans are not actual archive/IO/transaction evidence",
+  "valid": [
+    {
+      "name": "Storage",
+      "definition": "Storage",
+      "document": {
+        "document_type": "storage",
+        "format_version": 1,
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "layout_version": 1,
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "location_generation": "1",
+        "lifecycle": "active",
+        "retired_by": null,
+        "restored_from": null,
+        "evidence": []
+      }
+    },
+    {
+      "name": "Profiles",
+      "definition": "Profiles",
+      "document": {
+        "document_type": "profiles",
+        "format_version": 1,
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "kind": "local",
+            "label": "本机示例",
+            "server_url": null,
+            "user_id": null,
+            "username": null,
+            "recovery_origin": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Preferences",
+      "definition": "Preferences",
+      "document": {
+        "document_type": "preferences",
+        "format_version": 1,
+        "language": "system",
+        "theme": "system",
+        "time_zone": "Asia/Shanghai",
+        "markdown_lint_enabled": false,
+        "split_scroll_sync": false,
+        "editor_mode": "source",
+        "outline_visible": false,
+        "note_list_visible": false,
+        "updates": {
+          "auto_check": false,
+          "download_policy": "notify",
+          "source": "memo",
+          "custom_base_url": null
+        }
+      }
+    },
+    {
+      "name": "Context",
+      "definition": "Context",
+      "document": {
+        "document_type": "context",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "application_id": "site.djhx.memo",
+        "channel": "stable",
+        "created_at": "2026-12-10T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "Locations",
+      "definition": "Locations",
+      "document": {
+        "document_type": "locations",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "data": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "config": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "state": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "cache": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "active_dataset_id": null,
+        "datasets": [],
+        "last_operation_id": null
+      }
+    },
+    {
+      "name": "Datasets",
+      "definition": "Datasets",
+      "document": {
+        "document_type": "datasets",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "entries": []
+      }
+    },
+    {
+      "name": "ReplayAnchor",
+      "definition": "ReplayAnchor",
+      "document": {
+        "document_type": "replay_anchor",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "application_id": "site.djhx.memo",
+        "channel": "stable",
+        "phase": "uninitialized",
+        "sequence": "0",
+        "digest": null,
+        "accepted_at": null
+      }
+    },
+    {
+      "name": "DeviceState",
+      "definition": "DeviceState",
+      "document": {
+        "document_type": "device_state",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "selected_dataset_id": null,
+        "selections": [],
+        "bindings": []
+      }
+    },
+    {
+      "name": "SpaceBinding",
+      "definition": "SpaceBinding",
+      "document": {
+        "document_type": "space_binding",
+        "format_version": 1,
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "profile_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "local",
+        "server_url": null,
+        "user_id": null,
+        "identity_revision": "1",
+        "source_dataset_id": null,
+        "source_profile_id": null
+      }
+    },
+    {
+      "name": "BackupJobs",
+      "definition": "BackupJobs",
+      "document": {
+        "document_type": "backup_jobs",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "jobs": []
+      }
+    },
+    {
+      "name": "BackupLedger",
+      "definition": "BackupLedger",
+      "document": {
+        "document_type": "backup_ledger",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "entries": []
+      }
+    },
+    {
+      "name": "BackupManifest",
+      "definition": "BackupManifest",
+      "document": {
+        "document_type": "backup_manifest",
+        "format_version": 1,
+        "backup_id": "00000000-0000-4000-8000-000000000001",
+        "application_id": "site.djhx.memo",
+        "source_version": "0.3.0",
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "scope": {
+          "kind": "dataset_all",
+          "dataset_id": "00000000-0000-4000-8000-000000000001"
+        },
+        "completeness": "complete",
+        "storage_format_version": 1,
+        "profiles_format_version": 1,
+        "schemas": [
+          {
+            "profile_id": "00000000-0000-4000-8000-000000000002",
+            "schema_version": 1,
+            "migrations_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "files": [
+          {
+            "path": "data/storage.json",
+            "role": "storage",
+            "profile_id": null,
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "path": "data/profiles.json",
+            "role": "profiles",
+            "profile_id": null,
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "path": "data/spaces/00000000-0000-4000-8000-000000000002/notes.sqlite",
+            "role": "database",
+            "profile_id": "00000000-0000-4000-8000-000000000002",
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "missing_attachments": []
+      }
+    },
+    {
+      "name": "Transaction",
+      "definition": "Transaction",
+      "document": {
+        "document_type": "transaction",
+        "format_version": 1,
+        "operation_id": "00000000-0000-4000-8000-000000000001",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "create_dataset",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        "source": null,
+        "destination": null,
+        "source_generation": null,
+        "target_generation": null,
+        "phase": "prepared",
+        "intent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "snapshot_manifest_sha256": null,
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "updated_at": "2026-12-10T00:00:00.000Z",
+        "expected_locations_revision": null,
+        "proposed_locations": null,
+        "output": null
+      }
+    },
+    {
+      "name": "OperationRequest",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "create_dataset",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "OperationStatus",
+      "definition": "OperationStatus",
+      "document": {
+        "document_type": "operation_status",
+        "format_version": 1,
+        "operation_id": "00000000-0000-4000-8000-000000000001",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "create_dataset",
+        "phase": "queued",
+        "commit_state": "not_committed",
+        "cancel_requested": false,
+        "cancelable": false,
+        "progress_seq": "1",
+        "bytes_done": "1",
+        "bytes_total": null,
+        "result": null,
+        "error": null
+      }
+    },
+    {
+      "name": "Plan",
+      "definition": "Plan",
+      "document": {
+        "document_type": "plan",
+        "format_version": 1,
+        "plan_id": "00000000-0000-4000-8000-000000000001",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "kind": "create_dataset",
+        "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "expires_at": "2026-12-10T00:00:00.000Z",
+        "estimated_input_bytes": null,
+        "estimated_temporary_bytes": null,
+        "warnings": [],
+        "requires_confirmation": false
+      }
+    },
+    {
+      "name": "ValidationReport",
+      "definition": "ValidationReport",
+      "document": {
+        "document_type": "validation_report",
+        "format_version": 1,
+        "backup_id": null,
+        "dataset_id": null,
+        "completeness": "complete",
+        "profiles": [],
+        "file_count": "1",
+        "total_bytes": "1",
+        "missing_count": "1",
+        "missing_attachments": [],
+        "truncated": false
+      }
+    },
+    {
+      "name": "ErrorEnvelope",
+      "definition": "ErrorEnvelope",
+      "document": {
+        "ok": false,
+        "error": {
+          "code": "STORAGE_PLAN_EXPIRED",
+          "message_key": "example",
+          "retryable": false,
+          "operation_id": null,
+          "phase": "example",
+          "commit_state": "not_committed"
+        }
+      }
+    },
+    {
+      "name": "Overview",
+      "definition": "Overview",
+      "document": {
+        "document_type": "overview",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "locations_revision": "1",
+        "selection_revision": "1",
+        "dataset_id": null,
+        "profile_id": null,
+        "roots": {
+          "data": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "config": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "state": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "cache": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "bootstrap": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          }
+        },
+        "datasets": [],
+        "credentials": {
+          "service": "windows_credential_manager",
+          "persistent": false
+        },
+        "jobs": [],
+        "update_security": {
+          "phase": "uninitialized",
+          "sequence": "1",
+          "digest": null
+        },
+        "datasets_total": "1",
+        "datasets_next_cursor": null
+      }
+    },
+    {
+      "name": "LocationCapability",
+      "definition": "LocationCapability",
+      "document": {
+        "document_type": "location_capability",
+        "format_version": 1,
+        "capability_id": "00000000-0000-4000-8000-000000000001",
+        "role": "source_file",
+        "display_name": "示例",
+        "expires_at": "2026-12-10T00:00:00.000Z",
+        "capabilities": {
+          "read": false,
+          "write": false,
+          "create": false,
+          "delete": false,
+          "rename": false,
+          "persistent": false
+        }
+      }
+    },
+    {
+      "name": "SuccessEnvelope",
+      "definition": "SuccessEnvelope",
+      "document": {
+        "ok": true,
+        "data": {
+          "document_type": "plan",
+          "format_version": 1,
+          "plan_id": "00000000-0000-4000-8000-000000000001",
+          "request_id": "00000000-0000-4000-8000-000000000001",
+          "context": {
+            "context_id": "00000000-0000-4000-8000-000000000001",
+            "dataset_id": null,
+            "selection_revision": "1",
+            "locations_revision": "1"
+          },
+          "kind": "create_dataset",
+          "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "expires_at": "2026-12-10T00:00:00.000Z",
+          "estimated_input_bytes": null,
+          "estimated_temporary_bytes": null,
+          "warnings": [],
+          "requires_confirmation": false
+        }
+      }
+    },
+    {
+      "name": "OperationReceipt",
+      "definition": "OperationReceipt",
+      "document": {
+        "document_type": "operation_receipt",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "plan_id": "00000000-0000-4000-8000-000000000001",
+        "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "intent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "status": {
+          "document_type": "operation_status",
+          "format_version": 1,
+          "operation_id": "00000000-0000-4000-8000-000000000001",
+          "request_id": "00000000-0000-4000-8000-000000000001",
+          "kind": "create_dataset",
+          "phase": "queued",
+          "commit_state": "not_committed",
+          "cancel_requested": false,
+          "cancelable": false,
+          "progress_seq": "1",
+          "bytes_done": "1",
+          "bytes_total": null,
+          "result": null,
+          "error": null
+        },
+        "output": null,
+        "report_path": null,
+        "verified_artifact": null,
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "updated_at": "2026-12-10T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "UpdateState",
+      "definition": "UpdateState",
+      "document": {
+        "document_type": "update_state",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "accepted_sequence": "1",
+        "accepted_digest": null,
+        "last_checked_at": null,
+        "deferred_version": null,
+        "attempted_version": null,
+        "installer": null
+      }
+    },
+    {
+      "name": "prepare_create_dataset",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "create_dataset",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_open_dataset",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "open_dataset",
+          "parameters": {
+            "source_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_relocate_dataset",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "relocate_dataset",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_relocate_root",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "relocate_root",
+          "parameters": {
+            "root": "config",
+            "destination_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_backup",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "backup",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001",
+            "include_preferences": false,
+            "allow_incomplete": false,
+            "encryption": "none",
+            "secret_capability": null
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_validate_backup",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "validate_backup",
+          "parameters": {
+            "source_capability": "00000000-0000-4000-8000-000000000001",
+            "secret_capability": null
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_restore",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "restore",
+          "parameters": {
+            "validation_capability": "00000000-0000-4000-8000-000000000001",
+            "destination_capability": "00000000-0000-4000-8000-000000000001",
+            "include_preferences": false,
+            "activate": false
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_export_preferences",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "export_preferences",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_import_preferences",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "import_preferences",
+          "parameters": {
+            "source_capability": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_clear_cache",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "clear_cache",
+          "parameters": {
+            "categories": [
+              "updates"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_backup_job_save",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "backup_job_save",
+          "parameters": {
+            "job": {
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "dataset_id": "00000000-0000-4000-8000-000000000001",
+              "enabled": false,
+              "target": {
+                "kind": "native",
+                "path": "/example/private/memo"
+              },
+              "scope": {
+                "kind": "dataset_all",
+                "dataset_id": "00000000-0000-4000-8000-000000000001"
+              },
+              "interval_hours": 1,
+              "retain_successful": 1,
+              "capacity_bytes": null,
+              "encryption": "none",
+              "secret_ref": null,
+              "last_success_at": null,
+              "next_due_at": null
+            },
+            "target_capability": null,
+            "secret_capability": null
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_backup_job_delete",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "backup_job_delete",
+          "parameters": {
+            "task_id": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "prepare_credentials_clear",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "credentials_clear",
+          "parameters": {
+            "group": "login",
+            "profile_id": null,
+            "task_id": null,
+            "scope": "all"
+          }
+        }
+      }
+    },
+    {
+      "name": "start",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "start",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "plan_id": "00000000-0000-4000-8000-000000000001",
+        "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "status_cancel",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "status",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "operation_id": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "lookup",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "lookup",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "original_request_id": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "saf_publication",
+      "definition": "Transaction",
+      "document": {
+        "document_type": "transaction",
+        "format_version": 1,
+        "operation_id": "00000000-0000-4000-8000-000000000001",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "backup",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001",
+            "include_preferences": false,
+            "allow_incomplete": false,
+            "encryption": "none",
+            "secret_capability": null
+          }
+        },
+        "source": null,
+        "destination": {
+          "kind": "saf",
+          "uri": "content://example.invalid/document/backup",
+          "display_name": "备份示例"
+        },
+        "source_generation": null,
+        "target_generation": null,
+        "phase": "prepared",
+        "intent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "snapshot_manifest_sha256": null,
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "updated_at": "2026-12-10T00:00:00.000Z",
+        "expected_locations_revision": null,
+        "proposed_locations": null,
+        "output": {
+          "backup_id": "00000000-0000-4000-8000-000000000001",
+          "task_id": null,
+          "dataset_id": "00000000-0000-4000-8000-000000000001",
+          "target": {
+            "kind": "saf",
+            "uri": "content://example.invalid/document/backup",
+            "display_name": "备份示例"
+          },
+          "provider_identity": "example.invalid:document:backup",
+          "size_bytes": "1",
+          "archive_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "completeness": "complete",
+          "phase": "published"
+        }
+      }
+    },
+    {
+      "name": "durable_result",
+      "definition": "OperationReceipt",
+      "document": {
+        "document_type": "operation_receipt",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "plan_id": "00000000-0000-4000-8000-000000000001",
+        "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "intent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "status": {
+          "document_type": "operation_status",
+          "format_version": 1,
+          "operation_id": "00000000-0000-4000-8000-000000000001",
+          "request_id": "00000000-0000-4000-8000-000000000001",
+          "kind": "create_dataset",
+          "phase": "complete",
+          "commit_state": "not_committed",
+          "cancel_requested": false,
+          "cancelable": false,
+          "progress_seq": "1",
+          "bytes_done": "1",
+          "bytes_total": null,
+          "result": {
+            "dataset_id": null,
+            "backup_id": null,
+            "completeness": null,
+            "output_capability": null,
+            "report_capability": null,
+            "validation_capability": null
+          },
+          "error": null
+        },
+        "output": null,
+        "report_path": "reports/00000000-0000-4000-8000-000000000001.json",
+        "verified_artifact": null,
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "updated_at": "2026-12-10T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "android_installer_journal",
+      "definition": "UpdateState",
+      "document": {
+        "document_type": "update_state",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "accepted_sequence": "1",
+        "accepted_digest": null,
+        "last_checked_at": null,
+        "deferred_version": null,
+        "attempted_version": null,
+        "installer": {
+          "platform": "android",
+          "phase": "pending_user_action",
+          "package_version": "0.3.0",
+          "package_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "package_size_bytes": "1",
+          "cache_relative_path": "updates/package.apk",
+          "android_session_id": 1,
+          "android_version_code": "31",
+          "compat_uri": null,
+          "callback_ids": [
+            "00000000-0000-4000-8000-000000000001"
+          ],
+          "updated_at": "2026-12-10T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "name": "locator_atomic_commit",
+      "definition": "Locations",
+      "document": {
+        "document_type": "locations",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "1",
+        "data": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "config": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "state": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "cache": {
+          "kind": "native",
+          "path": "/example/private/memo"
+        },
+        "active_dataset_id": "00000000-0000-4000-8000-000000000001",
+        "datasets": [
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "active_location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "last_transaction_id": "00000000-0000-4000-8000-000000000001",
+            "retired_locations": []
+          }
+        ],
+        "last_operation_id": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "verified_restore_snapshot",
+      "definition": "OperationReceipt",
+      "document": {
+        "document_type": "operation_receipt",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "plan_id": "00000000-0000-4000-8000-000000000001",
+        "confirmation_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "intent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "status": {
+          "document_type": "operation_status",
+          "format_version": 1,
+          "operation_id": "00000000-0000-4000-8000-000000000001",
+          "request_id": "00000000-0000-4000-8000-000000000001",
+          "kind": "create_dataset",
+          "phase": "queued",
+          "commit_state": "not_committed",
+          "cancel_requested": false,
+          "cancelable": false,
+          "progress_seq": "1",
+          "bytes_done": "1",
+          "bytes_total": null,
+          "result": null,
+          "error": null
+        },
+        "output": null,
+        "report_path": null,
+        "verified_artifact": {
+          "relative_path": "verified/00000000-0000-4000-8000-000000000001/archive.zip",
+          "zip_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size_bytes": "1",
+          "expires_at": "2026-12-10T00:15:00.000Z"
+        },
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "updated_at": "2026-12-10T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "secret_capability_metadata",
+      "definition": "SecretCapability",
+      "document": {
+        "document_type": "secret_capability",
+        "format_version": 1,
+        "capability_id": "00000000-0000-4000-8000-000000000001",
+        "purpose": "backup",
+        "expires_at": "2026-12-10T00:15:00.000Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown_preference",
+      "definition": "Preferences",
+      "document": {
+        "document_type": "preferences",
+        "format_version": 1,
+        "language": "system",
+        "theme": "system",
+        "time_zone": "Asia/Shanghai",
+        "markdown_lint_enabled": false,
+        "split_scroll_sync": false,
+        "editor_mode": "source",
+        "outline_visible": false,
+        "note_list_visible": false,
+        "updates": {
+          "auto_check": false,
+          "download_policy": "notify",
+          "source": "memo",
+          "custom_base_url": null
+        },
+        "unknown": true
+      }
+    },
+    {
+      "name": "numeric_sequence",
+      "definition": "ReplayAnchor",
+      "document": {
+        "document_type": "replay_anchor",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "application_id": "site.djhx.memo",
+        "channel": "stable",
+        "phase": "uninitialized",
+        "sequence": 1,
+        "digest": null,
+        "accepted_at": null
+      }
+    },
+    {
+      "name": "future_format",
+      "definition": "Storage",
+      "document": {
+        "document_type": "storage",
+        "format_version": 2,
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "layout_version": 1,
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "location_generation": "1",
+        "lifecycle": "active",
+        "retired_by": null,
+        "restored_from": null,
+        "evidence": []
+      }
+    },
+    {
+      "name": "local_account_rebind",
+      "definition": "Profiles",
+      "document": {
+        "document_type": "profiles",
+        "format_version": 1,
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "kind": "local",
+            "label": "本机示例",
+            "server_url": "https://example.invalid",
+            "user_id": "00000000-0000-4000-8000-000000000001",
+            "username": null,
+            "recovery_origin": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_archive_role",
+      "definition": "BackupManifest",
+      "document": {
+        "document_type": "backup_manifest",
+        "format_version": 1,
+        "backup_id": "00000000-0000-4000-8000-000000000001",
+        "application_id": "site.djhx.memo",
+        "source_version": "0.3.0",
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "scope": {
+          "kind": "dataset_all",
+          "dataset_id": "00000000-0000-4000-8000-000000000001"
+        },
+        "completeness": "complete",
+        "storage_format_version": 1,
+        "profiles_format_version": 1,
+        "schemas": [
+          {
+            "profile_id": "00000000-0000-4000-8000-000000000002",
+            "schema_version": 1,
+            "migrations_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "files": [
+          {
+            "path": "data/storage.json",
+            "role": "script",
+            "profile_id": null,
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "path": "data/profiles.json",
+            "role": "profiles",
+            "profile_id": null,
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "path": "data/spaces/00000000-0000-4000-8000-000000000002/notes.sqlite",
+            "role": "database",
+            "profile_id": "00000000-0000-4000-8000-000000000002",
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "missing_attachments": []
+      }
+    },
+    {
+      "name": "negative_size",
+      "definition": "BackupManifest",
+      "document": {
+        "document_type": "backup_manifest",
+        "format_version": 1,
+        "backup_id": "00000000-0000-4000-8000-000000000001",
+        "application_id": "site.djhx.memo",
+        "source_version": "0.3.0",
+        "dataset_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-12-10T00:00:00.000Z",
+        "scope": {
+          "kind": "dataset_all",
+          "dataset_id": "00000000-0000-4000-8000-000000000001"
+        },
+        "completeness": "complete",
+        "storage_format_version": 1,
+        "profiles_format_version": 1,
+        "schemas": [
+          {
+            "profile_id": "00000000-0000-4000-8000-000000000002",
+            "schema_version": 1,
+            "migrations_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "files": [
+          {
+            "path": "data/storage.json",
+            "role": "storage",
+            "profile_id": null,
+            "object_generation": null,
+            "size_bytes": "-1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "path": "data/profiles.json",
+            "role": "profiles",
+            "profile_id": null,
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "path": "data/spaces/00000000-0000-4000-8000-000000000002/notes.sqlite",
+            "role": "database",
+            "profile_id": "00000000-0000-4000-8000-000000000002",
+            "object_generation": null,
+            "size_bytes": "1",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "missing_attachments": []
+      }
+    },
+    {
+      "name": "raw_secret_in_request",
+      "definition": "OperationRequest",
+      "document": {
+        "document_type": "operation_request",
+        "format_version": 1,
+        "command": "prepare",
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "context": {
+          "context_id": "00000000-0000-4000-8000-000000000001",
+          "dataset_id": null,
+          "selection_revision": "1",
+          "locations_revision": "1"
+        },
+        "intent": {
+          "kind": "create_dataset",
+          "parameters": {
+            "destination_capability": "00000000-0000-4000-8000-000000000001",
+            "password": "synthetic-placeholder"
+          }
+        }
+      }
+    },
+    {
+      "name": "overview_missing_cursor",
+      "definition": "Overview",
+      "document": {
+        "document_type": "overview",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "locations_revision": "1",
+        "selection_revision": "1",
+        "dataset_id": null,
+        "profile_id": null,
+        "roots": {
+          "data": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "config": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "state": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "cache": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "bootstrap": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          }
+        },
+        "datasets": [],
+        "credentials": {
+          "service": "windows_credential_manager",
+          "persistent": false
+        },
+        "jobs": [],
+        "update_security": {
+          "phase": "uninitialized",
+          "sequence": "1",
+          "digest": null
+        },
+        "datasets_total": "1"
+      }
+    },
+    {
+      "name": "too_many_overview_entries",
+      "definition": "Overview",
+      "document": {
+        "document_type": "overview",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "locations_revision": "1",
+        "selection_revision": "1",
+        "dataset_id": null,
+        "profile_id": null,
+        "roots": {
+          "data": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "config": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "state": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "cache": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          },
+          "bootstrap": {
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "source": "command_line",
+            "readable": false,
+            "writable": false,
+            "bytes": null
+          }
+        },
+        "datasets": [
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          },
+          {
+            "dataset_id": "00000000-0000-4000-8000-000000000001",
+            "location": {
+              "kind": "native",
+              "path": "/example/private/memo"
+            },
+            "location_generation": "1",
+            "trust": "active"
+          }
+        ],
+        "credentials": {
+          "service": "windows_credential_manager",
+          "persistent": false
+        },
+        "jobs": [],
+        "update_security": {
+          "phase": "uninitialized",
+          "sequence": "1",
+          "digest": null
+        },
+        "datasets_total": "1",
+        "datasets_next_cursor": null
+      }
+    },
+    {
+      "name": "unknown_error",
+      "definition": "ErrorEnvelope",
+      "document": {
+        "document_type": "storage_error",
+        "format_version": 1,
+        "ok": false,
+        "error": {
+          "code": "STORAGE_UNSPECIFIED",
+          "message_key": "example",
+          "retryable": false,
+          "operation_id": null,
+          "phase": "example",
+          "commit_state": "not_committed"
+        }
+      }
+    }
+  ],
+  "semantic_rejections": [
+    "Duplicate JSON keys or invalid UTF-8 before schema validation",
+    "U64 above 18446744073709551615",
+    "Invalid real UTC date, non-normalized URL or unsafe/native path",
+    "Cross-file IDs, duplicate IDs, scope mismatch and persisted live capability IDs",
+    "Archive role/path/hash/CRC mismatch or any resource byte limit exceeded"
+  ]
+}

@@ -5,6 +5,7 @@
 | 文档 | 定义内容 |
 |---|---|
 | [client-storage.md](client-storage.md) | 0.3.0 存储设计，待实施：site.djhx.memo、JSON profiles、三端分层目录、访问/迁移/备份恢复及 v1 前兼容边界 |
+| [client-storage-s0.md](client-storage-s0.md) / [client-storage-api.md](client-storage-api.md) | S0 待实施：JSON Schema/样例、ZIP64/age、提交/恢复、资源上限与原生接口 |
 | [release-versioning.md](release-versioning.md) | 统一发行来源、递增、开发构建、tag 和版本检查 |
 | [automated-release-deployment.md](automated-release-deployment.md) | 自动发行、Go/Web受限部署、备份/租约/推广顺序；设施及隔离验证见[实施记录](../docs/release-automation-validation.md)，首次正式发行按实际结果验收 |
 | [client-0.2.14.md](client-0.2.14.md) | 首次同步、设备记录删除、桌面切换稳定性；0.2.14仅准备Release draft，实际制品见发行记录 |

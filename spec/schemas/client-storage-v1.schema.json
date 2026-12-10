@@ -1,0 +1,3572 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:djhx-memo:client-storage:1",
+  "title": "DJHX MEMO client storage v1 contract (planned, not implemented)",
+  "$comment": "Normative semantic validation and byte budgets: ../client-storage-s0.md. No network references. Select named $defs by file role.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Storage"
+    },
+    {
+      "$ref": "#/$defs/Profiles"
+    },
+    {
+      "$ref": "#/$defs/Preferences"
+    },
+    {
+      "$ref": "#/$defs/Context"
+    },
+    {
+      "$ref": "#/$defs/Locations"
+    },
+    {
+      "$ref": "#/$defs/Datasets"
+    },
+    {
+      "$ref": "#/$defs/ReplayAnchor"
+    },
+    {
+      "$ref": "#/$defs/DeviceState"
+    },
+    {
+      "$ref": "#/$defs/SpaceBinding"
+    },
+    {
+      "$ref": "#/$defs/BackupJobs"
+    },
+    {
+      "$ref": "#/$defs/BackupLedger"
+    },
+    {
+      "$ref": "#/$defs/BackupManifest"
+    },
+    {
+      "$ref": "#/$defs/Transaction"
+    },
+    {
+      "$ref": "#/$defs/OperationRequest"
+    },
+    {
+      "$ref": "#/$defs/OperationStatus"
+    },
+    {
+      "$ref": "#/$defs/Plan"
+    },
+    {
+      "$ref": "#/$defs/ValidationReport"
+    },
+    {
+      "$ref": "#/$defs/ErrorEnvelope"
+    },
+    {
+      "$ref": "#/$defs/Overview"
+    },
+    {
+      "$ref": "#/$defs/LocationCapability"
+    },
+    {
+      "$ref": "#/$defs/SuccessEnvelope"
+    },
+    {
+      "$ref": "#/$defs/OperationReceipt"
+    },
+    {
+      "$ref": "#/$defs/UpdateState"
+    },
+    {
+      "$ref": "#/$defs/SecretCapability"
+    }
+  ],
+  "$defs": {
+    "Uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "U64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "maxLength": 20
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "UtcTime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    },
+    "Url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^https?://[^\\s]+$"
+    },
+    "Label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+    },
+    "NativeLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "native"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "SafLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "saf"
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 11,
+          "maxLength": 4096,
+          "pattern": "^content://"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        }
+      },
+      "required": [
+        "kind",
+        "uri",
+        "display_name"
+      ],
+      "additionalProperties": false
+    },
+    "Location": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        {
+          "$ref": "#/$defs/SafLocation"
+        }
+      ]
+    },
+    "ProfileMap": {
+      "type": "object",
+      "properties": {
+        "source_profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "new_profile_id": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "source_profile_id",
+        "new_profile_id"
+      ],
+      "additionalProperties": false
+    },
+    "RestoreOrigin": {
+      "type": "object",
+      "properties": {
+        "backup_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restored_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "archive_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "profile_map": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileMap"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "backup_id",
+        "dataset_id",
+        "restored_at",
+        "archive_sha256",
+        "profile_map"
+      ],
+      "additionalProperties": false
+    },
+    "Storage": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "storage"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "layout_version": {
+          "const": 1
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "location_generation": {
+          "$ref": "#/$defs/U64"
+        },
+        "lifecycle": {
+          "enum": [
+            "active",
+            "retired"
+          ]
+        },
+        "retired_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restored_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RestoreOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "dataset_id",
+        "layout_version",
+        "created_at",
+        "location_generation",
+        "lifecycle",
+        "retired_by",
+        "restored_from",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "RecoveryOrigin": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "local",
+            "account",
+            "recovery"
+          ]
+        },
+        "epoch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preserved_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "reason": {
+          "enum": [
+            "server_epoch",
+            "archive_restore",
+            "unknown_copy",
+            "migration_source"
+          ]
+        }
+      },
+      "required": [
+        "dataset_id",
+        "profile_id",
+        "kind",
+        "epoch",
+        "preserved_at",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "local",
+            "account",
+            "recovery"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "server_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "user_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "username": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery_origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecoveryOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "server_url",
+        "user_id",
+        "username",
+        "recovery_origin"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "local"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "server_url": {
+                "type": "null"
+              },
+              "user_id": {
+                "type": "null"
+              },
+              "username": {
+                "type": "null"
+              },
+              "recovery_origin": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "account"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "server_url": {
+                "$ref": "#/$defs/Url"
+              },
+              "user_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+              },
+              "recovery_origin": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "recovery"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "recovery_origin": {
+                "$ref": "#/$defs/RecoveryOrigin"
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "server_url": {
+                    "type": "null"
+                  },
+                  "user_id": {
+                    "type": "null"
+                  },
+                  "username": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "server_url": {
+                    "$ref": "#/$defs/Url"
+                  },
+                  "user_id": {
+                    "$ref": "#/$defs/Uuid"
+                  },
+                  "username": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "Profiles": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "profiles"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Profile"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "dataset_id",
+        "profiles"
+      ],
+      "additionalProperties": false
+    },
+    "UpdatePreferences": {
+      "type": "object",
+      "properties": {
+        "auto_check": {
+          "type": "boolean"
+        },
+        "download_policy": {
+          "enum": [
+            "notify",
+            "unmetered",
+            "any"
+          ]
+        },
+        "source": {
+          "enum": [
+            "memo",
+            "github",
+            "custom"
+          ]
+        },
+        "custom_base_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "auto_check",
+        "download_policy",
+        "source",
+        "custom_base_url"
+      ],
+      "additionalProperties": false
+    },
+    "Preferences": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "preferences"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "language": {
+          "enum": [
+            "system",
+            "zh-CN",
+            "en"
+          ]
+        },
+        "theme": {
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
+        "time_zone": {
+          "enum": [
+            "Asia/Shanghai",
+            "UTC",
+            "system"
+          ]
+        },
+        "markdown_lint_enabled": {
+          "type": "boolean"
+        },
+        "split_scroll_sync": {
+          "type": "boolean"
+        },
+        "editor_mode": {
+          "enum": [
+            "source",
+            "preview",
+            "split"
+          ]
+        },
+        "outline_visible": {
+          "type": "boolean"
+        },
+        "note_list_visible": {
+          "type": "boolean"
+        },
+        "updates": {
+          "$ref": "#/$defs/UpdatePreferences"
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "language",
+        "theme",
+        "time_zone",
+        "markdown_lint_enabled",
+        "split_scroll_sync",
+        "editor_mode",
+        "outline_visible",
+        "note_list_visible",
+        "updates"
+      ],
+      "additionalProperties": false
+    },
+    "Context": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "context"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "application_id": {
+          "type": "string",
+          "pattern": "^site\\.djhx\\.memo(?:\\.[a-z0-9.-]+)?$",
+          "maxLength": 128
+        },
+        "channel": {
+          "const": "stable"
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcTime"
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "application_id",
+        "channel",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "Locations": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "locations"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "data": {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        "config": {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        "state": {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        "cache": {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        "active_dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DatasetEntry"
+          },
+          "maxItems": 128
+        },
+        "last_operation_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "revision",
+        "data",
+        "config",
+        "state",
+        "cache",
+        "active_dataset_id",
+        "datasets",
+        "last_operation_id"
+      ],
+      "additionalProperties": false
+    },
+    "DatasetEntry": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "active_location": {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        "location_generation": {
+          "$ref": "#/$defs/U64"
+        },
+        "last_transaction_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retired_locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeLocation"
+          },
+          "maxItems": 128,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "dataset_id",
+        "active_location",
+        "location_generation",
+        "last_transaction_id",
+        "retired_locations"
+      ],
+      "additionalProperties": false
+    },
+    "Datasets": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "datasets"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DatasetEntry"
+          },
+          "maxItems": 128,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "revision",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "ReplayAnchor": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "replay_anchor"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "application_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "channel": {
+          "const": "stable"
+        },
+        "phase": {
+          "enum": [
+            "uninitialized",
+            "ready"
+          ]
+        },
+        "sequence": {
+          "$ref": "#/$defs/U64"
+        },
+        "digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accepted_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UtcTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "application_id",
+        "channel",
+        "phase",
+        "sequence",
+        "digest",
+        "accepted_at"
+      ],
+      "additionalProperties": false
+    },
+    "Selection": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "dataset_id",
+        "profile_id"
+      ],
+      "additionalProperties": false
+    },
+    "Binding": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "device_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "logged_out": {
+          "type": "boolean"
+        },
+        "credential_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "dataset_id",
+        "profile_id",
+        "device_id",
+        "logged_out",
+        "credential_ref"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceState": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "device_state"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "selected_dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Selection"
+          },
+          "maxItems": 128,
+          "minItems": 0
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Binding"
+          },
+          "maxItems": 16384,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "revision",
+        "selected_dataset_id",
+        "selections",
+        "bindings"
+      ],
+      "additionalProperties": false
+    },
+    "SpaceBinding": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "space_binding"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "local",
+            "account",
+            "recovery"
+          ]
+        },
+        "server_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "user_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity_revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "source_dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_profile_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "dataset_id",
+        "profile_id",
+        "kind",
+        "server_url",
+        "user_id",
+        "identity_revision",
+        "source_dataset_id",
+        "source_profile_id"
+      ],
+      "additionalProperties": false
+    },
+    "Scope": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "dataset_all"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "kind",
+        "dataset_id"
+      ],
+      "additionalProperties": false
+    },
+    "BackupJob": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "target": {
+          "$ref": "#/$defs/Location"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "interval_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 720
+        },
+        "retain_successful": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "capacity_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encryption": {
+          "enum": [
+            "none",
+            "age_passphrase"
+          ]
+        },
+        "secret_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_success_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UtcTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_due_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UtcTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "dataset_id",
+        "enabled",
+        "target",
+        "scope",
+        "interval_hours",
+        "retain_successful",
+        "capacity_bytes",
+        "encryption",
+        "secret_ref",
+        "last_success_at",
+        "next_due_at"
+      ],
+      "additionalProperties": false
+    },
+    "BackupJobs": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "backup_jobs"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BackupJob"
+          },
+          "maxItems": 32,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "revision",
+        "jobs"
+      ],
+      "additionalProperties": false
+    },
+    "LedgerEntry": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "backup_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/Location"
+        },
+        "archive_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "size_bytes": {
+          "$ref": "#/$defs/U64"
+        },
+        "completed_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "completeness": {
+          "enum": [
+            "complete",
+            "incomplete"
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "dataset_id",
+        "backup_id",
+        "scope",
+        "target",
+        "archive_sha256",
+        "manifest_sha256",
+        "size_bytes",
+        "completed_at",
+        "completeness"
+      ],
+      "additionalProperties": false
+    },
+    "BackupLedger": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "backup_ledger"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LedgerEntry"
+          },
+          "maxItems": 10000,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "revision",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "ArchivePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[a-z0-9_./-]+$"
+    },
+    "ArchiveFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/ArchivePath"
+        },
+        "role": {
+          "enum": [
+            "storage",
+            "profiles",
+            "database",
+            "attachment",
+            "preferences",
+            "evidence_database"
+          ]
+        },
+        "profile_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "object_generation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size_bytes": {
+          "$ref": "#/$defs/U64"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "path",
+        "role",
+        "profile_id",
+        "object_generation",
+        "size_bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "MissingAttachment": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "object_generation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "reason": {
+          "enum": [
+            "missing",
+            "corrupt"
+          ]
+        }
+      },
+      "required": [
+        "profile_id",
+        "object_generation",
+        "digest",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "SchemaEntry": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "migrations_sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "profile_id",
+        "schema_version",
+        "migrations_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "BackupManifest": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "backup_manifest"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "backup_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "application_id": {
+          "const": "site.djhx.memo"
+        },
+        "source_version": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "completeness": {
+          "enum": [
+            "complete",
+            "incomplete"
+          ]
+        },
+        "storage_format_version": {
+          "const": 1
+        },
+        "profiles_format_version": {
+          "const": 1
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SchemaEntry"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArchiveFile"
+          },
+          "maxItems": 100000,
+          "minItems": 3
+        },
+        "missing_attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissingAttachment"
+          },
+          "maxItems": 100000,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "backup_id",
+        "application_id",
+        "source_version",
+        "dataset_id",
+        "created_at",
+        "scope",
+        "completeness",
+        "storage_format_version",
+        "profiles_format_version",
+        "schemas",
+        "files",
+        "missing_attachments"
+      ],
+      "additionalProperties": false
+    },
+    "Action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "create_dataset"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "destination_capability": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "destination_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "open_dataset"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "source_capability": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "source_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "relocate_dataset"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "destination_capability": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "destination_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "relocate_root"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "root": {
+                  "enum": [
+                    "config",
+                    "state",
+                    "cache"
+                  ]
+                },
+                "destination_capability": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "root",
+                "destination_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "backup"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "destination_capability": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "include_preferences": {
+                  "type": "boolean"
+                },
+                "allow_incomplete": {
+                  "type": "boolean"
+                },
+                "encryption": {
+                  "enum": [
+                    "none",
+                    "age_passphrase"
+                  ]
+                },
+                "secret_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "destination_capability",
+                "include_preferences",
+                "allow_incomplete",
+                "encryption",
+                "secret_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "validate_backup"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "source_capability": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "secret_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "source_capability",
+                "secret_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "restore"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "validation_capability": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "destination_capability": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "include_preferences": {
+                  "type": "boolean"
+                },
+                "activate": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "validation_capability",
+                "destination_capability",
+                "include_preferences",
+                "activate"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "export_preferences"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "destination_capability": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "destination_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "import_preferences"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "source_capability": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "source_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "clear_cache"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "categories": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "updates",
+                      "thumbnails",
+                      "webview",
+                      "stale_temporary"
+                    ]
+                  },
+                  "maxItems": 4,
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "categories"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "backup_job_save"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "job": {
+                  "$ref": "#/$defs/BackupJob"
+                },
+                "target_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "secret_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "job",
+                "target_capability",
+                "secret_capability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "backup_job_delete"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "#/$defs/Uuid"
+                }
+              },
+              "required": [
+                "task_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "credentials_clear"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "enum": [
+                    "login",
+                    "backup_secret"
+                  ]
+                },
+                "profile_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "task_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "scope": {
+                  "enum": [
+                    "one",
+                    "all"
+                  ]
+                }
+              },
+              "required": [
+                "group",
+                "profile_id",
+                "task_id",
+                "scope"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "parameters"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ContextAnchor": {
+      "type": "object",
+      "properties": {
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selection_revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "locations_revision": {
+          "$ref": "#/$defs/U64"
+        }
+      },
+      "required": [
+        "context_id",
+        "dataset_id",
+        "selection_revision",
+        "locations_revision"
+      ],
+      "additionalProperties": false
+    },
+    "Transaction": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "transaction"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "operation_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "request_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextAnchor"
+        },
+        "intent": {
+          "$ref": "#/$defs/Action"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_generation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_generation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "enum": [
+            "prepared",
+            "validated",
+            "committed",
+            "reopened",
+            "retired",
+            "complete",
+            "failed",
+            "canceled",
+            "needs_recovery"
+          ]
+        },
+        "intent_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "snapshot_manifest_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "expected_locations_revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposed_locations": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Locations"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutputCommit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "operation_id",
+        "request_id",
+        "context",
+        "intent",
+        "source",
+        "destination",
+        "source_generation",
+        "target_generation",
+        "phase",
+        "intent_sha256",
+        "snapshot_manifest_sha256",
+        "created_at",
+        "updated_at",
+        "expected_locations_revision",
+        "proposed_locations",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "OperationRequest": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "document_type": {
+              "const": "operation_request"
+            },
+            "format_version": {
+              "const": 1
+            },
+            "command": {
+              "const": "prepare"
+            },
+            "request_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "context": {
+              "$ref": "#/$defs/ContextAnchor"
+            },
+            "intent": {
+              "$ref": "#/$defs/Action"
+            }
+          },
+          "required": [
+            "document_type",
+            "format_version",
+            "command",
+            "request_id",
+            "context",
+            "intent"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document_type": {
+              "const": "operation_request"
+            },
+            "format_version": {
+              "const": 1
+            },
+            "command": {
+              "const": "start"
+            },
+            "request_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "plan_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "confirmation_digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "document_type",
+            "format_version",
+            "command",
+            "request_id",
+            "plan_id",
+            "confirmation_digest"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document_type": {
+              "const": "operation_request"
+            },
+            "format_version": {
+              "const": 1
+            },
+            "command": {
+              "enum": [
+                "status",
+                "cancel"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/Uuid"
+            }
+          },
+          "required": [
+            "document_type",
+            "format_version",
+            "command",
+            "request_id",
+            "operation_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document_type": {
+              "const": "operation_request"
+            },
+            "format_version": {
+              "const": 1
+            },
+            "command": {
+              "const": "lookup"
+            },
+            "request_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "original_request_id": {
+              "$ref": "#/$defs/Uuid"
+            }
+          },
+          "required": [
+            "document_type",
+            "format_version",
+            "command",
+            "request_id",
+            "original_request_id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "OperationStatus": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "operation_status"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "operation_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "request_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "create_dataset",
+            "open_dataset",
+            "relocate_dataset",
+            "relocate_root",
+            "backup",
+            "validate_backup",
+            "restore",
+            "export_preferences",
+            "import_preferences",
+            "clear_cache",
+            "backup_job_save",
+            "backup_job_delete",
+            "credentials_clear"
+          ]
+        },
+        "phase": {
+          "enum": [
+            "queued",
+            "preparing",
+            "copying",
+            "validating",
+            "kdf",
+            "publishing",
+            "recovering",
+            "complete",
+            "failed",
+            "canceled",
+            "needs_recovery"
+          ]
+        },
+        "commit_state": {
+          "enum": [
+            "not_committed",
+            "committed",
+            "unknown"
+          ]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "cancelable": {
+          "type": "boolean"
+        },
+        "progress_seq": {
+          "$ref": "#/$defs/U64"
+        },
+        "bytes_done": {
+          "$ref": "#/$defs/U64"
+        },
+        "bytes_total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "dataset_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "backup_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "completeness": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "complete",
+                        "incomplete"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "output_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "report_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "validation_capability": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "dataset_id",
+                "backup_id",
+                "completeness",
+                "output_capability",
+                "report_capability",
+                "validation_capability"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "$ref": "#/$defs/ErrorCode"
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "message_key": {
+                  "type": "string",
+                  "maxLength": 80
+                }
+              },
+              "required": [
+                "code",
+                "retryable",
+                "message_key"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "operation_id",
+        "request_id",
+        "kind",
+        "phase",
+        "commit_state",
+        "cancel_requested",
+        "cancelable",
+        "progress_seq",
+        "bytes_done",
+        "bytes_total",
+        "result",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "Evidence": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "source_dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "source_profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "source_kind": {
+          "enum": [
+            "local",
+            "account",
+            "recovery"
+          ]
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "migrations_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "preserved_at": {
+          "$ref": "#/$defs/UtcTime"
+        }
+      },
+      "required": [
+        "sha256",
+        "source_dataset_id",
+        "source_profile_id",
+        "source_kind",
+        "schema_version",
+        "migrations_sha256",
+        "preserved_at"
+      ],
+      "additionalProperties": false
+    },
+    "Plan": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "plan"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "plan_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "request_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextAnchor"
+        },
+        "kind": {
+          "enum": [
+            "create_dataset",
+            "open_dataset",
+            "relocate_dataset",
+            "relocate_root",
+            "backup",
+            "validate_backup",
+            "restore",
+            "export_preferences",
+            "import_preferences",
+            "clear_cache",
+            "backup_job_save",
+            "backup_job_delete",
+            "credentials_clear"
+          ]
+        },
+        "confirmation_digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "estimated_input_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "estimated_temporary_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 32
+        },
+        "requires_confirmation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "plan_id",
+        "request_id",
+        "context",
+        "kind",
+        "confirmation_digest",
+        "expires_at",
+        "estimated_input_bytes",
+        "estimated_temporary_bytes",
+        "warnings",
+        "requires_confirmation"
+      ],
+      "additionalProperties": false
+    },
+    "ValidationReport": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "validation_report"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "backup_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completeness": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "not_applicable"
+          ]
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "profile_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "kind": {
+                "enum": [
+                  "local",
+                  "account",
+                  "recovery"
+                ]
+              },
+              "schema_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "profile_id",
+              "kind",
+              "schema_version"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 128
+        },
+        "file_count": {
+          "$ref": "#/$defs/U64"
+        },
+        "total_bytes": {
+          "$ref": "#/$defs/U64"
+        },
+        "missing_count": {
+          "$ref": "#/$defs/U64"
+        },
+        "missing_attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissingAttachment"
+          },
+          "maxItems": 10000
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "backup_id",
+        "dataset_id",
+        "completeness",
+        "profiles",
+        "file_count",
+        "total_bytes",
+        "missing_count",
+        "missing_attachments",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "ErrorEnvelope": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/ErrorCode"
+            },
+            "message_key": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "phase": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "commit_state": {
+              "enum": [
+                "not_committed",
+                "committed",
+                "unknown"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message_key",
+            "retryable",
+            "operation_id",
+            "phase",
+            "commit_state"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "LocationInfo": {
+      "type": "object",
+      "properties": {
+        "location": {
+          "$ref": "#/$defs/Location"
+        },
+        "source": {
+          "enum": [
+            "command_line",
+            "saved",
+            "platform_default",
+            "fixed_bootstrap"
+          ]
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "location",
+        "source",
+        "readable",
+        "writable",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "LocationCapability": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "location_capability"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "capability_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "role": {
+          "enum": [
+            "source_file",
+            "new_output_file",
+            "output_directory",
+            "data_root",
+            "config_root",
+            "state_root",
+            "cache_root",
+            "output_read",
+            "report_read",
+            "verified_archive"
+          ]
+        },
+        "display_name": {
+          "$ref": "#/$defs/Label"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "read": {
+              "type": "boolean"
+            },
+            "write": {
+              "type": "boolean"
+            },
+            "create": {
+              "type": "boolean"
+            },
+            "delete": {
+              "type": "boolean"
+            },
+            "rename": {
+              "type": "boolean"
+            },
+            "persistent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "read",
+            "write",
+            "create",
+            "delete",
+            "rename",
+            "persistent"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "capability_id",
+        "role",
+        "display_name",
+        "expires_at",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "Overview": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "overview"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "locations_revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "selection_revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "roots": {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/LocationInfo"
+            },
+            "config": {
+              "$ref": "#/$defs/LocationInfo"
+            },
+            "state": {
+              "$ref": "#/$defs/LocationInfo"
+            },
+            "cache": {
+              "$ref": "#/$defs/LocationInfo"
+            },
+            "bootstrap": {
+              "$ref": "#/$defs/LocationInfo"
+            }
+          },
+          "required": [
+            "data",
+            "config",
+            "state",
+            "cache",
+            "bootstrap"
+          ],
+          "additionalProperties": false
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dataset_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "location": {
+                "$ref": "#/$defs/NativeLocation"
+              },
+              "location_generation": {
+                "$ref": "#/$defs/U64"
+              },
+              "trust": {
+                "enum": [
+                  "active",
+                  "retired",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "dataset_id",
+              "location",
+              "location_generation",
+              "trust"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 16
+        },
+        "credentials": {
+          "type": "object",
+          "properties": {
+            "service": {
+              "enum": [
+                "windows_credential_manager",
+                "secret_service",
+                "android_keystore",
+                "memory_only"
+              ]
+            },
+            "persistent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "service",
+            "persistent"
+          ],
+          "additionalProperties": false
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "dataset_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "last_success_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UtcTime"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "next_due_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UtcTime"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "task_id",
+              "dataset_id",
+              "enabled",
+              "last_success_at",
+              "next_due_at"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32
+        },
+        "update_security": {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "enum": [
+                "uninitialized",
+                "ready",
+                "failed"
+              ]
+            },
+            "sequence": {
+              "$ref": "#/$defs/U64"
+            },
+            "digest": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "phase",
+            "sequence",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "datasets_total": {
+          "$ref": "#/$defs/U64"
+        },
+        "datasets_next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "locations_revision",
+        "selection_revision",
+        "dataset_id",
+        "profile_id",
+        "roots",
+        "datasets",
+        "credentials",
+        "jobs",
+        "update_security",
+        "datasets_total",
+        "datasets_next_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "ErrorCode": {
+      "enum": [
+        "STORAGE_FORMAT_INVALID",
+        "STORAGE_VERSION_UNSUPPORTED",
+        "STORAGE_LIMIT_EXCEEDED",
+        "STORAGE_KDF_LIMIT",
+        "STORAGE_RECORD_LIMIT",
+        "STORAGE_PATH_UNSAFE",
+        "STORAGE_OWNERSHIP_MISMATCH",
+        "STORAGE_UNTRUSTED_COPY",
+        "STORAGE_PERMISSION_DENIED",
+        "STORAGE_TARGET_UNAVAILABLE",
+        "STORAGE_NO_SPACE",
+        "STORAGE_TARGET_EXISTS",
+        "STORAGE_CAPABILITY_EXPIRED",
+        "STORAGE_PLAN_EXPIRED",
+        "STORAGE_CONTEXT_CHANGED",
+        "STORAGE_REQUEST_REUSED",
+        "STORAGE_BUSY",
+        "STORAGE_CANCELED",
+        "STORAGE_RESULT_UNKNOWN",
+        "STORAGE_RECOVERY_REQUIRED",
+        "STORAGE_INCOMPLETE",
+        "STORAGE_CORRUPT_ARCHIVE",
+        "STORAGE_SCHEMA_UNSUPPORTED",
+        "STORAGE_SECRET_REQUIRED",
+        "STORAGE_AUTH_FAILED",
+        "STORAGE_POLICY_UNSUPPORTED",
+        "STORAGE_TIMEOUT",
+        "UPDATE_STORAGE"
+      ]
+    },
+    "SuccessEnvelope": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Plan"
+            },
+            {
+              "$ref": "#/$defs/OperationStatus"
+            },
+            {
+              "$ref": "#/$defs/ValidationReport"
+            },
+            {
+              "$ref": "#/$defs/Overview"
+            },
+            {
+              "$ref": "#/$defs/LocationCapability"
+            },
+            {
+              "$ref": "#/$defs/SecretCapability"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "OutputCommit": {
+      "type": "object",
+      "properties": {
+        "backup_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dataset_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/Location"
+        },
+        "provider_identity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/U64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archive_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completeness": {
+          "anyOf": [
+            {
+              "enum": [
+                "complete",
+                "incomplete"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "enum": [
+            "created",
+            "writing",
+            "verified",
+            "published",
+            "ledger_recorded"
+          ]
+        }
+      },
+      "required": [
+        "backup_id",
+        "task_id",
+        "dataset_id",
+        "target",
+        "provider_identity",
+        "size_bytes",
+        "archive_sha256",
+        "manifest_sha256",
+        "completeness",
+        "phase"
+      ],
+      "additionalProperties": false
+    },
+    "OperationReceipt": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "operation_receipt"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "plan_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "confirmation_digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "intent_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "status": {
+          "$ref": "#/$defs/OperationStatus"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutputCommit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "report_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^reports/[0-9a-f-]{36}\\.json$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verified_artifact": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "relative_path": {
+                  "type": "string",
+                  "pattern": "^verified/[0-9a-f-]{36}/archive\\.zip$"
+                },
+                "zip_sha256": {
+                  "$ref": "#/$defs/Sha256"
+                },
+                "manifest_sha256": {
+                  "$ref": "#/$defs/Sha256"
+                },
+                "size_bytes": {
+                  "$ref": "#/$defs/U64"
+                },
+                "expires_at": {
+                  "$ref": "#/$defs/UtcTime"
+                }
+              },
+              "required": [
+                "relative_path",
+                "zip_sha256",
+                "manifest_sha256",
+                "size_bytes",
+                "expires_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcTime"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/UtcTime"
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "plan_id",
+        "confirmation_digest",
+        "intent_sha256",
+        "status",
+        "output",
+        "report_path",
+        "verified_artifact",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "UpdateState": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "update_state"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/U64"
+        },
+        "accepted_sequence": {
+          "$ref": "#/$defs/U64"
+        },
+        "accepted_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_checked_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UtcTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deferred_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempted_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "installer": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "enum": [
+                    "windows",
+                    "android"
+                  ]
+                },
+                "phase": {
+                  "enum": [
+                    "prepared",
+                    "handoff",
+                    "pending_user_action",
+                    "completed",
+                    "failed",
+                    "unknown"
+                  ]
+                },
+                "package_version": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "package_sha256": {
+                  "$ref": "#/$defs/Sha256"
+                },
+                "package_size_bytes": {
+                  "$ref": "#/$defs/U64"
+                },
+                "cache_relative_path": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "android_session_id": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "android_version_code": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/U64"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "compat_uri": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/SafLocation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "callback_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Uuid"
+                  },
+                  "maxItems": 128,
+                  "uniqueItems": true
+                },
+                "updated_at": {
+                  "$ref": "#/$defs/UtcTime"
+                }
+              },
+              "required": [
+                "platform",
+                "phase",
+                "package_version",
+                "package_sha256",
+                "package_size_bytes",
+                "cache_relative_path",
+                "android_session_id",
+                "android_version_code",
+                "compat_uri",
+                "callback_ids",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "context_id",
+        "revision",
+        "accepted_sequence",
+        "accepted_digest",
+        "last_checked_at",
+        "deferred_version",
+        "attempted_version",
+        "installer"
+      ],
+      "additionalProperties": false
+    },
+    "SecretCapability": {
+      "type": "object",
+      "properties": {
+        "document_type": {
+          "const": "secret_capability"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "capability_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "purpose": {
+          "enum": [
+            "backup",
+            "validate_backup",
+            "backup_job_save"
+          ]
+        },
+        "expires_at": {
+          "$ref": "#/$defs/UtcTime"
+        }
+      },
+      "required": [
+        "document_type",
+        "format_version",
+        "capability_id",
+        "purpose",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

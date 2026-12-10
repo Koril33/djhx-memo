@@ -1,5 +1,6 @@
 # 错误码与恢复行为
 
+> 0.3.0 待实施的特权存储桥接、成功/失败信封及 STORAGE_* 稳定错误以[存储 API](client-storage-api.md)和[S0 格式](client-storage-s0.md)为准，不复用普通笔记 action 取得本机文件权限。
 HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},"request_id":"..."}`。message 供展示，可本地化，不参与程序分支。错误不得含正文或凭据。Push 内部错误使用同样的 code/retryable，但位于对应结果项，HTTP 仍可为 200。
 
 | code | HTTP（外层） | 自动重试 | 客户端行为 |
