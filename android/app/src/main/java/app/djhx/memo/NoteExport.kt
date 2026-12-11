@@ -11,11 +11,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import uniffi.djhx_memo_core.LocalExportJob
 import uniffi.djhx_memo_core.markdownExportFilename
 import java.util.UUID
 
-internal data class ImageExportConfirmation(val request: org.json.JSONObject, val missing: Int, val overBudget: Boolean)
+internal data class ImageExportConfirmation(val request: JSONObject, val missing: Int, val overBudget: Boolean)
 
 internal data class NoteExportSnapshot(
     val id: String,
@@ -105,6 +106,36 @@ internal class NoteExportCoordinator(
     val session = NoteExportSession()
     var writing by mutableStateOf(false)
         private set
+
+    var imageConfirmation by mutableStateOf<ImageExportConfirmation?>(null)
+        private set
+    private var pendingExport: JSONObject? = null
+    val active: Boolean get() = session.active || writing || imageConfirmation != null
+
+    fun rememberExportData(data: JSONObject) {
+        pendingExport = data
+    }
+
+    fun takeExportData(): JSONObject? = pendingExport.also { pendingExport = null }
+
+    fun takeImageConfirmation(): ImageExportConfirmation? = imageConfirmation.also { imageConfirmation = null }
+
+    suspend fun prepareNative(native: CoreGateway, request: JSONObject) {
+        val result = native.prepareImageExport(request)
+        val job = result.job
+        if (job == null) {
+            imageConfirmation = ImageExportConfirmation(request, result.missing.size, result.overBudget)
+        } else {
+            session.beginNative(result.filename, result.zip, job)
+        }
+    }
+
+    suspend fun prepareTextOnly(native: CoreGateway, confirmation: ImageExportConfirmation) {
+        val result = native.prepareImageExport(confirmation.request.put("text_only", true))
+        val job = result.job ?: throw CoreFailure("EXPORT_FAILED", "")
+        session.beginNative(result.filename, result.zip, job)
+    }
+
     fun complete(id: String, uri: Uri?) {
         val snapshot = session.take(id)
         if (uri == null) {

@@ -44,14 +44,15 @@ private fun planLineEnter(line: String): LineEdit? {
     var indent = 0
     while (indent < line.length && line[indent] == ' ') indent++
     // 四空格即顶层缩进代码块；Tab 混排缩进无法可靠判定，均不续写。
-    if (indent > 3) return null
-    if (indent < line.length && line[indent] == '\t') return null
+    if (indent > 3 || line.getOrNull(indent) == '\t') return null
     // 主题分隔线（3 个以上相同 - * _，允许空格分隔）不作为列表项。
     if (isThematicBreak(line.substring(indent))) return null
-    val marker = if (indent < line.length) line[indent] else '\u0000'
-    if (marker == '-' || marker == '+' || marker == '*') return planUnordered(line, indent, marker)
-    if (isAsciiDigit(marker)) return planOrdered(line, indent)
-    return null
+    val marker = line.getOrNull(indent) ?: return null
+    return when {
+        marker in "-+*" -> planUnordered(line, indent, marker)
+        isAsciiDigit(marker) -> planOrdered(line, indent)
+        else -> null
+    }
 }
 
 private fun planUnordered(line: String, indent: Int, marker: Char): LineEdit? {
@@ -67,12 +68,10 @@ private fun planUnordered(line: String, indent: Int, marker: Char): LineEdit? {
 private fun planOrdered(line: String, indent: Int): LineEdit? {
     var end = indent
     while (end < line.length && isAsciiDigit(line[end])) end++
-    val digits = line.substring(indent, end)
-    if (digits.isEmpty() || digits.length > 9) return null
-    if (end >= line.length || line[end] != '.') return null
+    if (end - indent !in 1..9 || line.getOrNull(end) != '.') return null
     val paddingStart = end + 1
     if (paddingStart >= line.length || !isMarkerPadding(line[paddingStart])) return null
-    val number = digits.toLongOrNull() ?: return null
+    val number = line.substring(indent, end).toLong()
     val content = contentAfterPadding(line, paddingStart)
     if (content.isEmpty()) return LineEdit(indent, line.length, "", indent)
     val next = number + 1
@@ -144,7 +143,10 @@ private fun fenceMarker(line: String): FenceMarker? {
     val c = line[i]
     if (c != '`' && c != '~') return null
     var run = 0
-    while (i < line.length && line[i] == c) { run++; i++ }
+    while (i < line.length && line[i] == c) {
+        run++
+        i++
+    }
     if (run < 3) return null
     val rest = line.substring(i)
     val hasInfo = rest.any { !it.isWhitespace() }

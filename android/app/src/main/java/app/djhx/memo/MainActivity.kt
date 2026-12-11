@@ -1097,7 +1097,7 @@ private fun SearchResultItem(hit: JSONObject, source: String?, onClick: () -> Un
 }
 
 private fun segmentsToAnnotated(segments: JSONArray, highlightStyle: SpanStyle): AnnotatedString = buildAnnotatedString {
-    (0 until segments.length()).forEach { index ->
+    for (index in 0 until segments.length()) {
         val segment = segments.getJSONObject(index)
         val text = segment.getString("text")
         if (segment.optBoolean("hit")) {

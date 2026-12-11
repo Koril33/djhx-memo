@@ -176,7 +176,8 @@ internal fun SourceEditor(
                             override fun finishComposingText(): Boolean = super.finishComposingText().also { composing() }
                             override fun commitText(value: CharSequence?, newCursorPosition: Int): Boolean {
                                 // 软键盘提交单个换行且非组合态时执行续写；候选确认等其它文本走原生路径。
-                                if (value != null && value.length == 1 && value[0] == '\n' && handleListEnter()) {
+                                val newline = value != null && value.length == 1 && value[0] == '\n'
+                                if (newline && handleListEnter()) {
                                     return true
                                 }
                                 return super.commitText(value, newCursorPosition).also { composing() }

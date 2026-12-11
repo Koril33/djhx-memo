@@ -47,11 +47,10 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
     )?.objects().orEmpty().any { it.optString("kind") == "account" }
     val needsAuth = isAccount && model.state.optJSONObject("sync")?.optString("state") == "auth_required"
     val local = profile?.optString("kind") == "local"
-    val imageUsage = if (tab == "spaces" && profileId != null && (
-            local || isAccount && !needsAuth &&
-                model.state.optJSONObject("attachments")?.optBoolean("insert") == true
-            )
-    ) {
+    val accountCanInsertImages = isAccount && !needsAuth &&
+        model.state.optJSONObject("attachments")?.optBoolean("insert") == true
+    val canShowImageUsage = local || accountCanInsertImages
+    val imageUsage = if (tab == "spaces" && profileId != null && canShowImageUsage) {
         rememberImageUsagePanel(model, profileId, local)
     } else {
         null
