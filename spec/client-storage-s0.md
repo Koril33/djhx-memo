@@ -171,7 +171,7 @@ Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF
 
 默认 memo 和 GitHub 沿既有来源；custom 只接受用户在可信设置中选择的 HTTPS 基址：无 userinfo、query、fragment，使用 IDNA 规范主机和有效端口，路径由标准 URL 库拼接固定 `v<version>/<产品文件名>`。拒绝 `.`/`..`、编码分隔符、控制字符与 scheme-relative URL；不从目录的任意字段拼接目标路径。镜像请求不发账号 token/cookie，不复用账号 HTTP 客户端，不跟随镜像重定向。
 
-签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。Linux 保留浏览器下载和系统安装。使用自定义镜像时，用户可发起签名目录核验，取统一发行的已签名版本号拼接该版本的 DEB 地址。目录的 Windows 条目不提供 DEB 摘要，Linux 也不在应用内下载、核验或安装 DEB。
+签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。0.3.0–0.3.1 的 Linux 浏览器适配器在使用自定义镜像时，取已签名的统一发行版本号拼接 DEB 地址。该目录的 Windows 条目只绑定 Windows 制品。0.3.2 的受支持 DEB 使用独立签名目标绑定 Linux 包摘要和大小，其余镜像路径约束继续适用。见 [Linux DEB 更新](linux-deb-updates.md)。
 
 ## 9. 声明式验证与实施边界
 

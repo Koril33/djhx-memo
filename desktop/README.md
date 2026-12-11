@@ -77,4 +77,4 @@ Windows 安装器使用 `src-tauri/windows/installer.nsi`，基于已锁定版�
 
 设置→编辑器：Markdown格式检查默认关闭，只给提示；对照同步滚动默认开，工具栏可随时关闭。检查在随包Worker运行，750ms停输调度、2秒超时、最多200条；超过128KiB暂停实时检查，可检查一次，正文上限仍为1MiB。关闭时不启动引擎，不读取`.markdownlint*`或重写正文。新增依赖/许可见[ADR0021](../docs/adr/0021-desktop-markdownlint.md)。
 
-软件更新中的memo/GitHub选择仅改变安装包路径，签名目录仍用memo；Linux只打开系统浏览器下载最新DEB。旧客户端仍使用GitHub更新一次，主源正式启用需要独立部署，见[运行手册](../docs/download-mirror-deployment.md)。
+更新设置中的官网、GitHub 或自定义镜像决定安装包下载地址，签名目录由官网提供。Linux 0.3.1 及更早版本通过浏览器下载 DEB 并手动安装。0.3.2 的 Ubuntu 24.04 amd64 正式 DEB 支持检查、核验、另存以及系统授权安装。其他环境使用更新页提供的浏览器入口。见 [DEB 更新契约](../spec/linux-deb-updates.md)和[下载源运行手册](../docs/download-mirror-deployment.md)。

@@ -1,30 +1,28 @@
 # 客户端使用说明
 
-三端 0.2.2 正式安装包已公开，实际发行/升级结果见[0.2.2记录](releases/0.2.2-validation.md)与[生产部署](releases/0.2.2-deployment.md)；物理 arm64 Android、完整系统/输入法矩阵仍待完成，连续 7 天日常试用已由维护者确认完成。
-
 ## 安装客户端
 
-主下载源为[官网](https://memo.djhx.site/)，[GitHub Release](https://github.com/Koril33/djhx-memo/releases/tag/v0.2.2)为备用，下载前先核对同页 SHA256SUMS；三端更新页可切换主/备用安装包来源。编译机的 dist 位置属于本机发行配置，安装包不提交 Git。
+从[官网](https://memo.djhx.site/)或 [GitHub 最新正式发行](https://github.com/Koril33/djhx-memo/releases/latest)选择本机安装包，用同一发行的 `SHA256SUMS` 核对文件。已公开版本和各平台实际升级结果见[发行记录](releases/)。
 
-| 系统 | 文件 | 安装方式 |
+| 系统 | 安装包 | 首次安装 |
 |---|---|---|
-| Windows x64 | [djhx-memo-0.2.2-windows-x64-setup.exe](https://github.com/Koril33/djhx-memo/releases/download/v0.2.2/djhx-memo-0.2.2-windows-x64-setup.exe) | 运行安装程序，默认当前用户安装；依赖 WebView2，缺失时配置为运行随包引导程序下载 |
-| Linux amd64 | [djhx-memo-0.2.2-linux-amd64.deb](https://github.com/Koril33/djhx-memo/releases/download/v0.2.2/djhx-memo-0.2.2-linux-amd64.deb) | 在下载目录运行下面的 apt 命令，安装 WebKit/AppIndicator 运行依赖 |
-| Android | [djhx-memo-0.2.2-android.apk](https://github.com/Koril33/djhx-memo/releases/download/v0.2.2/djhx-memo-0.2.2-android.apk) | 将 APK 复制到设备并安装；包含 arm64-v8a 与 x86_64，Android 10+ |
+| Windows x64 | Windows 安装程序（.exe） | 默认按当前用户安装。缺少 WebView2 时，安装程序会启动运行时下载。 |
+| Linux amd64 | Debian 软件包（.deb） | 在下载目录用 APT 安装本地文件。GNOME 托盘需 AppIndicator 支持。 |
+| Android 10+ | Android 安装包（.apk） | 在设备上打开安装包，支持 arm64-v8a 与 x86_64。继续使用同一应用签名即可覆盖安装。 |
+
+在 Linux 下载目录执行下列命令，把示例中的文件名换成实际下载的 DEB。相对路径开头保留 `./`。
 
 ```sh
-sudo apt install --reinstall ./djhx-memo-0.2.2-linux-amd64.deb
+sudo apt install ./djhx-memo-VERSION-linux-amd64.deb
 ```
 
-Windows 包尚无代码签名证书；版本和文件来源以本机校验值为准。Linux GNOME 的托盘需要 AppIndicator 支持；无法确认托盘可用时，客户端采用普通窗口模式并说明关闭后退出。
+要重装同一版本，可给 APT 加上 `--reinstall`。既有 0.2.2 安装与升级记录见[当时的验证](releases/0.2.2-validation.md)及[生产部署](releases/0.2.2-deployment.md)。
 
-本次为0.2.2客户端：桌面可选 markdownlint（默认关闭）、对照按内容双向同步滚动（默认开启），Android 不做 lint；Linux 提供最新 DEB 浏览器入口，仍手动安装。保留中英文名称、单篇 Markdown 导出、0.1.8 界面整理、回收站单条彻底删除、托盘左右键、列表折叠、离线代码高亮及0.1.6列表/导入功能。账号同步使用协议 2，服务端和各客户端必须配套升级；0.1.3 及更早客户端不能继续同步。Linux 使用上述 `--reinstall` 也可覆盖同版本预览包。桌面安装完成后从托盘退出旧进程再重新打开；Android 沿用同一签名直接覆盖安装，保留既有数据。
-
-安装包也可从[GitHub Release v0.2.2](https://github.com/Koril33/djhx-memo/releases/tag/v0.2.2)下载，并用同页SHA256SUMS核对。
+Ubuntu 24.04 amd64 从 0.3.1 升到 0.3.2 时先手动安装。之后打开「设置 → 软件更新」检查新版，下载完成后点击「保存并安装」。在系统对话框中授权，安装完毕按提示关闭并重开。其他 Linux 环境继续使用系统包管理器和浏览器下载入口。[Linux DEB 更新](../spec/linux-deb-updates.md)
 
 ## 新界面入口
 
-桌面左侧窄导航提供新建、笔记、回收站和设置；列表顶部“更多”提供当前空间导出与账号，编辑区“更多”提供当前笔记操作。底栏状态点击后分别显示本地保存与云同步详情，可主动同步。
+桌面左侧窄导航提供新建、笔记、回收站和设置；列表顶部“更多”提供当前空间导出与账号，编辑区“更多”提供当前笔记操作。底栏状态点击后分别显示本地保存与云同步详情，可主动同步。在 Windows 与 Linux 上，从加号、Ctrl+N、欢迎页或托盘新建笔记后直接在正文输入。先前打开的笔记也沿用这次切换后的编辑模式。
 
 移动端右下角加号新建，顶部更多菜单进入回收站、当前空间导出和设置；编辑时使用返回、预览与更多操作。顶部空间短名或状态图标可打开相应空间/状态详情，设置分为显示、空间、设备和数据。
 
