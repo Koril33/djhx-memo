@@ -160,6 +160,9 @@ private fun summary(
         item.path?.let(::add)
         add(context.getString(scope) + " · " + size)
     }
-    if (grants.isEmpty()) add(context.getString(R.string.storage_grant_unset))
-    else addAll(grants.map(Uri::toString))
+    if (grants.isEmpty()) {
+        add(context.getString(R.string.storage_grant_unset))
+    } else {
+        addAll(grants.map(Uri::toString))
+    }
 }.joinToString("\n")

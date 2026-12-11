@@ -80,7 +80,14 @@ class CoreGateway(context: Context) : CoreBridge {
         password: String?,
         cancel: uniffi.djhx_memo_core.BackupCancellation,
     ): String = withContext(Dispatchers.IO) {
-        core.writeNativeBackup(preferences, staging.absolutePath, archive.absolutePath, allowIncomplete, password, cancel)
+        core.writeNativeBackup(
+            preferences,
+            staging.absolutePath,
+            archive.absolutePath,
+            allowIncomplete,
+            password,
+            cancel
+        )
     }
 
     internal fun runScheduledBackup(

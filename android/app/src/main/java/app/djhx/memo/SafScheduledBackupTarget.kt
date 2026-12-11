@@ -100,11 +100,13 @@ internal class SafScheduledBackupTarget(
     }
 
     private fun authorizedIdentity(uri: Uri, name: String): String? {
-        if (!active() || !verifyPersistentBackupTarget(context, tree) ||
-            uri.scheme != "content" || uri.authority != tree.authority ||
-            DocumentsContract.getTreeDocumentId(uri) != DocumentsContract.getTreeDocumentId(tree) ||
-            !DocumentsContract.isChildDocument(resolver, directory, uri)
-        ) return null
+        if (!active() || !verifyPersistentBackupTarget(context, tree)) return null
+        if (uri.scheme != "content" || uri.authority != tree.authority ||
+            DocumentsContract.getTreeDocumentId(uri) != DocumentsContract.getTreeDocumentId(tree)
+        ) {
+            return null
+        }
+        if (!DocumentsContract.isChildDocument(resolver, directory, uri)) return null
         val id = DocumentsContract.getDocumentId(uri)
         val observed = resolver.query(
             uri,

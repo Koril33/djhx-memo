@@ -345,7 +345,12 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                         }
                         "data" -> {
                             item {
-                                LocalBackupFiles.current?.let { BackupControls(it, !model.busy && model.bootstrap == null) }
+                                LocalBackupFiles.current?.let {
+                                    BackupControls(
+                                        it,
+                                        !model.busy && model.bootstrap == null
+                                    )
+                                }
                             }
                             item {
                                 LocalBackupSchedule.current?.let { scheduler ->

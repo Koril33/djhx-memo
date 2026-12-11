@@ -175,8 +175,11 @@ class AppUpdates internal constructor(
         scope.launch {
             try {
                 status = updateState {
-                    if (customBaseUrl == null) service.setDownloadSource(source)
-                    else service.setCustomDownloadBase(customBaseUrl)
+                    if (customBaseUrl == null) {
+                        service.setDownloadSource(source)
+                    } else {
+                        service.setCustomDownloadBase(customBaseUrl)
+                    }
                 }
             } finally { preferencesPending = false }
         }
@@ -184,7 +187,8 @@ class AppUpdates internal constructor(
 
     /** Saves an APK through the caller's new SAF document without starting installation. */
     internal suspend fun saveVerifiedPackage(uri: Uri) {
-        if (uri.scheme != "content" || installing || recoveryRequired || operationPending) {
+        if (uri.scheme != "content") updateFailure("UPDATE_STORAGE")
+        if (installing || recoveryRequired || operationPending) {
             updateFailure("UPDATE_BUSY")
         }
         val release = status.optJSONObject("candidate") ?: updateFailure("UPDATE_PACKAGE")

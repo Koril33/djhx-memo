@@ -29,21 +29,6 @@ fun UpdateSettings(model: MemoModel) {
         }
     }
     val state = updates.status
-    val exportScope = rememberCoroutineScope()
-    val exportPackage = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive"),
-    ) { uri ->
-        if (uri != null) exportScope.launch {
-            try {
-                updates.saveVerifiedPackage(uri)
-                model.reportText(R.string.update_package_exported)
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                model.reportText(R.string.update_package_export_failed)
-            }
-        }
-    }
     val candidate = state.optJSONObject("candidate")
     val phase = state.optString("phase")
     val working = updates.operationPending || updates.installing || updates.preferencesPending || updates.recoveryRequired ||
@@ -67,11 +52,7 @@ fun UpdateSettings(model: MemoModel) {
             }
         }
         UpdateSourcePreference(updates, working)
-        if (state.optBoolean("package_verified") && !working) {
-            TextButton(onClick = { exportPackage.launch("djhx-memo-update.apk") }) {
-                Text(stringResource(R.string.update_package_export))
-            }
-        }
+        VerifiedUpdateExport(updates, model, !working)
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = if (phase == "up_to_date") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
@@ -322,4 +303,29 @@ internal fun updateError(code: String): Int = when (code) {
     "UPDATE_SAVE" -> R.string.update_save
     "UPDATE_STORAGE" -> R.string.update_storage
     else -> R.string.update_failed
+}
+
+@Composable
+private fun VerifiedUpdateExport(updates: AppUpdates, model: MemoModel, enabled: Boolean) {
+    val exportScope = rememberCoroutineScope()
+    val exportPackage = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive"),
+    ) { uri ->
+        if (uri != null) {
+            exportScope.launch {
+                try {
+                    updates.saveVerifiedPackage(uri)
+                    model.reportText(R.string.update_package_exported)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    model.reportText(R.string.update_package_export_failed)
+                }
+            }
+        }
+    }
+    if (!updates.status.optBoolean("package_verified")) return
+    TextButton(onClick = { exportPackage.launch("djhx-memo-update.apk") }, enabled = enabled) {
+        Text(stringResource(R.string.update_package_export))
+    }
 }

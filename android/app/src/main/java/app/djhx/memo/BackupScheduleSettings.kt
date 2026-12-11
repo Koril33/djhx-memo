@@ -66,7 +66,8 @@ internal class BackupScheduleSettings(
             activity.getString(R.string.backup_schedule_due, job.nullableString("next_due_at") ?: "—"),
             activity.getString(R.string.backup_schedule_success, job.nullableString("last_success_at") ?: "—"),
         )
-        return (rows + if (view.status != 0) listOf(activity.getString(view.status)) else emptyList()).joinToString("\n")
+        val status = if (view.status != 0) listOf(activity.getString(view.status)) else emptyList()
+        return (rows + status).joinToString("\n")
     }
 
     private fun choose(view: ScheduleView) {

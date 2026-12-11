@@ -69,7 +69,14 @@ class MainActivity : ComponentActivity() {
     private val backupFiles = BackupFiles(
         this,
         { model.flush() },
-        { id, revision -> model.activateDataset { (application as MemoApplication).gateway.activateDataset(id, revision) } },
+        { id, revision ->
+            model.activateDataset {
+                (application as MemoApplication).gateway.activateDataset(
+                    id,
+                    revision
+                )
+            }
+        },
         { model.reportText(it) },
     )
     override fun onCreate(savedInstanceState: Bundle?) {

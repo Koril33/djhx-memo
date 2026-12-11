@@ -164,8 +164,11 @@ internal class BackupScheduler(private val app: MemoApplication) {
 
     suspend fun runDue() = native().use { schedule ->
         val pending = schedule.pendingOutput()?.let(::JSONObject)?.getJSONObject("output")?.getString("task_id")
-        val job = if (pending == null) JSONArray(schedule.due()).objects().firstOrNull()
-            else JSONArray(schedule.jobs()).objects().firstOrNull { it.getString("task_id") == pending }
+        val job = if (pending == null) {
+            JSONArray(schedule.due()).objects().firstOrNull()
+        } else {
+            JSONArray(schedule.jobs()).objects().firstOrNull { it.getString("task_id") == pending }
+        }
         if (job == null) return@use
         val storedStatus = grants.getString(statusKey(job.getString("task_id")), null)
         // Preserve the exact pending receipt for recovery. Without a receipt,
@@ -222,7 +225,12 @@ internal class BackupScheduler(private val app: MemoApplication) {
         coroutine.ensureActive()
         return BackupCancellation().use { cancellation ->
             val authority = ScheduledAuthority(
-                task, grant.directory.toString(), grant.secretRef, secret, staging.absolutePath, bound.toULong(),
+                task,
+                grant.directory.toString(),
+                grant.secretRef,
+                secret,
+                staging.absolutePath,
+                bound.toULong(),
             )
             SafScheduledBackupTarget(app, uri, staging) {
                 if (!coroutine.isActive) cancellation.request()

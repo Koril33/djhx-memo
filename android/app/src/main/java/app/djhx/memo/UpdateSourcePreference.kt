@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,7 +43,10 @@ internal fun UpdateSourcePreference(updates: AppUpdates, working: Boolean) {
             confirmButton = {
                 TextButton(
                     enabled = canChooseSource && url.isNotBlank(),
-                    onClick = { updates.changeSource("custom", url.trim()); mirrorBase = null },
+                    onClick = {
+                        updates.changeSource("custom", url.trim())
+                        mirrorBase = null
+                    },
                 ) { Text(stringResource(R.string.update_mirror_save)) }
             },
             dismissButton = {
@@ -96,10 +99,26 @@ internal fun UpdateSourcePreference(updates: AppUpdates, working: Boolean) {
                 Text(stringResource(label, it), style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text(stringResource(if (state.optBoolean("catalog_verified")) R.string.update_catalog_verified
-            else R.string.update_catalog_unverified), style = MaterialTheme.typography.bodySmall)
-        Text(stringResource(if (state.optBoolean("package_verified")) R.string.update_package_verified
-            else R.string.update_package_unverified), style = MaterialTheme.typography.bodySmall)
+        Text(
+            stringResource(
+                if (state.optBoolean("catalog_verified")) {
+                    R.string.update_catalog_verified
+                } else {
+                    R.string.update_catalog_unverified
+                }
+            ),
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            stringResource(
+                if (state.optBoolean("package_verified")) {
+                    R.string.update_package_verified
+                } else {
+                    R.string.update_package_unverified
+                }
+            ),
+            style = MaterialTheme.typography.bodySmall
+        )
         TextButton(onClick = updates::openReleasePage) { Text(stringResource(R.string.update_release_page)) }
     }
 }

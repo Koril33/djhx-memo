@@ -65,38 +65,59 @@ class NativeBackupContractTest {
         lateinit var original: String
         lateinit var restored: String
         lateinit var saved: String
+        val cancel = BackupCancellation()
         try {
-            BackupCancellation().use { cancel ->
-                open().use { app ->
-                    original = nativeDatasetChoices(paths, context.packageName).single().datasetId
-                    val created = JSONObject(app.invoke(JSONObject().put("action", "create")
-                        .put("content", fixture).put("request_id", UUID.randomUUID().toString()).toString()))
-                    assertTrue(created.getBoolean("ok"))
-                    saved = created.getJSONObject("data").getString("id")
-                    val backupId = app.writeNativeBackup(null, work.absolutePath, archive.absolutePath, false, fixturePassphrase, cancel)
-                    verifyNativeBackup(archive.absolutePath, work.absolutePath, fixturePassphrase, cancel).use { verified ->
-                        assertEquals(backupId, JSONObject(verified.reportJson()).getString("backup_id"))
-                        archive.writeText("changed external source")
-                        val target = RestoreDestination(
-                            paths, context.packageName, root.resolve("datasets").absolutePath,
-                            nativeLocationsRevision(paths, context.packageName), false, false, false,
-                        )
-                        restored = app.restoreNativeBackup(verified, target, cancel)
-                    }
-                    assertNotEquals(original, restored)
-                    val registered = nativeDatasetChoices(paths, context.packageName)
-                    assertEquals(original, registered.single { it.active }.datasetId)
-                    assertTrue(registered.any { it.datasetId == restored && !it.active })
-                    app.activateSavedDataset(paths, context.packageName,
-                        nativeLocationsRevision(paths, context.packageName), restored, false)
+            open().use { app ->
+                original = nativeDatasetChoices(paths, context.packageName).single().datasetId
+                val created = JSONObject(
+                    app.invoke(
+                        JSONObject().put("action", "create")
+                            .put("content", fixture).put("request_id", UUID.randomUUID().toString()).toString()
+                    )
+                )
+                assertTrue(created.getBoolean("ok"))
+                saved = created.getJSONObject("data").getString("id")
+                val backupId = app.writeNativeBackup(
+                    null,
+                    work.absolutePath,
+                    archive.absolutePath,
+                    false,
+                    fixturePassphrase,
+                    cancel
+                )
+                verifyNativeBackup(archive.absolutePath, work.absolutePath, fixturePassphrase, cancel).use { verified ->
+                    assertEquals(backupId, JSONObject(verified.reportJson()).getString("backup_id"))
+                    archive.writeText("changed external source")
+                    val target = RestoreDestination(
+                        paths,
+                        context.packageName,
+                        root.resolve("datasets").absolutePath,
+                        nativeLocationsRevision(paths, context.packageName),
+                        false,
+                        false,
+                        false,
+                    )
+                    restored = app.restoreNativeBackup(verified, target, cancel)
                 }
-                open().use { app ->
-                    assertEquals(restored, nativeDatasetChoices(paths, context.packageName).single { it.active }.datasetId)
-                    val note = JSONObject(app.invoke(JSONObject().put("action", "get").put("id", saved).toString()))
-                    assertEquals(fixture, note.getJSONObject("data").getString("content"))
-                }
+                assertNotEquals(original, restored)
+                val registered = nativeDatasetChoices(paths, context.packageName)
+                assertEquals(original, registered.single { it.active }.datasetId)
+                assertTrue(registered.any { it.datasetId == restored && !it.active })
+                app.activateSavedDataset(
+                    paths,
+                    context.packageName,
+                    nativeLocationsRevision(paths, context.packageName),
+                    restored,
+                    false
+                )
+            }
+            open().use { app ->
+                assertEquals(restored, nativeDatasetChoices(paths, context.packageName).single { it.active }.datasetId)
+                val note = JSONObject(app.invoke(JSONObject().put("action", "get").put("id", saved).toString()))
+                assertEquals(fixture, note.getJSONObject("data").getString("content"))
             }
         } finally {
+            cancel.destroy()
             root.deleteRecursively()
         }
     }

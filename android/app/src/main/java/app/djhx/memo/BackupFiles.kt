@@ -64,7 +64,9 @@ internal class BackupFiles(
         private set
     var busy by mutableStateOf(false)
         private set
-    private val output = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    private val output = activity.registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
         val selection = export
         export = null
         if (uri != null && selection != null) perform { write(uri, selection) } else busy = false
@@ -107,7 +109,11 @@ internal class BackupFiles(
                 .setItems(choices.map { it.displayPath }.toTypedArray()) { _, index ->
                     val choice = choices[index]
                     perform {
-                        if (confirmRestore(activity.getString(R.string.backup_switch_confirm, choice.displayPath), switching = true)) {
+                        if (confirmRestore(
+                                activity.getString(R.string.backup_switch_confirm, choice.displayPath),
+                                switching = true
+                            )
+                        ) {
                             if (activate(choice.datasetId, revision)) show(R.string.backup_dataset_switched)
                         }
                     }
@@ -165,10 +171,6 @@ internal class BackupFiles(
         uniffi.djhx_memo_core.privateBackupStaging(it.absolutePath)
     }
 
-    private fun inputStream(uri: Uri): InputStream =
-        uri.takeIf { it.scheme == "content" }?.let(activity.contentResolver::openInputStream)
-            ?: throw IOException("Document unavailable")
-
     private suspend fun write(uri: Uri, options: Export) {
         if (!flush()) return
         job { cancel ->
@@ -195,10 +197,15 @@ internal class BackupFiles(
         job { cancel ->
             try {
                 withContext(Dispatchers.IO) {
-                    inputStream(uri).use { source -> selected.outputStream().use { stream(source, it, cancel::requested) } }
+                    openBackupSource(
+                        activity.contentResolver,
+                        uri
+                    ).use { source -> selected.outputStream().use { stream(source, it, cancel::requested) } }
                 }
                 val verify: suspend (String?) -> NativeVerifiedBackup = { secret ->
-                    withContext(Dispatchers.IO) { verifyNativeBackup(selected.absolutePath, directory.absolutePath, secret, cancel) }
+                    withContext(
+                        Dispatchers.IO
+                    ) { verifyNativeBackup(selected.absolutePath, directory.absolutePath, secret, cancel) }
                 }
                 val verified = try {
                     verify(null)
@@ -214,7 +221,8 @@ internal class BackupFiles(
                     if (!options.restore) {
                         notice(summary)
                     } else {
-                        val revision = withContext(Dispatchers.IO) { nativeLocationsRevision(app.storagePaths, app.packageName) }
+                        val revision =
+                            withContext(Dispatchers.IO) { nativeLocationsRevision(app.storagePaths, app.packageName) }
                         if (confirmRestore(summary) && flush()) {
                             val target = RestoreDestination(
                                 defaults = app.storagePaths,
@@ -227,7 +235,9 @@ internal class BackupFiles(
                             )
                             val preferences = if (options.preferences) {
                                 withContext(Dispatchers.IO) { verified.preferencesDocument() }
-                            } else null
+                            } else {
+                                null
+                            }
                             app.gateway.restoreBackup(verified, target, cancel)
                             show(R.string.backup_restored)
                             if (preferences != null) applyPreferences(preferences)
@@ -257,7 +267,9 @@ internal class BackupFiles(
     private suspend fun confirmRestore(summary: String, switching: Boolean = false): Boolean = suspendCancellableCoroutine { continuation ->
         val dialog = AlertDialog.Builder(activity)
             .setTitle(if (switching) R.string.backup_switch_dataset else R.string.backup_restore)
-            .setMessage(if (switching) summary else "$summary\n\n${activity.getString(R.string.backup_confirm_restore)}")
+            .setMessage(
+                if (switching) summary else "$summary\n\n${activity.getString(R.string.backup_confirm_restore)}"
+            )
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 if (continuation.isActive) continuation.resume(true)
@@ -307,16 +319,18 @@ internal suspend fun publishBackupDocument(
     source: File,
     canceled: () -> Boolean = { false },
 ) {
-    fun open(): InputStream = uri.takeIf { it.scheme == "content" }?.let(resolver::openInputStream)
-        ?: throw IOException("Document unavailable")
-    if (open().use { it.read() } != -1) throw IOException("Output contains data")
     val digest = source.inputStream().use { stream(it, null, canceled) }
-    val output = resolver.openOutputStream(uri, "w") ?: throw IOException("Output unavailable")
+    val alreadyWritten = openBackupSource(resolver, uri).use { it.read() } != -1
+    val output = if (alreadyWritten) null else resolver.openOutputStream(uri, "w")
+    if (output == null) throw IOException("New output unavailable")
     output.use { destination -> source.inputStream().use { stream(it, destination, canceled) } }
-    if (!MessageDigest.isEqual(digest, open().use { stream(it, null, canceled) })) {
+    if (!MessageDigest.isEqual(digest, openBackupSource(resolver, uri).use { stream(it, null, canceled) })) {
         throw IOException("Output verification failed")
     }
 }
+
+private fun openBackupSource(resolver: android.content.ContentResolver, uri: Uri): InputStream =
+    uri.takeIf { it.scheme == "content" }?.let(resolver::openInputStream) ?: throw IOException("Document unavailable")
 
 private suspend fun stream(input: InputStream, output: OutputStream?, canceled: () -> Boolean): ByteArray {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -327,9 +341,8 @@ private suspend fun stream(input: InputStream, output: OutputStream?, canceled: 
         if (canceled()) throw IOException("Backup cancellation requested")
         val count = input.read(buffer)
         if (count < 0) break
-        if (count == 0) throw IOException("Document did not advance")
         bytes += count
-        if (bytes > BACKUP_BYTES) throw IOException("Backup limit")
+        if (count == 0 || bytes > BACKUP_BYTES) throw IOException("Invalid backup stream length")
         output?.write(buffer, 0, count)
         digest.update(buffer, 0, count)
     }
@@ -361,7 +374,10 @@ internal fun BackupControls(files: BackupFiles, enabled: Boolean) {
         TextButton(onClick = { files.chooseExport(encrypted, preferences, incomplete) }, enabled = canChoose) {
             Text(stringResource(R.string.backup_create))
         }
-        TextButton(onClick = { files.chooseInput(false) }, enabled = canChoose) { Text(stringResource(R.string.backup_verify)) }
+        TextButton(
+            onClick = { files.chooseInput(false) },
+            enabled = canChoose
+        ) { Text(stringResource(R.string.backup_verify)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(restorePreferences, { restorePreferences = it }, enabled = canChoose)
             Text(stringResource(R.string.backup_restore_preferences))
@@ -372,6 +388,9 @@ internal fun BackupControls(files: BackupFiles, enabled: Boolean) {
         if (files.cancellable) {
             TextButton(onClick = files::cancel) { Text(stringResource(R.string.cancel)) }
         }
-        TextButton(onClick = files::chooseDataset, enabled = canChoose) { Text(stringResource(R.string.backup_switch_dataset)) }
+        TextButton(
+            onClick = files::chooseDataset,
+            enabled = canChoose
+        ) { Text(stringResource(R.string.backup_switch_dataset)) }
     }
 }
