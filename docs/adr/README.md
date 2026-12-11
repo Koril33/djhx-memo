@@ -34,4 +34,4 @@
 
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。
 - [ADR-0031：S0 存储格式校验与备份依赖](0031-storage-contract-dependencies.md)
-- [ADR-0033：Linux 应用内使用 APT 安装已验证的 DEB](0033-linux-deb-in-app-updates.md)（提议）
+- [ADR-0033：Linux 应用内使用 APT 安装已验证的 DEB](0033-linux-deb-in-app-updates.md)（0.3.2 已定路线，待实施）

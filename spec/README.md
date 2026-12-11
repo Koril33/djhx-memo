@@ -4,6 +4,7 @@
 
 | 文档 | 定义内容 |
 |---|---|
+| [client-0.3.2.md](client-0.3.2.md) | 0.3.2 已定范围，待实施：Linux DEB 应用内更新、桌面新建草稿进入编辑并聚焦、Linux 选区高亮 |
 | [client-0.3.0.md](client-0.3.0.md) | 0.3.0 发行范围：原生客户端存储、桌面任务对齐与勾选、Linux 光标绘制 |
 | [client-storage.md](client-storage.md) | 0.3.0 存储规范：site.djhx.memo、JSON profiles、三端分层目录、访问/迁移/备份恢复及 v1 前兼容边界 |
 | [client-storage-s0.md](client-storage-s0.md) / [client-storage-api.md](client-storage-api.md) | S0 契约：JSON Schema/样例、ZIP64/age、提交/恢复、资源上限与原生接口 |
