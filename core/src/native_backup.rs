@@ -17,6 +17,15 @@ use uuid::Uuid;
 
 pub(crate) static BACKUP_WORK: Mutex<()> = Mutex::new(());
 
+/// Serializes tests that enter the process-wide native backup gate.
+#[cfg(test)]
+pub(crate) fn lock_native_backup_tests() -> std::sync::MutexGuard<'static, ()> {
+    static TESTS: Mutex<()> = Mutex::new(());
+    TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The native owner may request cancellation as a worker checks boundaries.
 #[derive(Default, uniffi::Object)]
 pub struct BackupCancellation(pub(crate) AtomicBool);
@@ -389,6 +398,7 @@ mod tests {
 
     #[test]
     fn restores_pinned_snapshot_to_new_dataset_and_isolates_old_outbox_and_recovery() {
+        let _test = lock_native_backup_tests();
         let temp = tempfile::tempdir().unwrap();
         let defaults = fixture_paths(temp.path());
         let run = || {
