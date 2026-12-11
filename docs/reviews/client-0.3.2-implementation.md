@@ -34,6 +34,12 @@ Windows 上的候选校验器实际接受官网序号 27 的双目标签名目�
 
 Linux 的非空选区仅清除活动行底色，原有 CodeMirror 自绘光标与选择、历史和滚动继续由编辑器管理。代码核对了选择折叠、相同范围反向选择以及 Windows/Web 共用组件的开关。Ubuntu WebKitGTK/X11 使用系统剪贴板实测的明暗主题、源码和分屏结果见[候选验证](../releases/0.3.2-validation.md)。[选区绘制](../../desktop/src/lib/drawn-selection.ts) · [偏移回归](../../desktop/src/lib/drawn-selection.test.ts) · [编辑器](../../desktop/src/Editor.svelte)
 
+### Wayland 托盘恢复复审
+
+在已选笔记的预览页隐藏窗口后，通过托盘「新建笔记」恢复时，Ubuntu 24.04 的 WebKitGTK 2.52.6 会在通知无障碍服务选区变化时终止渲染进程。从托盘先打开原预览、再点加号可以成功。独立复核者按本机 WebKit build-id 和 ELF 符号表解算调用栈，确认触发点在恢复绘制与选区通知的交界处。
+
+修复提交 `7e63d34` 在 Linux 收到原生激活回执后等待原页面完成一次可见绘制，并再次检查页面仍在前台、请求仍拥有原空间和文档。用户移走焦点、再次隐藏、切换文档或等待超过五秒均可放弃这次新建。Windows 保留已通过系统中文输入法验收的激活顺序。独立复核覆盖旧回执、停帧、延迟激活与可见性变化。最终候选在曾稳定复现的 GNOME 克隆从真实托盘新建七次，原进程存活，每次首键只产生一条预期笔记。[焦点协调](../../desktop/src/lib/draft-focus.ts) · [回归测试](../../desktop/src/lib/draft-focus.test.ts) · [实机验收](../releases/0.3.2-validation.md)
+
 ## 检查边界
 
 Windows 上的 core 更新专项 21 项通过，Ubuntu 24.04 release 构建的同组专项 22 项通过，后者包含系统 dpkg-deb 读取真实未安装包的校验。core 全量测试以两个并行线程重跑，126 项库测试和 3 项助手测试通过，保留 1 项专项性能测试和 15 项 Linux 服务端联调测试的默认忽略标记。首次默认并行运行有一项 SSE 时序测试超时，单独复跑及上述全量重跑均通过。`cargo fmt --check` 和 all-targets Clippy 通过。虚拟机测试使用合成资料和隔离签名目录。正式签名、制品身份、生产工具安装及推广均以[发行验收记录](../releases/0.3.2-validation.md)为准。
