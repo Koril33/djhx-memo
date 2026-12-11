@@ -38,7 +38,7 @@
 - 首次同步性能：[0.2.13 调查与修复前建议](research/first-sync-0.2.13.md)（生产允许名单只读核对、历史回放/快照的 Windows 与 Android 隔离实测）。
 - 三项问题审核/实施：[0.2.13 统一交接入口](research/client-0.2.13-fix-handoff.md)（首次同步、已吊销设备记录删除、桌面笔记切换闪动，含原型证据与未验收边界）。
 - Markdown 图片附件与笔记分享：[附件规范](../spec/attachments.md)、[分享规范](../spec/share.md)、[0.2.10 合并候选验证](releases/0.2.10-validation.md)、[本机图片阶段验证](image-attachments-native-validation.md)及[配对离线运维](image-attachments-offline-operations.md)。
-- 0.2.15 编辑器调查：[TODO 对齐/勾选闪动](research/todo-preview-0.2.15.md)、[Linux 光标异常](research/linux-caret-0.2.15.md)；只调研，尚未修复。
+- 0.2.15 编辑器调查：[TODO 对齐/勾选闪动](research/todo-preview-0.2.15.md)、[Linux 光标残影](research/linux-caret-0.2.15.md)、[草稿首次保存光标归零](research/draft-first-save-caret-0.2.15.md)。修复待实施。
 - 搜索与快捷键：[search-design](search-design.md) / [shortcuts-design](shortcuts-design.md)。
 - Web 专项：[可行性评估](research/web-client-feasibility.md)、[Web 首版契约](../spec/web-client.md)、[开发与验证计划](web-client-development.md)。
 - 独立 Web 客户端：[可行性评估](research/web-client-feasibility.md)、[开发计划](web-client-development.md)、[验证记录](web-client-validation.md)。
