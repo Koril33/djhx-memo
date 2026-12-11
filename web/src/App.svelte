@@ -107,6 +107,33 @@
   let doc: Document | null = null;
   let docKey = 0;
   let editor: NotebookEditor;
+  type Position = NonNullable<ReturnType<NotebookEditor['capturePosition']>>;
+  const positions = new Map<string, { rev: string; position: Position }>();
+
+  function rememberPosition(position = editor?.capturePosition()): void {
+    if (!position || !doc || doc.rev === '0' || doc.note?.deleted || needsRecovery ||
+        doc.content !== doc.confirmed) return;
+    positions.delete(doc.id);
+    positions.set(doc.id, { rev: doc.rev, position });
+    if (positions.size > 3) positions.delete(positions.keys().next().value!);
+  }
+
+  function savedPosition(target: Document): Position | undefined {
+    const saved = positions.get(target.id);
+    if (!needsRecovery && !query.trim() && !target.note?.deleted &&
+        target.content === target.confirmed && saved?.rev === target.rev) return saved.position;
+  }
+
+  async function returnToList(): Promise<void> {
+    const target = doc;
+    const content = target?.content;
+    const id = target?.id;
+    const position = editor?.capturePosition();
+    mobileEditor = false;
+    if (await flush() && target === doc && doc?.id === id && doc?.content === content && position)
+      rememberPosition(position);
+  }
+
   let composing = false;
   let saving = false;
   let saveError = '';
@@ -266,6 +293,7 @@
 
   function endSession(message = ''): void {
     if (profile) username = profile.username;
+    positions.clear();
     profile = null;
     clearTimeout(eventRetry);
     eventStream?.abort();
@@ -574,6 +602,7 @@
   let resultList: HTMLUListElement;
   async function changeSection(next: typeof section): Promise<void> {
     if (section === next || !(await flush())) return;
+    rememberPosition();
     section = next;
     doc = null;
     mobileEditor = false;
@@ -591,6 +620,7 @@
     const active = profile;
     if (!active || !(await flush()) || profile !== active) return;
     noteAbort?.abort();
+    rememberPosition();
     const controller = new AbortController();
     noteAbort = controller;
     noteOpening = true;
@@ -609,10 +639,10 @@
         content: next.content,
         confirmed: next.content,
       };
-      if (query.trim() && !next.deleted) {
-        await tick();
-        await editor?.findTerm(query.trim());
-      }
+      noteOpening = false;
+      await tick();
+      if (profile !== active || controller.signal.aborted || doc?.id !== next.id) return;
+      if (query.trim() && !next.deleted) await editor?.findTerm(query.trim());
     } catch (error) {
       if (!controller.signal.aborted && profile === active) actionError = handleError(error);
     } finally {
@@ -622,6 +652,7 @@
 
   async function newNote(content = '', recovery?: Document['recovery']): Promise<void> {
     if (!profile || !(await flush())) return;
+    rememberPosition();
     noteAbort?.abort();
     noteOpening = false;
     actionError = '';
@@ -644,6 +675,7 @@
 
   async function closeNote(): Promise<void> {
     if (!(await flush())) return;
+    rememberPosition();
     noteAbort?.abort();
     doc = null;
     noteOpening = false;
@@ -1741,10 +1773,7 @@
               data-testid="back-to-list"
               type="button"
               aria-label={t('noteList')}
-              on:click={() => {
-                mobileEditor = false;
-                void flush();
-              }}><Icon name="arrow-left" /></button
+              on:click={() => void returnToList()}><Icon name="arrow-left" /></button
             >
             <div class="document-caption">
               <h2>{currentTitle}</h2>
@@ -1840,6 +1869,7 @@
           {/if}
           {#key doc.key}
             <NotebookEditor
+              initialPosition={savedPosition(doc)}
               bind:this={editor}
               value={doc.content}
               title={currentTitle}
