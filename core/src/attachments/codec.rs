@@ -143,6 +143,70 @@ pub(super) fn validate_received_image(
     Ok(())
 }
 
+// Archives verify the stored encoding and declared dimensions without
+// decoding pixels or allocating a full decompression buffer.
+pub(crate) fn archive_image_header(input: &[u8], mime: &str, dimensions: (u32, u32)) -> bool {
+    if input.is_empty()
+        || input.len() > MAX_OUTPUT
+        || !(1..=2048).contains(&dimensions.0)
+        || !(1..=2048).contains(&dimensions.1)
+    {
+        return false;
+    }
+    match mime {
+        "image/png" if input.starts_with(PNG_SIG) => input.get(8..33).is_some_and(|header| {
+            be32(&header[..4]) == 13
+                && &header[4..8] == b"IHDR"
+                && (be32(&header[8..12]), be32(&header[12..16])) == dimensions
+                && archive_png_chunks(&input[33..])
+        }),
+        "image/jpeg" if input.starts_with(b"\xff\xd8") => {
+            let Ok((primary, _)) = jpeg_primary(input) else {
+                return false;
+            };
+            if primary.len() != input.len() {
+                return false;
+            }
+            let options = DecoderOptions::default()
+                .set_strict_mode(true)
+                .set_max_width(2048)
+                .set_max_height(2048)
+                .jpeg_set_max_scans(MAX_JPEG_SCANS);
+            let mut decoder = JpegDecoder::new_with_options(ZCursor::new(primary), options);
+            decoder.decode_headers().is_ok()
+                && decoder.info().is_some_and(|info| {
+                    (u32::from(info.width), u32::from(info.height)) == dimensions
+                })
+        }
+        _ => false,
+    }
+}
+
+// Stored attachments are static images without arbitrary or compressed
+// metadata. Keep only the bounded structural chunks used by our encoders
+// and accepted for server attachments.
+fn archive_png_chunks(mut chunks: &[u8]) -> bool {
+    let mut image_bytes = false;
+    for _ in 0..MAX_CONTAINER_RECORDS {
+        let Some(head) = chunks.get(..12) else {
+            return false;
+        };
+        let n = be32(head) as usize;
+        if n > chunks.len() - 12 {
+            return false;
+        }
+        let remaining = &chunks[12 + n..];
+        match &head[4..8] {
+            b"IDAT" => image_bytes |= n != 0,
+            b"IEND" => return image_bytes && n == 0 && remaining.is_empty(),
+            b"PLTE" | b"tRNS" | b"sRGB" | b"gAMA" | b"cHRM" if !image_bytes => (),
+            _ => return false,
+        }
+        chunks = remaining;
+    }
+    false
+}
+
 fn check_budget(
     width: u32,
     height: u32,

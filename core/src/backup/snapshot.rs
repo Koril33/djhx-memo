@@ -195,7 +195,11 @@ fn capture(
                         ensure_space(free_root, object.size)?;
                         fs::create_dir_all(destination.parent().ok_or(BackupError::Path)?)?;
                         match copy_private(input, &destination, object.size, canceled) {
-                            Ok((size, sha256)) if size == object.size && sha256 == *digest => {
+                            Ok((size, sha256))
+                                if size == object.size
+                                    && sha256 == *digest
+                                    && image_header(&destination, object, canceled)? =>
+                            {
                                 capture.push(
                                     path,
                                     FileRole::Attachment,
@@ -384,11 +388,26 @@ fn profile_attachment(profile: &Entry, generation: &str) -> String {
 struct Object {
     generation: String,
     size: u64,
+    mime: String,
+    dimensions: (u32, u32),
+}
+
+fn image_header(path: &Path, object: &Object, canceled: &AtomicBool) -> Result<bool> {
+    let mut bytes = Vec::new();
+    let (size, _) = stream(
+        crate::attachments::open_input(path)?,
+        &mut bytes,
+        object.size,
+        canceled,
+        BackupError::from,
+    )?;
+    Ok(size == object.size
+        && crate::attachments::archive_image_header(&bytes, &object.mime, object.dimensions))
 }
 
 fn objects(database: &Connection, canceled: &AtomicBool) -> Result<BTreeMap<String, Object>> {
-    let mut statement =
-        database.prepare("SELECT digest,generation,size FROM attachment_objects")?;
+    let mut statement = database
+        .prepare("SELECT digest,generation,size,mime,width,height FROM attachment_objects")?;
     let mut rows = statement.query([])?;
     let mut objects = BTreeMap::new();
     while let Some(row) = rows.next()? {
@@ -403,7 +422,15 @@ fn objects(database: &Connection, canceled: &AtomicBool) -> Result<BTreeMap<Stri
         {
             return Err(BackupError::Corrupt);
         }
-        objects.insert(digest, Object { generation, size });
+        objects.insert(
+            digest,
+            Object {
+                generation,
+                size,
+                mime: row.get(3)?,
+                dimensions: (row.get(4)?, row.get(5)?),
+            },
+        );
     }
     Ok(objects)
 }
@@ -519,7 +546,10 @@ pub(super) fn verify_payload(
             check_cancel(canceled)?;
             let path = profile_attachment(profile, &object.generation);
             if let Some(file) = files.remove(path.as_str()) {
-                if file.sha256 != *digest || count(&file.size_bytes)? != object.size {
+                if file.sha256 != *digest
+                    || count(&file.size_bytes)? != object.size
+                    || !image_header(&payload.join(&path), object, canceled)?
+                {
                     return Err(BackupError::Corrupt);
                 }
             } else {

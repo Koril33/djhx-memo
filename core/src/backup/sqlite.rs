@@ -14,6 +14,15 @@ const BUSY: Duration = Duration::from_secs(5);
 const SCHEMA_BYTES: u64 = 512 * 1024;
 const SCHEMA_ROWS: usize = 256;
 
+fn nofollow_path(path: &Path) -> Result<PathBuf> {
+    let directory = path.parent().ok_or(BackupError::Path)?;
+    let name = path.file_name().ok_or(BackupError::Path)?;
+    // SQLite's NOFOLLOW applies to all path components. Android Context
+    // paths can include an OS-owned /data/user alias. Resolve the parent
+    // while preserving NOFOLLOW for the checked private database leaf.
+    Ok(directory.canonicalize()?.join(name))
+}
+
 fn connection_limits(db: &Connection) -> Result<()> {
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
@@ -36,7 +45,7 @@ pub(super) fn snapshot(source: &Connection, target: &Path, canceled: &AtomicBool
 
     File::create_new(target)?;
     let mut destination = Connection::open_with_flags(
-        target,
+        nofollow_path(target)?,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     connection_limits(&destination)?;
@@ -218,7 +227,7 @@ pub(super) fn migration_hash(version: i32) -> Result<String> {
 
 pub(super) fn open_readonly(path: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
-        path,
+        nofollow_path(path)?,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     connection_limits(&db)?;

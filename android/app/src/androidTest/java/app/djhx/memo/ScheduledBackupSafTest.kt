@@ -27,6 +27,30 @@ class ScheduledBackupSafTest {
     private val app = ApplicationProvider.getApplicationContext<MemoApplication>()
 
     @Test
+    fun unauthorizedUriAndBackupSecretGroupAreIndependent() {
+        val tree = DocumentsContract.buildTreeDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:Documents/memo-unauthorized-" + UUID.randomUUID(),
+        )
+        assertFalse(verifyPersistentBackupTarget(app, tree))
+        val reference = "fixture:" + UUID.randomUUID()
+        val login = KeystoreCredentials(app)
+        val backups = KeystoreCredentials.backupSecrets(app)
+        try {
+            assertTrue(login.save(reference, "synthetic account credential"))
+            assertTrue(backups.save(reference, "synthetic backup passphrase"))
+            assertTrue(login.load(reference) == "synthetic account credential")
+            assertTrue(backups.load(reference) == "synthetic backup passphrase")
+            backups.remove(reference)
+            assertTrue(backups.load(reference) == null)
+            assertTrue(login.load(reference) == "synthetic account credential")
+        } finally {
+            backups.remove(reference)
+            login.remove(reference)
+        }
+    }
+
+    @Test
     fun verifiesAndRevokesPersistedBackupTreeWithExactOutputIdentity() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("nativeScheduledBackupSaf") == "1")
         val folder = "djhx-scheduled-fixture-" + UUID.randomUUID()

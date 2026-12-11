@@ -6,6 +6,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.djhx_memo_core.BackupCancellation
@@ -21,6 +22,28 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class NativeBackupContractTest {
+    @Test fun validatesImportedPlainAndEncryptedFixtures() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("nativeCrossPlatformBackup") == "1")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val work = File(context.cacheDir, "interop-work")
+        privateBackupStaging(work.absolutePath)
+        val plain = File(context.cacheDir, "interop.djhx-backup.zip")
+        val encrypted = File(context.cacheDir, "interop.djhx-backup.zip.age")
+        val password = File(context.cacheDir, "interop.fixture-secret").readText()
+        BackupCancellation().use { cancel ->
+            val first = verifyNativeBackup(plain.absolutePath, work.absolutePath, null, cancel).use {
+                JSONObject(it.reportJson())
+            }
+            val second = verifyNativeBackup(encrypted.absolutePath, work.absolutePath, password, cancel).use {
+                JSONObject(it.reportJson())
+            }
+            assertEquals("complete", first.getString("completeness"))
+            assertEquals("complete", second.getString("completeness"))
+            assertEquals(first.getString("dataset_id"), second.getString("dataset_id"))
+            assertEquals(first.getJSONArray("profiles").toString(), second.getJSONArray("profiles").toString())
+        }
+    }
+
     @Test fun encryptedArchiveValidatesAndRestoresInSeparatePrivateDataset() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "restore-test-${UUID.randomUUID()}")

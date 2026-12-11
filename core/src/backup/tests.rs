@@ -279,7 +279,11 @@ fn backs_up_exact_attachment_generation_and_committed_wal() {
     let profile = app.inner.local_profile();
     let active = app.inner.open_db(&profile).unwrap();
     let attachment_dir = app.inner.dataset.space_dir(&profile).join("attachments");
-    let image = b"registered test image bytes";
+    let mut bytes = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1, 1)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let image = bytes.get_ref().as_slice();
     let digest = format!("{:x}", Sha256::digest(image));
     let generation = Uuid::new_v4().to_string();
     let actual = attachment_dir.join(format!("blob-{generation}"));
@@ -329,6 +333,28 @@ fn backs_up_exact_attachment_generation_and_committed_wal() {
     drop(db);
     drop(verified);
 
+    active
+        .execute(
+            "UPDATE attachment_objects SET width=2 WHERE digest=?1",
+            [&digest],
+        )
+        .unwrap();
+    assert_eq!(
+        app.create_backup(
+            &work,
+            &temp.path().join("wrong-dimensions.zip"),
+            BackupOptions::default(),
+            &canceled
+        )
+        .unwrap_err(),
+        BackupError::Incomplete
+    );
+    active
+        .execute(
+            "UPDATE attachment_objects SET width=1 WHERE digest=?1",
+            [&digest],
+        )
+        .unwrap();
     fs::write(&actual, b"damaged generation").unwrap();
     let output = temp.path().join("partial.zip");
     let options = BackupOptions {
