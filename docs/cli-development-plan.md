@@ -1,6 +1,6 @@
 # mxm CLI 分阶段开发与验收计划
 
-**状态：阶段 0–2 已实施，阶段 3–5 待开发。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1、2 实施记录见下文，阶段 3–5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
+**状态：阶段 0–3 已实施，阶段 4–5 待开发。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1–3 实施记录见下文，阶段 4–5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
 
 ## 阶段与出口
 
@@ -45,6 +45,26 @@ Linux 回归入口为 [account_workflow.py](../cli/tests/account_workflow.py)，
 | Ubuntu 24.04.3 x86_64 | `56c9f853169b269a305c7cae15931c7ecff4023da32551f21b66c97a86a86cf9` |
 
 Windows 上 core 单元测试串行运行通过 123 项，按默认配置跳过 1 项。默认并行运行时，既有的原生备份恢复用例在获取进程级备份互斥锁时返回 `Busy`，该次通过 122 项、失败 1 项、跳过 1 项。Ubuntu 单独运行了 core 与 Go 服务的离线冲突及回执丢失联调用例并通过。
+
+## 阶段 3 图片与分享
+
+实现提交 `9937805`。以下实测使用独立数据集、临时账号和隔离 Go 服务，公开页面通过回环 HTTPS 入口匿名访问。命令用法见 [CLI README](../cli/README.md)，同步路径的[独立复核记录](reviews/mxm-phase-3.md)列出检查范围。
+
+| 场景 | 操作与观察 |
+| --- | --- |
+| A6 CLI 插图 → 桌面 GUI | Windows 10 22H2 x64，CLI 执行 `image add ID FILE --sync`，退出 0，正文为 `synced`、目标摘要为 `verified`。另一设备身份的 Tauri/WebView2 GUI 同步同一账号，打开笔记并切换到预览，已加载图片的实际解码尺寸为 37×23。单篇完整 ZIP 中的图片字节与回执 SHA-256 一致，Markdown 指向包内图片。 |
+| A6 完整导出缺图 | Windows 与 Ubuntu 均在同一笔记放入可读图片和缺失引用。单篇与整空间完整导出退出 1，返回 `EXPORT_INCOMPLETE`、准确的 `missing` 摘要和 `over_budget=false`，未生成半包；导出至已有文件时原文件逐字节保留。显式选 `--text-only` 后 ZIP 可读，manifest 分别列出缺失与省略的图片，原笔记正文保持一致。另在新登录的 Ubuntu CLI 上实测完整导出登记缺图，随后 `sync` 下载，重试完整导出成功。 |
+| A6 账号配额与能力 | 在 Ubuntu 24.04.3 x86_64 隔离实例通过真实附件 API 上传十张不同的 PNG，占用账号配额，再用 CLI 插入超过剩余空间的图片。`--sync` 退出 1，正文已在云端确认；返回 `image.state=pending`、`reason=quota_exceeded`，本机仍可读取该图片。关闭能力的实例拒绝插图，笔记正文未变化。 |
+| A7 创建、轮换、撤销 | 创建带图分享后，匿名 HTTPS GET 页面和图片均为 200，公开图片字节的 SHA-256 与 CLI 插图摘要相同。用桌面 GUI 修改并同步正文后，原链接显示新正文。拿旧 rev 轮换退出 1，分享版本未变；按最新 rev 和版本轮换成功，旧页面和旧图片均为 404，新链接正常。撤销后新页面和新图片均为 404，分享列表为空。 |
+| A7 未知回执与只读操作 | 在服务端已提交轮换后丢弃 POST 响应。CLI 退出 1，重读到递增的版本，错误及重读输出均隐藏链接；显式 `share show ID --url` 取回可访问的新链接。另确认仅查看分享不会把 CLI 待发正文推送到线上。禁用分享的实例返回 `SHARE_NOT_AVAILABLE`。 |
+
+Windows 通过 core 和 CLI 的格式与 Clippy 检查，core 单元测试串行通过 123 项、跳过 1 项。Ubuntu 单独运行 core 与 Go 的图片传输及分享生命周期两项联调，均通过。Windows 和 Ubuntu 均通过 CLI 离线写作与[图片导出回归](../cli/tests/image_workflow.py)。Linux 的在线用例可用 `python3 cli/tests/media_account_workflow.py 路径/mxm 路径/memo-server --fill-quota` 复跑，包含启用与关闭能力、两个独立 CLI 进程的数据目录和一次性丢弃写入回执。[在线回归脚本](../cli/tests/media_account_workflow.py)
+
+| 开发测试制品 | SHA-256 |
+| --- | --- |
+| Windows x64 mxm | `19d1ada63a6c981f7fd400b5faecd1f3385844460c44f6273b2c76cf11cac72a` |
+| Windows x64 隔离身份桌面 GUI | `7468f740f1450b801acd3ff919747dae285120b5600eee4e2680a489f7063eff` |
+| Ubuntu x86_64 mxm | `f3170786f342b830acd449ddcd09b37eff8029b4254ee85838ac5b722a46fbf9` |
 
 ## 验收矩阵
 
