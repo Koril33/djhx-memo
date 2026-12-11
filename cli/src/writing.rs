@@ -92,6 +92,7 @@ pub fn write_note(
     expected: Option<&str>,
     append: bool,
     force_editor: bool,
+    sync: bool,
 ) -> Result<Value> {
     let note = id.map(|id| session.note(id)).transpose()?;
     let generation = note.as_ref().and_then(|n| n["generation"].as_str());
@@ -102,21 +103,10 @@ pub fn write_note(
         .as_ref()
         .and_then(|n| n["content"].as_str())
         .unwrap_or("");
-    let space = session.space.clone();
-    let dataset = session.dataset.clone();
-    drop(session);
+    let reopen = reopener(session, paths);
     let commit = |bytes| {
         let input = String::from_utf8(bytes).map_err(|_| "INVALID_UTF8")?;
-        let choices =
-            djhx_memo_core::native_dataset_choices(paths.clone(), crate::storage::APP_ID.into())
-                .map_err(|_| "DATASET_CHANGED")?;
-        if !choices.iter().any(|d| d.active && d.dataset_id == dataset) {
-            return Err("DATASET_CHANGED".into());
-        }
-        let app = Session::open(paths, Some(&space))?;
-        if app.dataset != dataset {
-            return Err("DATASET_CHANGED".into());
-        }
+        let app = reopen()?;
         let content = if append {
             format!("{original}{input}")
         } else {
@@ -131,9 +121,53 @@ pub fn write_note(
         } else {
             json!({"action":"create","request_id":Uuid::new_v4().to_string(),"content":content})
         };
-        app.call(request)
+        let saved = app.call(request)?;
+        Ok(crate::account::finish(&app, &saved, sync))
     };
-    if !force_editor && !io::stdin().is_terminal() {
+    input(
+        paths,
+        if append { "" } else { original },
+        force_editor,
+        false,
+        commit,
+    )
+}
+
+pub fn reopener(session: Session, paths: &StoragePaths) -> impl Fn() -> Result<Session> + '_ {
+    let space = session.space.clone();
+    let dataset = session.dataset.clone();
+    let access = session.access.clone();
+    let http = session.allow_http;
+    let scoped = session.scoped;
+    drop(session);
+    move || {
+        let choices =
+            djhx_memo_core::native_dataset_choices(paths.clone(), crate::storage::APP_ID.into())
+                .map_err(|_| "DATASET_CHANGED")?;
+        if !choices.iter().any(|d| d.active && d.dataset_id == dataset) {
+            return Err("DATASET_CHANGED".into());
+        }
+        let app = Session::open(
+            paths,
+            scoped.then_some(space.as_str()),
+            access.clone(),
+            http,
+        )?;
+        if app.dataset != dataset || app.space != space {
+            return Err("PROFILE_CHANGED".into());
+        }
+        Ok(app)
+    }
+}
+pub fn input(
+    paths: &StoragePaths,
+    initial: &str,
+    force_editor: bool,
+    preserve_stdin: bool,
+    commit: impl FnOnce(Vec<u8>) -> Result<Value>,
+) -> Result<Value> {
+    let piped = !force_editor && !io::stdin().is_terminal();
+    if piped && !preserve_stdin {
         return commit(read_bytes(io::stdin().lock())?);
     }
     let mut temp = tempfile::Builder::new()
@@ -141,13 +175,17 @@ pub fn write_note(
         .suffix(".md")
         .tempfile_in(&paths.state)
         .map_err(|_| "DRAFT_CREATE_FAILED")?;
-    if !append {
-        temp.write_all(original.as_bytes())
-            .map_err(|_| "DRAFT_WRITE_FAILED")?
+    let bytes = if piped {
+        read_bytes(io::stdin().lock())?
+    } else {
+        initial.as_bytes().to_vec()
+    };
+    {
+        temp.write_all(&bytes).map_err(|_| "DRAFT_WRITE_FAILED")?
     }
     let (file, path) = temp.keep().map_err(|_| "DRAFT_CREATE_FAILED")?;
     drop(file);
-    let result = editor(&path)
+    let result = (if piped { Ok(()) } else { editor(&path) })
         .and_then(|_| read_bytes(File::open(&path).map_err(|_| "DRAFT_READ_FAILED")?))
         .and_then(commit);
     match result {

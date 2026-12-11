@@ -1,6 +1,6 @@
 # mxm CLI 首版规范
 
-**状态：阶段 0 已定案，阶段 1 开发中。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
+**状态：已实施至阶段 2，后续阶段见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
 
 ## 1. 平台、数据与身份
 
@@ -45,6 +45,12 @@ CLI 身份为 `site.djhx.memo.cli`，默认路径按原生存储规范的 Known 
 ```
 
 Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密钥环；无桌面 Linux 必须在没有图形会话或桌面密钥环的条件下支持跨进程认证和无人值守同步。允许宿主通过受保护的独立输入通道按调用提供凭据，正文 stdin 仍能用于管道；无桌面后端将设备凭据独立加密存储，允许隐藏交互输入、继承的专用 FD 或 systemd 加密凭据解锁；密钥与密文分离。密码、邀请码、设备 token、备份口令不得进入命令参数、普通配置、日志或错误输出。交互终端使用隐藏输入。
+
+### 阶段 2 命令契约
+
+- login/register 接受账号名、--server 和 --device-name。交互隐藏输入；--secrets-stdin 用专用登录命令的 stdin 逐行读取密码、注册邀请码。Linux 可显式选择 --credential-store encrypted 或 system，有图形会话默认系统密钥环，无桌面默认加密文件。--unlock-fd N（N ≥ 3）或 systemd 的 mxm-unlock 凭据提供解锁口令，正文仍可独占 stdin。凭据保存失败必须非零退出，报告脱敏原因。
+- 独立 CLI 进程只在显式 sync、远程账号/设备操作或写入 --sync 时访问服务。sync --note ID --generation G 按空间、UUID、写入代次重查；普通同步表示空间同步结果。回执随 core 已验证的冻结操作在同一事务保存，包含 op_id、权威 rev/seq，冲突时额外返回服务器给出的 conflict_note_id。合并前被取代的代次报告 superseded。永久删除按请求代次和独立 op_id 单独核验；可用 --purge --op-id 查询原操作。本机、空间切换和登录等没有写入目标的命令使用 --sync 是用法错误。
+- conflict show/diff COPY 读取原笔记与副本；resolve COPY --target ID --original-generation G --copy-generation G 只写指定的一侧。正文从管道或编辑器读入。core 在同一笔事务校验关联、双方代次和可写状态，保存失败保留人工草稿。copy --from SPACE ID... 与 devices list/revoke/forget 复用原生操作。阶段 2 不扩展服务端协议。
 
 ## 4. 备份、恢复及更新边界
 

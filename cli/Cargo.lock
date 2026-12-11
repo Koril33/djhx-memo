@@ -1629,10 +1629,13 @@ dependencies = [
 name = "mxm"
 version = "0.3.0"
 dependencies = [
+ "age",
  "base64 0.22.1",
  "clap",
  "djhx-memo-core",
+ "libc",
  "serde_json",
+ "sha2 0.10.9",
  "shlex",
  "tempfile",
  "uuid",

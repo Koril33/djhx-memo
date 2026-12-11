@@ -53,8 +53,11 @@ impl Engine {
             .map_err(|_| AppError::new("ATTACHMENT_BUSY", "正在处理其他图片，请稍后重试"))?;
         let mut blocked = Vec::new();
         let mut omitted = BTreeSet::new();
+        let mut selected_missing = ids.clone().unwrap_or_default();
         let mut imported = 0;
+        let mut created = Vec::new();
         for note in db::list(&source_db, "", false)? {
+            selected_missing.remove(note.id.as_str());
             if ids
                 .as_ref()
                 .is_some_and(|ids| !ids.contains(note.id.as_str()))
@@ -126,6 +129,7 @@ impl Engine {
             copy.updated_at = copy.created_at.clone();
             copy.conflict = None;
             db::put(&tx, &copy)?;
+            crate::cli_operations::mark(&tx, &copy, self.cli_mode)?;
             tx.execute(
                 "INSERT INTO imports VALUES(?1,?2,?3,?4)",
                 params![source.id, note.id, note.generation, copy.id],
@@ -136,10 +140,23 @@ impl Engine {
                 }
             }
             tx.commit()?;
+            if self.cli_mode {
+                created.push(json!({"id":copy.id,"generation":copy.generation.to_string()}));
+            }
             imported += 1;
         }
+        if self.cli_mode {
+            for id in selected_missing {
+                blocked.push(json!({"id":id,"reason":"SOURCE_NOTE_UNAVAILABLE"}));
+            }
+        }
         self.changed(target);
-        Ok(json!({"imported":imported,"blocked":blocked,"omitted_attachments":omitted}))
+        let mut report =
+            json!({"imported":imported,"blocked":blocked,"omitted_attachments":omitted});
+        if self.cli_mode {
+            report["created"] = json!(created)
+        }
+        Ok(report)
     }
 
     fn stage_note_images(

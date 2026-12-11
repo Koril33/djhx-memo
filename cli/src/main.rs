@@ -1,3 +1,6 @@
+mod account;
+mod conflict;
+mod credentials;
 mod files;
 mod storage;
 mod writing;
@@ -20,7 +23,12 @@ struct Cli {
     /// 以 JSON 输出业务结果
     #[arg(long, global = true)]
     json: bool,
-    /// 选择本机空间（local 或空间 UUID）
+    #[arg(long, global = true, value_enum)]
+    credential_store: Option<credentials::Store>,
+    /// 无桌面 Linux 的凭据解锁 FD（至少为 3）
+    #[arg(long, global=true,value_parser=clap::value_parser!(u32).range(3..))]
+    unlock_fd: Option<u32>,
+    /// 选择本机空间（local）或具体空间 UUID
     #[arg(long, global = true)]
     space: Option<String>,
     /// 在指定绝对目录下使用独立的 CLI 数据
@@ -65,6 +73,42 @@ enum Task {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    /// 使用账号登录并保存本设备凭据
+    Login(account::Login),
+    /// 使用邀请码注册账号
+    Register(account::Login),
+    /// 清除本机凭据并尝试吊销本设备
+    Logout,
+    /// 完成一次同步，或核对指定写入的权威结果
+    Sync {
+        #[arg(long, requires = "generation")]
+        note: Option<Uuid>,
+        #[arg(long, requires = "note")]
+        generation: Option<u64>,
+        #[arg(long, requires = "note")]
+        purge: bool,
+        #[arg(long, requires = "purge")]
+        op_id: Option<Uuid>,
+    },
+    /// 查看设备或管理已吊销的设备
+    Devices {
+        #[command(subcommand)]
+        command: account::Device,
+    },
+    /// 查看、比较及整理冲突副本
+    Conflict {
+        #[command(subcommand)]
+        command: conflict::Conflict,
+    },
+    /// 将指定来源的笔记复制到当前账号空间
+    Copy {
+        #[arg(long)]
+        from: String,
+        #[arg(required = true)]
+        ids: Vec<Uuid>,
+        #[arg(long)]
+        text_only: bool,
+    },
     /// 显示活动数据集和空间
     Status,
     /// 只读检查本机存储登记
@@ -130,7 +174,13 @@ enum Cmd {
     },
 }
 
-fn batch(session: &Session, items: &Batch, action: &str, deleted: bool) -> Result<Value> {
+fn batch(
+    session: &Session,
+    items: &Batch,
+    action: &str,
+    deleted: bool,
+    wait: bool,
+) -> Result<Value> {
     let mut requests = Vec::with_capacity(items.ids.len());
     for id in &items.ids {
         let id = id.to_string();
@@ -143,10 +193,32 @@ fn batch(session: &Session, items: &Batch, action: &str, deleted: bool) -> Resul
         requests.push(json!({"id":id,"expected_generation":generation}));
     }
     let mut data = session.call(json!({"action":action,"deleted":deleted,"items":requests}))?;
+    let round = wait.then(|| account::sync(session));
     if let Some(results) = data["results"].as_array_mut() {
         for row in results {
             if let Some(note) = row.as_object_mut().and_then(|r| r.remove("note")) {
                 row["generation"] = note["generation"].clone()
+            }
+            if row["ok"] == true && session.account() {
+                if let Some(r) = &round {
+                    let mut receipt = account::receipt(
+                        session,
+                        &row["id"],
+                        &row["generation"],
+                        action == "batch_purge",
+                        None,
+                        r,
+                    );
+                    receipt["local"] = json!("saved");
+                    row["ok"] = receipt["ok"].clone();
+                    row["receipt"] = receipt;
+                } else {
+                    row["local"] = json!("saved");
+                    row["sync"] = json!("pending");
+                    if action=="batch_purge" && let Ok(identity)=session.call(json!({"action":"write_receipt","id":row["id"],"generation":row["generation"],"purge":true})){
+                        row["op_id"]=identity["op_id"].clone();row["sync"]=identity["sync"].clone();
+                    }
+                }
             }
         }
     }
@@ -165,27 +237,120 @@ fn execute(cli: &Cli) -> Result<Value> {
             "healthy":!existing || (report.registry_valid && !report.transaction_pending && report.unavailable_spaces.is_empty() && report.unregistered_spaces.is_empty())}),
         );
     }
-    let s = Session::open(&paths, cli.space.as_deref())?;
+    let auth = matches!(cli.command, Cmd::Register(_) | Cmd::Login(_));
+    let remote = auth
+        || cli.sync
+        || matches!(
+            cli.command,
+            Cmd::Logout | Cmd::Sync { .. } | Cmd::Devices { .. }
+        );
+    if cli.sync
+        && (cli.space.as_deref() == Some("local")
+            || !Path::new(&paths.state)
+                .join("bootstrap/context.json")
+                .exists())
+    {
+        return Err("USAGE_LOCAL_SYNC".into());
+    }
+    let access = credentials::Credentials::open(
+        Path::new(&paths.state),
+        cli.credential_store,
+        cli.unlock_fd,
+        remote,
+    )?;
+    let allow_http = cfg!(debug_assertions)
+        && std::env::var_os("MXM_DEBUG_HTTP").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let s = Session::open(&paths, cli.space.as_deref(), access, allow_http)?;
+    if cli.sync && !s.account() {
+        return Err("USAGE_LOCAL_SYNC".into());
+    }
+    if !s.account()
+        && matches!(
+            cli.command,
+            Cmd::Sync { .. }
+                | Cmd::Logout
+                | Cmd::Devices { .. }
+                | Cmd::Conflict { .. }
+                | Cmd::Copy { .. }
+        )
+    {
+        return Err("ACCOUNT_SPACE_REQUIRED".into());
+    }
+    if matches!(cli.command, Cmd::Logout | Cmd::Devices { .. })
+        && let Some(e) = s.access.error()
+    {
+        return Err(e);
+    }
     match &cli.command {
-        Cmd::Status => Ok(json!({
-            "space_id": s.space, "space_kind": "local", "dataset_id": s.dataset,
-            "data_location": s.location, "credential_persistent": false, "sync": s.sync,
-        })),
-        Cmd::Space { command } => {
-            let row = json!({"id": s.space, "kind": "local", "selected": true});
-            match command {
-                Space::List => Ok(json!([row])),
-                Space::Current => Ok(row),
-                Space::Use { id } => {
-                    if id != "local" && id != &s.space {
-                        return Err("SPACE_UNAVAILABLE".into());
-                    }
-                    s.call(json!({"action": "switch"}))?;
-                    Ok(row)
-                }
+        Cmd::Login(args) | Cmd::Register(args) => {
+            account::authenticate(&s, args, matches!(cli.command, Cmd::Register(_)))
+        }
+        Cmd::Sync {
+            note,
+            generation,
+            purge,
+            op_id,
+        } => {
+            let round = account::sync(&s);
+            if let (Some(note), Some(g)) = (note, generation) {
+                Ok(account::receipt(
+                    &s,
+                    &json!(note.to_string()),
+                    &json!(g.to_string()),
+                    *purge,
+                    op_id.as_ref(),
+                    &round,
+                ))
+            } else {
+                Ok(round)
             }
         }
-        Cmd::New { editor } => writing::write_note(s, &paths, None, None, false, *editor),
+        Cmd::Logout => {
+            let mut result = s.call(json!({"action":"logout"}))?;
+            result["local_cleared"] = json!(s.access.error().is_none());
+            result["ok"] =
+                json!(result["remote_revoked"] == true && result["local_cleared"] == true);
+            Ok(result)
+        }
+        Cmd::Devices { command } => s.call(match command {
+            account::Device::List => json!({"action":"devices"}),
+            account::Device::Revoke { id } => json!({"action":"revoke_device","id":id.to_string()}),
+            account::Device::Forget { id } => json!({"action":"forget_device","id":id.to_string()}),
+        }),
+        Cmd::Conflict { command } => conflict::execute(s, &paths, command, cli.sync),
+        Cmd::Copy {
+            from,
+            ids,
+            text_only,
+        } => {
+            let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+            let mut data=s.call(json!({"action":"import","source_profile_id":from,"ids":ids,"attachments":if *text_only{"text"}else{"complete"}}))?;
+            let round = cli.sync.then(|| account::sync(&s));
+            let mut results = Vec::new();
+            for saved in data["created"].as_array().ok_or("INVALID_CORE_RESPONSE")? {
+                results.push(if let Some(r) = &round {
+                    account::receipt(&s, &saved["id"], &saved["generation"], false, None, r)
+                } else {
+                    account::finish(&s, saved, false)
+                });
+            }
+            data["results"] = json!(results);
+            data["ok"] = json!(
+                data["blocked"].as_array().is_some_and(Vec::is_empty)
+                    && round.is_none_or(|r| r["ok"] == true)
+            );
+            Ok(data)
+        }
+        Cmd::Status => Ok(json!({
+            "space_id": s.space, "space_kind": s.info["profile"]["kind"], "dataset_id": s.dataset,
+            "data_location": s.location, "credential_persistent": s.info["credential_persistent"], "credential_error":s.access.error(),"sync": s.info["sync"],
+        })),
+        Cmd::Space { command } => match command {
+            Space::List => Ok(s.info["profiles"].clone()),
+            Space::Current => Ok(s.info["profile"].clone()),
+            Space::Use { id } => s.switch(id),
+        },
+        Cmd::New { editor } => writing::write_note(s, &paths, None, None, false, *editor, cli.sync),
         Cmd::Edit(edit) | Cmd::Append(edit) => {
             let expected = edit.expected_generation.map(|n| n.to_string());
             writing::write_note(
@@ -195,6 +360,7 @@ fn execute(cli: &Cli) -> Result<Value> {
                 expected.as_deref(),
                 matches!(cli.command, Cmd::Append(_)),
                 edit.editor,
+                cli.sync,
             )
         }
         Cmd::Show { id } => s.note(&id.to_string()),
@@ -229,11 +395,12 @@ fn execute(cli: &Cli) -> Result<Value> {
                 Some(g) => json!(g.to_string()),
                 None => s.note(&id)?["generation"].clone(),
             };
-            s.call(json!({"action":"toggle_task", "id":id, "line":line-1,
-                "expected_generation":generation}))
+            let saved = s.call(json!({"action":"toggle_task", "id":id, "line":line-1,
+                "expected_generation":generation}))?;
+            Ok(account::finish(&s, &saved, cli.sync))
         }
-        Cmd::Delete(ids) => batch(&s, ids, "batch_set_deleted", true),
-        Cmd::Restore(ids) => batch(&s, ids, "batch_set_deleted", false),
+        Cmd::Delete(ids) => batch(&s, ids, "batch_set_deleted", true, cli.sync),
+        Cmd::Restore(ids) => batch(&s, ids, "batch_set_deleted", false, cli.sync),
         Cmd::Purge { batch: ids, yes } => {
             if !yes {
                 if !io::stdin().is_terminal() {
@@ -248,9 +415,9 @@ fn execute(cli: &Cli) -> Result<Value> {
                     return Err("CANCELLED".into());
                 }
             }
-            batch(&s, ids, "batch_purge", false)
+            batch(&s, ids, "batch_purge", false, cli.sync)
         }
-        Cmd::Import { file } => files::import(&s, file),
+        Cmd::Import { file } => Ok(account::finish(&s, &files::import(&s, file)?, cli.sync)),
         Cmd::Export {
             id,
             output,
@@ -275,14 +442,10 @@ fn execute(cli: &Cli) -> Result<Value> {
 fn output(cli: &Cli, data: &Value) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if cli.json {
-        if matches!(
-            cli.command,
-            Cmd::New { .. } | Cmd::Edit(_) | Cmd::Append(_) | Cmd::Task { .. } | Cmd::Import { .. }
-        ) {
-            let receipt = json!({"note_id":data["id"], "generation":data["generation"], "local":"saved", "sync":"local"});
-            return writeln!(out, "{receipt}");
-        }
         return writeln!(out, "{data}");
+    }
+    if data["ok"] == false || (cli.sync && !data["note_id"].is_null()) {
+        return writeln!(out, "{data:#}");
     }
     match cli.command {
         Cmd::Search { .. } => {
@@ -307,7 +470,7 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
         }
         Cmd::Show { .. } => out.write_all(data["content"].as_str().unwrap_or_default().as_bytes()),
         Cmd::New { .. } | Cmd::Edit(_) | Cmd::Append(_) | Cmd::Import { .. } | Cmd::Task { .. } => {
-            writeln!(out, "{}", data["id"].as_str().unwrap_or_default())
+            writeln!(out, "{}", data["note_id"].as_str().unwrap_or_default())
         }
         Cmd::List { .. } => {
             for n in data.as_array().into_iter().flatten() {
@@ -326,11 +489,44 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if cli.sync {
+    if cli.sync
+        && !matches!(
+            cli.command,
+            Cmd::New { .. }
+                | Cmd::Edit(_)
+                | Cmd::Append(_)
+                | Cmd::Task { .. }
+                | Cmd::Import { .. }
+                | Cmd::Copy { .. }
+                | Cmd::Delete(_)
+                | Cmd::Restore(_)
+                | Cmd::Purge { .. }
+                | Cmd::Conflict {
+                    command: conflict::Conflict::Resolve { .. }
+                }
+        )
+    {
         Cli::command()
             .error(
                 ErrorKind::ArgumentConflict,
                 "本机空间没有同步目标，请移除 --sync",
+            )
+            .exit()
+    }
+    if cli.space.is_some()
+        && matches!(
+            cli.command,
+            Cmd::Register(_)
+                | Cmd::Login(_)
+                | Cmd::Space {
+                    command: Space::Use { .. }
+                }
+        )
+    {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "该命令会改变默认空间，不能与 --space 合用",
             )
             .exit()
     }
@@ -339,13 +535,19 @@ fn main() -> ExitCode {
             let failed = data["results"]
                 .as_array()
                 .is_some_and(|items| items.iter().any(|r| r["ok"] == false))
-                || data["healthy"] == false;
+                || data["healthy"] == false
+                || data["ok"] == false;
             if output(&cli, &data).is_err() {
                 return ExitCode::FAILURE;
             }
             ExitCode::from(u8::from(failed))
         }
         Err(code) => {
+            if code == "USAGE_LOCAL_SYNC" {
+                Cli::command()
+                    .error(ErrorKind::ArgumentConflict, "本机空间没有同步目标")
+                    .exit()
+            }
             if cli.json
                 && writeln!(io::stdout().lock(), "{}", json!({"error":{"code":code}})).is_err()
             {

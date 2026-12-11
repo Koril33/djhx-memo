@@ -29,6 +29,7 @@ impl Engine {
                     counter(&text(item, "expected_generation")?)?,
                     deleted,
                     profile.kind == "account",
+                    self.cli_mode,
                 )?;
                 Ok(note.view(profile.kind == "account", db::blocked(&database, &note.id)))
             })();
@@ -58,20 +59,25 @@ impl Engine {
                 }
                 let _guard = self.writable(profile)?;
                 let mut database = self.open_db(profile)?;
-                let note = crate::purge::request(
+                let note = crate::purge::request_tracked(
                     &mut database,
                     &id,
                     counter(&text(item, "expected_generation")?)?,
                     profile.kind == "account",
+                    self.cli_mode,
                 )?;
-                Ok(note.purge_state.clone())
+                Ok((note.purge_state, note.generation))
             })();
             match result {
-                Ok(purge_state) => {
+                Ok((purge_state, generation)) => {
                     self.changed(profile);
                     // Reduced acknowledgement: no body/title/conflict, so a 10_000-item
                     // batch cannot balloon the bridge response.
-                    results.push(json!({"id":item["id"],"ok":true,"purge_state":purge_state}));
+                    let mut row = json!({"id":item["id"],"ok":true,"purge_state":purge_state});
+                    if self.cli_mode {
+                        row["generation"] = json!(generation.to_string())
+                    }
+                    results.push(row);
                 }
                 Err(error) => results.push(json!({"id":item["id"],"ok":false,"error":error})),
             }
@@ -113,6 +119,7 @@ impl Engine {
             &text(request, "request_id")?,
             profile.kind == "account",
         )?;
+        crate::cli_operations::mark(&tx, &note, self.cli_mode && profile.kind == "account")?;
         tx.commit()?;
         self.changed(profile);
         Ok(note.view(profile.kind == "account", db::blocked(&database, &note.id)))
@@ -125,6 +132,7 @@ fn set_deleted(
     expected: i64,
     deleted: bool,
     account: bool,
+    tracked: bool,
 ) -> Result<LocalNote> {
     let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut note = db::note(&tx, id)?;
@@ -154,6 +162,7 @@ fn set_deleted(
         note.acknowledged = note.generation;
     }
     db::put(&tx, &note)?;
+    crate::cli_operations::mark(&tx, &note, tracked && account)?;
     tx.commit()?;
     Ok(note)
 }

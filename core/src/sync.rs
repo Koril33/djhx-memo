@@ -645,28 +645,63 @@ impl Engine {
             if results[0]["status"] == "conflict" {
                 self.pull(profile, &epoch)?;
             }
-            if let Err(error) =
-                db::acknowledge(&mut db, &operation, generation, &results[0], profile)
-            {
+            if let Err(error) = db::acknowledge_operation(
+                &mut db,
+                &operation,
+                generation,
+                &results[0],
+                profile,
+                self.cli_mode,
+            ) {
                 if error.retryable || results[0]["status"] != "error" {
                     return Err(error);
                 }
                 permanent = Some(error);
+            } else if self.cli_mode
+                && let Some(saved) = db::get_state(
+                    &db,
+                    &crate::cli_operations::receipt_key(&operation.note_id, generation),
+                )?
+            {
+                let mut row: Value = serde_json::from_str(&saved)?;
+                row["note_id"] = json!(operation.note_id);
+                row["generation"] = json!(generation.to_string());
+                lock(&self.cli_receipts)?.push(row);
             }
             self.event.fetch_add(1, Ordering::SeqCst);
         }
         while let Some((note_id, op_id, base_rev)) = purge::next(&db)? {
+            if self.cli_mode {
+                let tx = db.unchecked_transaction()?;
+                let n = db::note(&tx, &note_id)?;
+                crate::cli_operations::store_purge(
+                    &tx,
+                    &note_id,
+                    n.generation,
+                    &json!({"sync":"pending","purge_state":"pending",
+                    "op_id":op_id,"epoch":epoch,"base_rev":base_rev.to_string()}),
+                )?;
+                tx.commit()?;
+            }
             match self.api(profile, "POST", "/v1/notes/purge", Some(&json!({"epoch":epoch,"op_id":op_id,"note_id":note_id,"base_rev":base_rev.to_string()}))) {
                 Ok(response) => {
                     if text(&response, "epoch")? != epoch { return Err(AppError::new("SYNC_EPOCH_MISMATCH", "服务器恢复代次已变化")); }
                     let wire: WireNote = serde_json::from_value(response["note"].clone())?;
                     if wire.id != note_id || counter(&wire.rev)? < base_rev { return Err(AppError::new("INVALID_REQUEST", "永久删除确认不匹配")); }
                     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    if self.cli_mode{
+                        let n=db::note(&tx,&note_id)?;
+                        crate::cli_operations::store_purge(&tx,&note_id,n.generation,&json!({"sync":"synced","purge_state":"purged","op_id":op_id,"rev":wire.rev,"seq":wire.seq}))?;
+                    }
                     purge::install(&tx, &wire)?;
                     tx.commit()?;
                 }
                 Err(error) if matches!(error.code.as_str(), "PURGE_CONFLICT" | "NOTE_NOT_FOUND") => {
                     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    if self.cli_mode{
+                        let n=db::note(&tx,&note_id)?;
+                        crate::cli_operations::store_purge(&tx,&note_id,n.generation,&json!({"sync":"rejected","purge_state":"rejected","op_id":op_id,"error":{"code":error.code}}))?;
+                    }
                     purge::reject(&tx, &note_id)?;
                     tx.commit()?;
                     permanent = Some(error);

@@ -138,3 +138,13 @@ Tauri `update_invoke`新增固定意图`source`（字段`downloadSource`只为me
 ## 已吊销设备记录移除
 
 `forget_device` 输入 `{action:"forget_device",profile_id,id}`，成功 `{forgotten:true}`；仅当前账号空间可调用，UUID非法为 INVALID_REQUEST；服务端 DEVICE_NOT_REVOKED/NOT_FOUND/AUTH_REQUIRED 如实返回，不因移除记录清其他本地空间或凭据。设备数组可选 `can_remove:boolean`，旧服务缺字段表示不提供入口。
+
+## CLI 单次会话
+
+`MemoApp::open_cli` 绑定 CLI 身份和本次空间，不启动后台网络同步。账号本地事务在同一空间的 sync_state 登记写入代次；收到经过协议校验的确认后，原子更新回执并移除冻结操作。GUI 的常驻会话和服务端线协议沿用既有入口。备份恢复按恢复空间的隔离规则处理这些本地状态。
+
+| CLI 动作 | 输入与结果 |
+| --- | --- |
+| write_receipt | 以空间、笔记 UUID、generation 和操作类型查持久结果；purge 可额外绑定 op_id。未知代次返回 RECEIPT_NOT_FOUND。普通接受返回 op_id 和 rev/seq；冲突使用权威原 rev 及 conflict_note_id、conflict_rev、conflict_seq。 |
+| confirm_observed_purge | 已经观察到永久标记、已保存原请求指纹且 epoch 一致时，用相同 op_id 和 base_rev 重查服务器。成功须与本机权威墓碑的 UUID、rev、seq 匹配。仅观察到墓碑时报告 observed_purged。 |
+| resolve_conflict | copy_id、target_id、original_generation、copy_generation、content。在单一写事务中核对关联、代次和写入资格，按实际目标返回 id、generation、original_id、copy_id。旧代次返回 LOCAL_GENERATION_CONFLICT。 |

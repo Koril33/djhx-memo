@@ -1,7 +1,8 @@
-use crate::Result;
-use djhx_memo_core::{
-    CredentialStore, MemoApp, StoragePaths, native_dataset_choices, private_directory,
+use crate::{
+    Result,
+    credentials::{Callback, Credentials},
 };
+use djhx_memo_core::{MemoApp, StoragePaths, native_dataset_choices, private_directory};
 use serde_json::{Value, json};
 use std::{
     fs::{File, OpenOptions},
@@ -83,24 +84,15 @@ pub fn paths(root: Option<&Path>) -> Result<StoragePaths> {
     })
 }
 
-// The offline commands only operate on the local space.
-struct LocalOnly;
-impl CredentialStore for LocalOnly {
-    fn load(&self, _: String) -> Option<String> {
-        None
-    }
-    fn save(&self, _: String, _: String) -> bool {
-        false
-    }
-    fn remove(&self, _: String) {}
-}
-
 pub struct Session {
     pub app: Arc<MemoApp>,
     pub space: String,
     pub dataset: String,
     pub location: String,
-    pub sync: Value,
+    pub info: Value,
+    pub access: Arc<Credentials>,
+    pub allow_http: bool,
+    pub scoped: bool,
     _lock: File,
 }
 
@@ -113,7 +105,12 @@ fn ensure_private(path: &Path) -> std::io::Result<()> {
 }
 
 impl Session {
-    pub fn open(paths: &StoragePaths, requested: Option<&str>) -> Result<Self> {
+    pub fn open(
+        paths: &StoragePaths,
+        requested: Option<&str>,
+        access: Arc<Credentials>,
+        allow_http: bool,
+    ) -> Result<Self> {
         for dir in [&paths.data, &paths.config, &paths.state, &paths.cache] {
             let parent = Path::new(dir).parent().ok_or("INVALID_ROOT")?;
             // An XDG root may itself be the app directory. Never harden shared ancestors.
@@ -139,8 +136,13 @@ impl Session {
             std::fs::TryLockError::WouldBlock => "DATASET_BUSY",
             _ => "STORAGE_LOCK_FAILED",
         })?;
-        let app = MemoApp::open_native(paths.clone(), APP_ID.into(), Box::new(LocalOnly), false)
-            .map_err(|_| "STORAGE_OPEN_FAILED")?;
+        let app = MemoApp::open_cli(
+            paths.clone(),
+            Box::new(Callback(access.clone())),
+            requested,
+            allow_http,
+        )
+        .map_err(str::to_owned)?;
         let dataset = native_dataset_choices(paths.clone(), APP_ID.into())
             .map_err(|_| "REGISTRY_UNAVAILABLE")?
             .into_iter()
@@ -149,21 +151,27 @@ impl Session {
         let info = invoke(&app, json!({"action":"state"}))?;
         let profile = &info["profile"];
         let space = profile["id"].as_str().ok_or("INVALID_PROFILE")?.to_owned();
-        if profile["kind"] != "local" || requested.is_some_and(|id| id != "local" && id != space) {
-            return Err("SPACE_UNAVAILABLE".into());
-        }
         Ok(Self {
             app,
             space,
             dataset: dataset.dataset_id,
             location: dataset.display_path,
-            sync: info["sync"].clone(),
+            info,
+            access,
+            allow_http,
+            scoped: requested.is_some(),
             _lock: guard,
         })
     }
     pub fn call(&self, mut request: Value) -> Result<Value> {
         request["profile_id"] = json!(self.space);
         invoke(&self.app, request)
+    }
+    pub fn switch(&self, id: &str) -> Result<Value> {
+        invoke(&self.app, json!({"action":"switch","profile_id":id}))
+    }
+    pub fn account(&self) -> bool {
+        self.info["profile"]["kind"] == "account"
     }
     pub fn note(&self, id: &str) -> Result<Value> {
         self.call(json!({"action":"get","id":id}))
