@@ -1,5 +1,7 @@
 package app.djhx.memo
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +14,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** Overview, release action and device preferences have distinct visual groups. */
@@ -26,6 +29,21 @@ fun UpdateSettings(model: MemoModel) {
         }
     }
     val state = updates.status
+    val exportScope = rememberCoroutineScope()
+    val exportPackage = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive"),
+    ) { uri ->
+        if (uri != null) exportScope.launch {
+            try {
+                updates.saveVerifiedPackage(uri)
+                model.reportText(R.string.update_package_exported)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                model.reportText(R.string.update_package_export_failed)
+            }
+        }
+    }
     val candidate = state.optJSONObject("candidate")
     val phase = state.optString("phase")
     val working = updates.operationPending || updates.installing || updates.preferencesPending || updates.recoveryRequired ||
@@ -49,6 +67,11 @@ fun UpdateSettings(model: MemoModel) {
             }
         }
         UpdateSourcePreference(updates, working)
+        if (state.optBoolean("package_verified") && !working) {
+            TextButton(onClick = { exportPackage.launch("djhx-memo-update.apk") }) {
+                Text(stringResource(R.string.update_package_export))
+            }
+        }
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = if (phase == "up_to_date") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant

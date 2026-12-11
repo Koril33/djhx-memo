@@ -167,14 +167,44 @@ class AppUpdates internal constructor(
     }
 
     /** A source edit cancels the old transfer and waits for Rust's operation gate. */
-    fun changeSource(source: String) {
-        if (source !in setOf("memo", "github")) return
+    fun changeSource(source: String, customBaseUrl: String? = null) {
+        if (source !in setOf("memo", "github", "custom")) return
+        if (source == "custom" && customBaseUrl == null) return
         if (preferencesPending || installing || recoveryRequired) return
         preferencesPending = true
         scope.launch {
             try {
-                status = updateState { service.setDownloadSource(source) }
+                status = updateState {
+                    if (customBaseUrl == null) service.setDownloadSource(source)
+                    else service.setCustomDownloadBase(customBaseUrl)
+                }
             } finally { preferencesPending = false }
+        }
+    }
+
+    /** Saves an APK through the caller's new SAF document without starting installation. */
+    internal suspend fun saveVerifiedPackage(uri: Uri) {
+        if (uri.scheme != "content" || installing || recoveryRequired || operationPending) {
+            updateFailure("UPDATE_BUSY")
+        }
+        val release = status.optJSONObject("candidate") ?: updateFailure("UPDATE_PACKAGE")
+        pendingCommands++
+        try {
+            withContext(Dispatchers.IO) {
+                val directory = File(app.cacheDir, "update-export")
+                uniffi.djhx_memo_core.privateBackupStaging(directory.absolutePath)
+                val temporary = File(directory, "${java.util.UUID.randomUUID()}.apk")
+                try {
+                    val code = service.saveVerifiedPackage(temporary.absolutePath)
+                    if (code != "OK") updateFailure(code)
+                    UpdateInstaller(app).verify(temporary, release)
+                    publishBackupDocument(app.contentResolver, uri, temporary)
+                } finally {
+                    temporary.delete()
+                }
+            }
+        } finally {
+            pendingCommands--
         }
     }
 

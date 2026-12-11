@@ -11,9 +11,12 @@
   import Help from './Help.svelte';
   import ShareDialog from './ShareDialog.svelte';
   import ImageStorage from './ImageStorage.svelte';
+  import StorageBackup from './StorageBackup.svelte';
+  import ScheduledBackup from './ScheduledBackup.svelte';
+  import StorageOverview from './StorageOverview.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
-  import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
+  import { call, native, errorText, coreErrorText, decodeCore, InvokeError } from './lib/bridge';
   import type { ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
@@ -545,6 +548,24 @@
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
   let polling = false;
+  let scheduledBackupTimer: ReturnType<typeof setInterval> | undefined;
+  let checkingScheduledBackup = false;
+
+  async function checkScheduledBackup(): Promise<void> {
+    if (checkingScheduledBackup || busy || lifecyclePending || transitioning || noteNavigating || editor.composing)
+      return;
+    checkingScheduledBackup = true;
+    try {
+      if (!(await native<boolean>('scheduled_backup_ready'))) return;
+      await editor.flush();
+      if (editor.unsaved || editor.composing || busy || lifecyclePending || transitioning || noteNavigating) return;
+      await native('run_next_backup_schedule');
+    } catch {
+      // The settings card reports the worker's individual attempt.
+    } finally {
+      checkingScheduledBackup = false;
+    }
+  }
   let unlisteners: UnlistenFn[] = [];
   let editorFocused = false;
   let modalDepth = 0;
@@ -1961,12 +1982,14 @@
         await refreshState(true);
         await readNativePresentation();
         foreground();
+        void checkScheduledBackup();
+        scheduledBackupTimer = setInterval(() => void checkScheduledBackup(), 60_000);
         poll = setInterval(() => {
           if (polling || busy || lifecyclePending) return;
           polling = true;
           void refreshState()
             .catch((error) => {
-              failure = error;
+              if (!(error instanceof InvokeError && error.detail.code === 'UPDATE_BUSY')) failure = error;
             })
             .finally(() => {
               polling = false;
@@ -1987,6 +2010,7 @@
     ++highlightRequest;
     clearTimeout(highlightTimer);
     clearInterval(poll);
+    clearInterval(scheduledBackupTimer);
     clearTimeout(searchTimer);
     unlisteners.forEach((stop) => stop());
     editor.dispose();
@@ -3186,8 +3210,9 @@
           <button class="secondary-button" disabled={busy || preferenceTransfer}
             on:click={() => run(() => transferPreferences(false))}>{t('exportPreferences')}</button>
         {:else}
-          <button class="secondary-button" disabled={busy}
-            on:click={() => run(() => native<void>('inspect_native_storage'))}>{t('inspectStorage')}</button>
+          <StorageOverview {language} flush={() => editor.flush()} />
+          <StorageBackup {language} flush={() => editor.flush()} />
+          <ScheduledBackup {language} />
           <Help id="export-help" heading={t('exportSpace')} label={t('helpTitle')}
             >{t('exportHelp')}</Help
           >

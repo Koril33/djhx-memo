@@ -32,7 +32,8 @@
 | 普通状态根 `device-state.json` | DeviceState / device_state | 按数据集隔离的选择、设备绑定和系统凭据引用 |
 | 普通状态根 `update-state.json` | UpdateState / update_state | 普通检查/延后/尝试状态及安装会话恢复，不能覆盖固定安全锚 |
 | 普通状态根 `backup-jobs.json`、`backup-ledger.json` | BackupJobs、BackupLedger | 本机任务、授权/秘密引用、成功输出身份及轮换范围 |
-| 固定 bootstrap 的 `operations/<operation-id>.json` | Transaction / transaction | 跨目录/输出事务与提交恢复证据，不进入用户数据备份 |
+| 固定 bootstrap 的 `operations/<operation-id>.json` | Transaction / transaction | 跨目录/手动输出事务与提交恢复证据，不进入用户数据备份 |
+| 同目录 `backup-publication.json` | BackupPublication / backup_publication | 定期任务持有跨进程排他锁时的单个输出回执，嵌入同一 OutputCommit 定义，不含临时能力或秘密 |
 | 同目录 `results/<operation-id>.json`、`reports/<operation-id>.json` | OperationReceipt、ValidationReport | 持久请求回执与只读报告；能力 ID 不作为持久授权 |
 | 空间库单行 `storage_identity` 的逻辑投影 | SpaceBinding / space_binding | dataset/profile/kind/server/user、identity_revision、来源绑定；不是另一份可手改 JSON 文件 |
 | 归档根 `manifest.json` | BackupManifest / backup_manifest | 文件角色、确切大小/hash、库 schema、缺失对象和备份范围 |
@@ -154,7 +155,7 @@ Windows 使用同卷受支持的原子替换及 FlushFileBuffers；不得用不�
 
 ### 7.2 输出发布与 SAF
 
-Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF target、provider_identity、长度、archive/manifest SHA-256、完整性及 created/writing/verified/published/ledger_recorded 阶段。输出 URI 在写首字节前登记，最终长度/摘要在发布前登记，不以失效的 capability ID 恢复。输出发布与定位提交是两类不同提交点。
+Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF target、provider_identity、长度、archive/manifest SHA-256、完整性及 created/writing/verified/published/ledger_recorded 阶段。输出 URI 在写首字节前登记，最终长度/摘要在发布前登记，不以失效的 capability ID 恢复。输出发布与定位提交是两类不同提交点。定期任务使用固定引导目录的 BackupPublication 输出回执。原生层拿到新输出身份后、写首字节前登记精确长度、归档及清单摘要和已授权目录身份。恢复仍需原生授权重验同一输出，认证、长度和摘要均对应后才能补记 published 和 ledger。未能证明的输出保留回执等待用户处理，不自动另建或删除。
 
 普通文件先写独立临时输出、finish/同步和读回核验，再以不覆盖用户文件的方式发布；不支持可靠无覆盖发布的目标，用唯一新文件名并核对文件身份。SAF 以能力描述的创建/写入/关闭/读回协议发布，新 URI 只在完整核验后登记到 ledger。取消或进程终止留下的 URI 不能当成功输出，清理前重验归属且不得替换上一成功文件。
 
@@ -170,7 +171,7 @@ Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF
 
 默认 memo 和 GitHub 沿既有来源；custom 只接受用户在可信设置中选择的 HTTPS 基址：无 userinfo、query、fragment，使用 IDNA 规范主机和有效端口，路径由标准 URL 库拼接固定 `v<version>/<产品文件名>`。拒绝 `.`/`..`、编码分隔符、控制字符与 scheme-relative URL；不从目录的任意字段拼接目标路径。镜像请求不发账号 token/cookie，不复用账号 HTTP 客户端，不跟随镜像重定向。
 
-签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。Linux 仅展示/打开下载地址，不在本任务中获得后台安装能力。
+签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。Linux 保留浏览器下载和系统安装。使用自定义镜像时，用户可发起签名目录核验，取统一发行的已签名版本号拼接该版本的 DEB 地址。目录的 Windows 条目不提供 DEB 摘要，Linux 也不在应用内下载、核验或安装 DEB。
 
 ## 9. 声明式验证与实施边界
 

@@ -6,7 +6,7 @@ use std::path::Path;
 
 pub(crate) mod backfill;
 
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_local.sql"),
     include_str!("../migrations/0002_search.sql"),
     include_str!("../migrations/0003_permanent_deletion.sql"),

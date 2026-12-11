@@ -345,6 +345,19 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                         }
                         "data" -> {
                             item {
+                                LocalBackupFiles.current?.let { BackupControls(it, !model.busy && model.bootstrap == null) }
+                            }
+                            item {
+                                LocalBackupSchedule.current?.let { scheduler ->
+                                    TextButton(onClick = scheduler::show, enabled = !model.busy) {
+                                        Text(stringResource(R.string.backup_schedule_title))
+                                    }
+                                }
+                                LocalStorageInventory.current?.let { inventory ->
+                                    TextButton(onClick = inventory, enabled = !model.busy) {
+                                        Text(stringResource(R.string.storage_overview))
+                                    }
+                                }
                                 LocalStorageInspection.current?.let { inspect ->
                                     TextButton(onClick = inspect, enabled = !model.busy) {
                                         Text(stringResource(R.string.storage_inspection))

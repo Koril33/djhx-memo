@@ -518,6 +518,9 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         }
     }
 
+    internal suspend fun flushForScheduledBackup(): Boolean =
+        !busy && !exportActive && imageEdit == null && !compositionActive && flush()
+
     /** Refuses handoff while composition or another UI operation is unresolved. */
     suspend fun prepareUpdate(): Boolean {
         if (busy || exportActive || imageEdit != null) return false
@@ -1074,6 +1077,23 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
             gateway.call("switch", "profile_id" to target)
             clearSelection()
             refreshAll()
+        }
+    }
+
+    internal suspend fun activateDataset(activate: suspend () -> Unit): Boolean {
+        if (busy || updateLocked || compositionActive) return false
+        busy = true
+        stateRequest++
+        listRequest++
+        try {
+            if (!flush()) return false
+            activate()
+            clearSelection()
+            notes = emptyList()
+            refreshAll()
+            return true
+        } finally {
+            busy = false
         }
     }
 

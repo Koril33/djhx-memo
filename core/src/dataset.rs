@@ -3,8 +3,8 @@ use crate::{
     db,
     model::{self, AppError, Profile, Registry, Result},
     storage_paths::{
-        Context, StoragePaths, check_private_directory as check_directory, file_exists, invalid,
-        private_directory, read_json, timestamp, valid_timestamp, write_json,
+        Context, Locations, StoragePaths, check_private_directory as check_directory, file_exists,
+        invalid, private_directory, read_json, timestamp, valid_timestamp, write_json,
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -16,6 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::{Uuid, Variant};
+
+pub(crate) mod restore;
 
 pub(crate) fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     input: D,
@@ -113,9 +115,9 @@ impl RecoveryOrigin {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    id: String,
-    kind: String,
+pub(crate) struct Entry {
+    pub(crate) id: String,
+    pub(crate) kind: String,
     label: String,
     #[serde(deserialize_with = "nullable")]
     server_url: Option<String>,
@@ -139,7 +141,7 @@ impl Entry {
             recovery_origin: origin.cloned(),
         }
     }
-    fn profile(&self) -> Profile {
+    pub(crate) fn profile(&self) -> Profile {
         Profile {
             id: self.id.clone(),
             kind: self.kind.clone(),
@@ -177,7 +179,7 @@ impl Entry {
                 _ => false,
             }
     }
-    fn collection(&self) -> &'static str {
+    pub(crate) fn collection(&self) -> &'static str {
         if self.kind == "recovery" {
             "recovery"
         } else {
@@ -188,11 +190,11 @@ impl Entry {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Profiles {
+pub(crate) struct Profiles {
     document_type: String,
     format_version: u32,
     dataset_id: String,
-    profiles: Vec<Entry>,
+    pub(crate) profiles: Vec<Entry>,
 }
 
 impl Profiles {
@@ -204,7 +206,7 @@ impl Profiles {
             profiles,
         }
     }
-    fn validate(&self, dataset: &str, allow_http: bool) -> Result<()> {
+    pub(crate) fn validate(&self, dataset: &str, allow_http: bool) -> Result<()> {
         let mut ids = HashSet::new();
         let mut accounts = HashSet::new();
         if self.document_type != "profiles"
@@ -232,19 +234,112 @@ impl Profiles {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Storage {
+pub(crate) struct Storage {
     document_type: String,
     format_version: u32,
-    dataset_id: Uuid,
+    pub(crate) dataset_id: Uuid,
     layout_version: u32,
     created_at: String,
-    location_generation: String,
-    lifecycle: String,
+    pub(crate) location_generation: String,
+    pub(crate) lifecycle: String,
     #[serde(deserialize_with = "nullable")]
     retired_by: Option<Uuid>,
     #[serde(deserialize_with = "nullable")]
-    restored_from: Option<()>,
-    evidence: [(); 0],
+    restored_from: Option<RestoreOrigin>,
+    pub(crate) evidence: Vec<Evidence>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RestoreOrigin {
+    backup_id: Uuid,
+    dataset_id: Uuid,
+    restored_at: String,
+    archive_sha256: String,
+    profile_map: Vec<ProfileMap>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ProfileMap {
+    source_profile_id: String,
+    new_profile_id: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Evidence {
+    pub(crate) sha256: String,
+    pub(crate) source_dataset_id: Uuid,
+    pub(crate) source_profile_id: String,
+    pub(crate) source_kind: String,
+    pub(crate) schema_version: u32,
+    pub(crate) migrations_sha256: String,
+    preserved_at: String,
+}
+
+pub(crate) fn storage_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl Storage {
+    pub(crate) fn validate_archive(&self, id: &str) -> Result<()> {
+        let valid_uuid = |id: Uuid| uuid(&id.to_string());
+        if self.document_type != "storage"
+            || self.format_version != 1
+            || self.layout_version != 1
+            || self.dataset_id.to_string() != id
+            || !uuid(id)
+            || !valid_timestamp(&self.created_at)
+            || decimal(&self.location_generation).is_none_or(|n| n == 0)
+            || !match (&*self.lifecycle, self.retired_by) {
+                ("active", None) => true,
+                ("retired", Some(operation)) => valid_uuid(operation),
+                _ => false,
+            }
+            || self.evidence.len() > 4096
+        {
+            return Err(ownership());
+        }
+        if let Some(origin) = &self.restored_from {
+            let mut sources = HashSet::new();
+            let mut destinations = HashSet::new();
+            if !valid_uuid(origin.backup_id)
+                || !valid_uuid(origin.dataset_id)
+                || origin.dataset_id == self.dataset_id
+                || !valid_timestamp(&origin.restored_at)
+                || !storage_digest(&origin.archive_sha256)
+                || !(1..=128).contains(&origin.profile_map.len())
+                || origin.profile_map.iter().any(|item| {
+                    !uuid(&item.source_profile_id)
+                        || !uuid(&item.new_profile_id)
+                        || item.source_profile_id == item.new_profile_id
+                        || !sources.insert(&item.source_profile_id)
+                        || !destinations.insert(&item.new_profile_id)
+                })
+                || !sources.is_disjoint(&destinations)
+            {
+                return Err(ownership());
+            }
+        }
+        let mut digests = HashSet::new();
+        if self.evidence.iter().any(|entry| {
+            !storage_digest(&entry.sha256)
+                || !digests.insert(&entry.sha256)
+                || !valid_uuid(entry.source_dataset_id)
+                || !uuid(&entry.source_profile_id)
+                || !matches!(entry.source_kind.as_str(), "local" | "account" | "recovery")
+                || !(1..=i32::MAX as u32).contains(&entry.schema_version)
+                || !storage_digest(&entry.migrations_sha256)
+                || !valid_timestamp(&entry.preserved_at)
+        }) {
+            return Err(ownership());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -335,7 +430,6 @@ pub fn inspect_storage(
     allow_http: bool,
 ) -> StorageInspection {
     let bootstrap = paths.bootstrap();
-    let data = PathBuf::from(&paths.data);
     let mut report = StorageInspection {
         registry_valid: false,
         previous_registry_available: false,
@@ -343,22 +437,36 @@ pub fn inspect_storage(
         unavailable_spaces: vec![],
         unregistered_spaces: vec![],
     };
-    if check_directory(&data).is_err() || check_directory(&bootstrap).is_err() {
+    if check_directory(&bootstrap).is_err() {
         return report;
     }
-    report.transaction_pending = ["dataset-init.json", "space-transaction.json"]
-        .iter()
-        .any(|name| file_exists(&bootstrap.join(name)).unwrap_or(false));
+    report.transaction_pending = [
+        "dataset-init.json",
+        "space-transaction.json",
+        "location-transaction.json",
+    ]
+    .iter()
+    .any(|name| file_exists(&bootstrap.join(name)).unwrap_or(false));
     let active = paths.read_context(&application_id).and_then(|context| {
         paths
             .read_locations(&context)
-            .map(|location| (context, location.active_dataset_id))
+            .map(|location| (context, location))
     });
+    let effective = active
+        .as_ref()
+        .map(|(_, location)| location.paths())
+        .unwrap_or(paths);
+    let data = PathBuf::from(&effective.data);
+    if check_directory(&data).is_err() {
+        return report;
+    }
     let mut registered = HashSet::new();
-    if let Ok((context, Some(dataset))) = active {
+    if let Ok((context, locations)) = active
+        && let Some(dataset) = locations.active_dataset_id
+    {
         let store = Dataset {
             data: data.clone(),
-            state: PathBuf::from(&paths.state),
+            state: PathBuf::from(&effective.state),
             bootstrap,
             context_id: context.context_id,
             id: dataset.to_string(),
@@ -413,7 +521,9 @@ impl Dataset {
     ) -> Result<(Self, Registry, File)> {
         paths.initialize(application_id)?;
         let context = paths.read_context(application_id)?;
-        let data = PathBuf::from(&paths.data);
+        let locations = paths.read_locations(&context)?;
+        let effective = locations.paths();
+        let data = PathBuf::from(&effective.data);
         let lockfile = data.join(".instance.lock");
         file_exists(&lockfile)?;
         let guard = OpenOptions::new()
@@ -427,14 +537,13 @@ impl Dataset {
             .map_err(|_| AppError::new("LOCAL_STORAGE_FAILED", "已有实例正在使用此数据目录"))?;
         let mut this = Self {
             data,
-            state: PathBuf::from(&paths.state),
+            state: PathBuf::from(&effective.state),
             bootstrap: paths.bootstrap(),
             context_id: context.context_id,
             id: String::new(),
             local_id: String::new(),
             allow_http,
         };
-        let locations = paths.read_locations(&context)?;
         let journal = this.bootstrap.join("dataset-init.json");
         if file_exists(&journal)? || locations.active_dataset_id.is_none() {
             let init = if file_exists(&journal)? {
@@ -454,17 +563,19 @@ impl Dataset {
             this.finish_init(paths, &context, &init)?;
             remove_journal(&journal)?;
         }
-        let active = paths
-            .read_locations(&context)?
-            .active_dataset_id
-            .ok_or_else(ownership)?;
+        let committed = paths.read_locations(&context)?;
+        let active = committed.active()?;
+        if active.active_location.value() != effective.data {
+            return Err(ownership());
+        }
+        this.id = active.dataset_id.to_string();
         let storage: Storage = read_json(&this.data.join("storage.json"))?;
-        if storage != Self::header(active, storage.created_at.clone())
-            || !valid_timestamp(&storage.created_at)
+        storage.validate_archive(&this.id)?;
+        if storage.lifecycle != "active"
+            || storage.location_generation != active.location_generation
         {
             return Err(ownership());
         }
-        this.id = active.to_string();
         let journal = this.bootstrap.join("space-transaction.json");
         if file_exists(&journal)? {
             this.finish_change(&read_json(&journal)?)?;
@@ -495,14 +606,125 @@ impl Dataset {
         let state = this.state.join("device-state.json");
         match read_json::<DeviceState>(&state) {
             Ok(value) => {
+                let changed_dataset = value.selected_dataset_id.as_deref() != Some(&this.id);
                 if let Some(valid) = this.device_projection(value, &registry) {
                     registry = valid;
+                    if changed_dataset {
+                        this.save_device(&registry)?;
+                    }
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => this.save_device(&registry)?,
             Err(_) => {} // Keep damage intact. No credentials are consulted without a verified file.
         }
         Ok((this, registry, guard))
+    }
+
+    /// Prepared destinations are verified without consulting credentials or device bindings.
+    pub(crate) fn validate_location(
+        data: &Path,
+        bootstrap: &Path,
+        context_id: Uuid,
+        dataset_id: Uuid,
+        generation: &str,
+        allow_http: bool,
+        quick_check: bool,
+    ) -> Result<()> {
+        check_directory(data)?;
+        let dataset = Self {
+            data: data.to_owned(),
+            state: PathBuf::new(),
+            bootstrap: bootstrap.to_owned(),
+            context_id,
+            id: dataset_id.to_string(),
+            local_id: String::new(),
+            allow_http,
+        };
+        let storage: Storage = read_json(&data.join("storage.json"))?;
+        storage.validate_archive(&dataset.id)?;
+        if storage.lifecycle != "active" || storage.location_generation != generation {
+            return Err(ownership());
+        }
+        for entry in &dataset.profiles()?.profiles {
+            let db = dataset.verify(entry)?;
+            if quick_check {
+                db.pragma_update(None, "cache_size", -2048)?;
+                let result: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+                if result != "ok" {
+                    return Err(ownership());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn update_generation(data: &Path, dataset: Uuid, generation: &str) -> Result<()> {
+        let path = data.join("storage.json");
+        let mut storage: Storage = read_json(&path)?;
+        storage.validate_archive(&dataset.to_string())?;
+        if storage.lifecycle != "active"
+            || decimal(generation)
+                != decimal(&storage.location_generation).and_then(|n| n.checked_add(1))
+        {
+            return Err(ownership());
+        }
+        storage.location_generation = generation.into();
+        write_json(&path, &storage)?;
+        Ok(())
+    }
+
+    pub(crate) fn retire_location(
+        data: &Path,
+        dataset: Uuid,
+        generation: &str,
+        operation: Uuid,
+    ) -> Result<()> {
+        check_directory(data)?;
+        let path = data.join("storage.json");
+        let mut storage: Storage = read_json(&path)?;
+        storage.validate_archive(&dataset.to_string())?;
+        if storage.location_generation != generation
+            || storage.lifecycle == "retired" && storage.retired_by != Some(operation)
+        {
+            return Err(ownership());
+        }
+        if storage.retired_by.is_none() {
+            storage.lifecycle = "retired".into();
+            storage.retired_by = Some(operation);
+            write_json(&path, &storage)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn create_empty(
+        data: &Path,
+        bootstrap: &Path,
+        context_id: Uuid,
+        dataset_id: Uuid,
+        allow_http: bool,
+    ) -> Result<()> {
+        let mut profile = Profile::local();
+        profile.id = Uuid::new_v4().to_string();
+        let dataset = Self {
+            data: data.to_owned(),
+            state: PathBuf::new(),
+            bootstrap: bootstrap.to_owned(),
+            context_id,
+            id: dataset_id.to_string(),
+            local_id: profile.id.clone(),
+            allow_http,
+        };
+        dataset.check_empty_root()?;
+        let entry = Entry::from_profile(&profile, None);
+        dataset.prepare(&entry, None, None)?;
+        let profiles = Profiles::new(dataset.id.clone(), vec![entry]);
+        write_json(
+            &data.join("storage.json"),
+            &Self::header(dataset_id, timestamp()),
+        )?;
+        write_json(&data.join("profiles.previous.json"), &profiles)?;
+        write_json(&data.join("profiles.json"), &profiles)?;
+        Ok(())
     }
 
     pub(crate) fn id(&self) -> &str {
@@ -564,7 +786,7 @@ impl Dataset {
             lifecycle: "active".into(),
             retired_by: None,
             restored_from: None,
-            evidence: [],
+            evidence: Vec::new(),
         }
     }
 
@@ -770,6 +992,14 @@ impl Dataset {
                 "空间登记需要恢复，请重启应用并保留原文件",
             ));
         }
+        let locations: Locations = read_json(&self.bootstrap.join("locations.json"))?;
+        let active = locations.active()?;
+        if locations.context_id != self.context_id
+            || active.dataset_id.to_string() != self.id
+            || Path::new(active.active_location.value()) != self.data
+        {
+            return Err(ownership());
+        }
         Ok(())
     }
 
@@ -950,18 +1180,32 @@ impl Dataset {
             || state.format_version != 1
             || state.context_id != self.context_id
             || decimal(&state.revision).is_none()
-            || state.selected_dataset_id.as_deref() != Some(&self.id)
-            || state.selections.len() != 1
-            || state.bindings.len() > 128
+            || state
+                .selected_dataset_id
+                .as_deref()
+                .is_some_and(|id| !uuid(id))
+            || state.selections.len() > 128
+            || state.bindings.len() > 16384
         {
             return None;
         }
-        let selection = &state.selections[0];
-        if selection.dataset_id != self.id
-            || registry
-                .profiles
-                .iter()
-                .all(|p| p.id != selection.profile_id)
+        let mut selected_datasets = HashSet::new();
+        if state.selections.iter().any(|selection| {
+            !uuid(&selection.dataset_id)
+                || !uuid(&selection.profile_id)
+                || !selected_datasets.insert(&selection.dataset_id)
+        }) {
+            return None;
+        }
+        let selection = state
+            .selections
+            .iter()
+            .find(|entry| entry.dataset_id == self.id)
+            .map_or(&self.local_id, |entry| &entry.profile_id);
+        if registry
+            .profiles
+            .iter()
+            .all(|profile| &profile.id != selection)
         {
             return None;
         }
@@ -972,11 +1216,12 @@ impl Dataset {
             profile.device_id = None;
         }
         let mut ids = HashSet::new();
-        for binding in state.bindings {
-            if binding.dataset_id != self.id
-                || !ids.insert(binding.profile_id.clone())
-                || !uuid(&binding.device_id)
-            {
+        for binding in state
+            .bindings
+            .into_iter()
+            .filter(|binding| binding.dataset_id == self.id)
+        {
+            if !ids.insert(binding.profile_id.clone()) || !uuid(&binding.device_id) {
                 return None;
             }
             let profile = updated
@@ -1009,19 +1254,17 @@ impl Dataset {
                 updated.persistent_bindings.insert(profile.id.clone());
             }
         }
-        updated.selected.clone_from(&selection.profile_id);
+        updated.selected.clone_from(selection);
         Some(updated)
     }
 
     pub(crate) fn save_device(&self, registry: &Registry) -> Result<()> {
         let path = self.state.join("device-state.json");
         let existing = file_exists(&path)?;
-        let old = read_json::<DeviceState>(&path).ok();
-        if existing
-            && old
-                .as_ref()
-                .is_none_or(|state| self.device_projection(state.clone(), registry).is_none())
-        {
+        let old = read_json::<DeviceState>(&path)
+            .ok()
+            .filter(|state| self.device_projection(state.clone(), registry).is_some());
+        if existing && old.is_none() {
             let snapshot = self
                 .state
                 .join(format!("device-state-invalid-{}.json", Uuid::new_v4()));
@@ -1040,31 +1283,42 @@ impl Dataset {
             sync_directory(&self.state)?;
         }
         let revision = old
-            .filter(|s| s.context_id == self.context_id)
+            .as_ref()
             .and_then(|s| decimal(&s.revision))
             .unwrap_or(0)
             .checked_add(1)
             .ok_or_else(ownership)?;
-        let bindings = registry
-            .profiles
-            .iter()
-            .filter(|p| p.kind == "account")
-            .filter_map(|p| {
-                p.device_id.as_ref().map(|device| Binding {
-                    dataset_id: self.id.clone(),
-                    profile_id: p.id.clone(),
-                    device_id: device.clone(),
-                    logged_out: registry.logged_out.contains(&p.id),
-                    credential_ref: if !registry.logged_out.contains(&p.id)
-                        && registry.persistent_bindings.contains(&p.id)
-                    {
-                        self.credential_key(p)
-                    } else {
-                        None
-                    },
-                })
-            })
-            .collect();
+        let (mut selections, mut bindings) = old.map_or_else(
+            || (vec![], vec![]),
+            |state| (state.selections, state.bindings),
+        );
+        selections.retain(|selection| selection.dataset_id != self.id);
+        selections.push(Selection {
+            dataset_id: self.id.clone(),
+            profile_id: registry.selected.clone(),
+        });
+        bindings.retain(|binding| binding.dataset_id != self.id);
+        bindings.extend(
+            registry
+                .profiles
+                .iter()
+                .filter(|p| p.kind == "account")
+                .filter_map(|p| {
+                    p.device_id.as_ref().map(|device| Binding {
+                        dataset_id: self.id.clone(),
+                        profile_id: p.id.clone(),
+                        device_id: device.clone(),
+                        logged_out: registry.logged_out.contains(&p.id),
+                        credential_ref: if !registry.logged_out.contains(&p.id)
+                            && registry.persistent_bindings.contains(&p.id)
+                        {
+                            self.credential_key(p)
+                        } else {
+                            None
+                        },
+                    })
+                }),
+        );
         write_json(
             &path,
             &DeviceState {
@@ -1073,10 +1327,7 @@ impl Dataset {
                 context_id: self.context_id,
                 revision: revision.to_string(),
                 selected_dataset_id: Some(self.id.clone()),
-                selections: vec![Selection {
-                    dataset_id: self.id.clone(),
-                    profile_id: registry.selected.clone(),
-                }],
+                selections,
                 bindings,
             },
         )?;
@@ -1105,7 +1356,7 @@ fn check_db_files(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_identity(db: &Connection, dataset: &str, entry: &Entry) -> Result<()> {
+pub(crate) fn verify_identity(db: &Connection, dataset: &str, entry: &Entry) -> Result<()> {
     use rusqlite::types::Value;
     let expected = [
         Value::from(dataset.to_owned()),

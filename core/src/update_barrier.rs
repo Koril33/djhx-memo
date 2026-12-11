@@ -30,6 +30,10 @@ impl ActivityGate {
         Ok(ActivityLease(self.clone()))
     }
     fn pause(&self) -> bool {
+        self.pause_until(|| false)
+    }
+
+    pub(crate) fn pause_until(&self, canceled: impl Fn() -> bool) -> bool {
         let Ok(mut state) = self.state.lock() else {
             return false;
         };
@@ -40,18 +44,21 @@ impl ActivityGate {
         let deadline = Instant::now() + Duration::from_secs(40);
         while state.1 > 0 {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let Ok((next, timeout)) = self.idle.wait_timeout(state, remaining) else {
-                return false;
-            };
-            state = next;
-            if timeout.timed_out() {
+            if remaining.is_zero() || canceled() {
                 state.0 = false;
                 return false;
             }
+            let Ok((next, _)) = self
+                .idle
+                .wait_timeout(state, remaining.min(Duration::from_millis(100)))
+            else {
+                return false;
+            };
+            state = next;
         }
         true
     }
-    fn resume(&self) {
+    pub(crate) fn resume(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.0 = false;
         }

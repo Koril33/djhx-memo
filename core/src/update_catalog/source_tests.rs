@@ -175,3 +175,70 @@ fn source_switch_cannot_repair_corrupt_security_state_or_change_preparing_instal
     drop(state);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn custom_base_preserves_only_the_canonical_asset_and_redacts_redirect_material() {
+    let (trust, bytes, _) = super::tests::fixture();
+    let (catalog, _, _) = decode(&bytes, &trust, super::tests::now(), "app.djhx.memo").unwrap();
+    let target = "windows-x86_64-nsis";
+    let mut release = catalog.targets[target].clone();
+    let filename = format!("djhx-memo-{}-windows-x64-setup.exe", release.version);
+    release.url = format!(
+        "https://github.com/Koril33/djhx-memo/releases/download/{}/{filename}",
+        release.tag
+    );
+    let base = "https://mirror.example.invalid:8443/repo/";
+    assert_eq!(
+        download_url_for(&release, target, DownloadSource::Custom, Some(base)).unwrap(),
+        format!("{base}{}/{filename}", release.tag)
+    );
+    for rejected in [
+        "https:///mirror.example.invalid",
+        "https://@mirror.example.invalid",
+        "https://mirror.example.invalid/%2e%2e/a",
+        "https://mirror.example.invalid/path%252fother",
+        "https://mirror.example.invalid/path#fragment",
+        "https://mirror.example.invalid/path?key=fixture",
+    ] {
+        assert_eq!(
+            download_url_for(&release, target, DownloadSource::Custom, Some(rejected)),
+            Err("UPDATE_SOURCE")
+        );
+    }
+    let mut altered = release.clone();
+    altered.url = altered.url.replace(&filename, "anything.exe");
+    assert_eq!(
+        download_url_for(&altered, target, DownloadSource::Custom, Some(base)),
+        Err("UPDATE_CATALOG")
+    );
+}
+
+#[test]
+fn native_custom_source_does_not_change_catalog_or_security_anchor() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::storage_paths::fixture_paths(root.path());
+    let app = crate::APPLICATION_ID.to_owned();
+    crate::prepare_storage(paths.clone(), app.clone()).unwrap();
+    let service = UpdateService::new(
+        paths.clone(),
+        "windows-x86_64-nsis".into(),
+        "0.2.15".into(),
+        0,
+        app.clone(),
+    );
+    let before = serde_json::from_str::<serde_json::Value>(&service.snapshot()).unwrap();
+    let anchor = paths.bootstrap().join("replay-anchor.json");
+    let anchor_bytes = fs::read(&anchor).unwrap();
+    let base = "https://mirror.example.invalid:8443/repo/";
+    let selected: serde_json::Value =
+        serde_json::from_str(&service.set_custom_download_base(base.into())).unwrap();
+    assert_eq!(selected["download_source"], "custom");
+    assert_eq!(selected["custom_base_url"], base);
+    assert_eq!(selected["catalog_url"], before["catalog_url"]);
+    assert_eq!(fs::read(&anchor).unwrap(), anchor_bytes);
+    let reopened = UpdateService::new(paths, "windows-x86_64-nsis".into(), "0.2.15".into(), 0, app);
+    let after: serde_json::Value = serde_json::from_str(&reopened.snapshot()).unwrap();
+    assert_eq!(after["download_source"], "custom");
+    assert_eq!(after["custom_base_url"], base);
+    assert_eq!(after["catalog_verified"], false);
+}

@@ -66,7 +66,7 @@ fn with_user_sid<T>(read: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
     }
 }
 
-pub(super) fn create(path: &Path) -> io::Result<()> {
+pub(crate) fn create(path: &Path) -> io::Result<()> {
     with_user_sid(|sid| {
         // SAFETY: the SID is valid during the callback; returned strings and descriptors
         // are LocalAlloc-owned and retained through CreateDirectoryW.
@@ -159,4 +159,26 @@ pub(super) fn check(path: &Path) -> io::Result<()> {
             Ok(())
         }
     })
+}
+
+pub(super) fn atomic_replace(staging: tempfile::TempPath, path: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        SetFileAttributesW,
+    };
+    let source = wide(&staging);
+    let destination = wide(path);
+    // Both paths are NUL terminated. Staging was synced and created in the destination directory.
+    unsafe {
+        if SetFileAttributesW(source.as_ptr(), FILE_ATTRIBUTE_NORMAL) == 0
+            || MoveFileExW(
+                source.as_ptr(),
+                destination.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }

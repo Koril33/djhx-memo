@@ -23,7 +23,9 @@ use tauri_plugin_opener::OpenerExt;
 mod attachment;
 mod brand;
 mod paste;
+mod scheduled_backup;
 mod storage;
+mod storage_backup;
 mod tray_brand;
 mod update;
 
@@ -627,7 +629,9 @@ fn open_native_window(
     window_config: tauri::utils::config::WindowConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
     djhx_memo_core::prepare_storage(paths.clone(), id.clone())?;
-    let webview_data = Path::new(&paths.cache).join("webview");
+    let effective =
+        djhx_memo_core::storage_locations::effective_storage_paths(paths.clone(), id.clone())?;
+    let webview_data = Path::new(&effective.cache).join("webview");
     djhx_memo_core::private_directory(&webview_data)?;
     let core = MemoApp::open_native(
         paths.clone(),
@@ -635,14 +639,17 @@ fn open_native_window(
         Box::new(SystemCredentials(id.clone())),
         cfg!(debug_assertions),
     )?;
-    app.manage(paths.clone());
-    app.manage(djhx_memo_core::NativePreferences::new(paths.clone()));
+    app.manage(storage::BootstrapPaths(paths.clone()));
+    app.manage(effective.clone());
+    app.manage(djhx_memo_core::NativePreferences::new(effective));
     let supports_updates =
         cfg!(all(windows, target_arch = "x86_64")) && id == djhx_memo_core::APPLICATION_ID;
     let updates = djhx_memo_core::UpdateService::new(
         paths,
         if supports_updates {
             "windows-x86_64-nsis"
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            "linux-browser-deb"
         } else {
             "system-managed"
         }
@@ -856,8 +863,20 @@ fn main() {
             storage::export_preferences,
             storage::import_preferences,
             storage::inspect_native_storage,
+            storage::storage_overview,
+            storage::open_storage_directory,
+            storage::export_storage_manifest,
+            storage::change_storage_directory,
+            scheduled_backup::backup_schedule_status,
+            scheduled_backup::configure_backup_schedule,
+            scheduled_backup::delete_backup_schedule,
+            scheduled_backup::scheduled_backup_ready,
+            scheduled_backup::run_next_backup_schedule,
+            storage_backup::write_dataset_backup,
+            storage_backup::check_dataset_backup,
+            storage_backup::cancel_dataset_backup,
             system_appearance
-            ,update::update_invoke, update::install_update
+            ,update::update_invoke, update::install_update, update::export_verified_update
         ])
         .run(context)
         .expect("DJHX Memo could not start. Check data-directory permissions and the system WebView. / 应用启动失败，请检查数据目录权限与 WebView。");

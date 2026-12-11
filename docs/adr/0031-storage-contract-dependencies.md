@@ -1,6 +1,6 @@
 # ADR-0031：S0 存储格式校验与备份依赖
 
-- 状态：0.3.0 S0 选型，已完成[独立复核](../reviews/client-storage-s0-review.md)；尚未接入运行代码或修改锁文件。
+- 状态：0.3.0 S0 选型，已完成[独立复核](../reviews/client-storage-s0-review.md)；S4 将 age 0.13.0 接入 core、桌面锁文件及对应许可清单，Android 随 core 构建。平台互操作和资源测量按发行验收记录确认。
 - 日期：2026-12-10。
 - 契约：[S0 格式与预算](../../spec/client-storage-s0.md)、[接口](../../spec/client-storage-api.md)；上层决策见[ADR-0030](0030-client-storage.md)。
 
@@ -8,11 +8,12 @@
 
 | 用途 | 确切选型 / 特性 | 许可、来源与理由 |
 |---|---|---|
-| age 口令封装 | 新增候选 `age = "=0.13.0"`，`default-features=false`；不启用 CLI/SSH/plugin/armor/async | MIT OR Apache-2.0；[官方包元数据](https://crates.io/api/v1/crates/age/0.13.0)、[维护仓库](https://github.com/str4d/rage)。2026-12-01 发布、未 yank、MSRV 1.87；提供流式 finish/完整认证及显式 scrypt 工作因子上限，不自制密码协议 |
+| age 口令封装 | 锁定 `age = "=0.13.0"`，`default-features=false`；不启用 CLI/SSH/plugin/armor/async | MIT OR Apache-2.0；[官方包元数据](https://crates.io/api/v1/crates/age/0.13.0)、[维护仓库](https://github.com/str4d/rage)。2026-12-01 发布、未 yank、MSRV 1.87；提供流式 finish/完整认证及显式 scrypt 工作因子上限，不自制密码协议 |
 | ZIP/ZIP64 | 复用 `zip = "=9.3.0"`、`default-features=false`，只用 STORE | MIT；[官方仓库](https://github.com/zip-rs/zip2)。现有清单/锁已包含；附件本已压缩，不为 S0 新增 DEFLATE 后端 |
 | JSON 运行时 | 复用 `serde = "=1.0.229"`（derive）、`serde_json = "=1.0.154"` | MIT OR Apache-2.0；[Serde](https://serde.rs/)、[serde_json](https://github.com/serde-rs/json)。边界解析与显式语义校验，不在运行包引入通用 Rust Schema 引擎 |
-| SQLite 一致快照 | 复用 `rusqlite = "=0.41.1"` 的 bundled/backup/functions | MIT；[rusqlite](https://github.com/rusqlite/rusqlite)。不为归档另引数据库框架，归档核验连接禁用扩展和自动迁移 |
+| SQLite 一致快照 | 复用 `rusqlite = "=0.41.1"` 的 bundled/backup/functions/limits | MIT；[rusqlite](https://github.com/rusqlite/rusqlite)。不为归档另引数据库框架，启用 SQLite 连接级限额；归档核验连接禁用扩展和自动迁移 |
 | 私有暂存与原子文件设施 | 复用 `tempfile = "=3.27.0"`、Unix `rustix = "=1.1.6"`、Windows `windows-sys = "=0.61.2"` | tempfile 为 MIT OR Apache-2.0；rustix 为 Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT；windows-sys 为 MIT OR Apache-2.0。已有锁/通知覆盖，增加所需 API feature 时仍复查对应模块 |
+| 桌面原生口令输入 | 将 Tauri 已锁定的 `gtk = "=0.18.2"` 与 `windows-sys = "=0.61.2"` 声明为平台直接依赖，后者启用 `Win32_UI_WindowsAndMessaging` | gtk 为 MIT，windows-sys 为 MIT OR Apache-2.0。复用现有 GTK 3 与 User32，不引进外部命令、WebView 口令表单或新的依赖包。使用所有者窗口模态输入。 [GTK Dialog](https://gtk-rs.org/gtk3-rs/stable/0.18/docs/gtk/struct.Dialog.html) · [Win32 DialogBoxIndirectParamW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-dialogboxindirectparamw) |
 | Schema 开发工具 | `jsonschema==4.26.0`，Draft 2020-12，不装 format extras | MIT；[官方 PyPI](https://pypi.org/project/jsonschema/4.26.0/)、[校验行为](https://python-jsonschema.readthedocs.io/en/v4.26.0/validate/)。仅隔离 Python 工具环境，不进入原生/Web 发行包；Python ≥3.11（整组固定依赖的共同下限） |
 
 开发工具依赖一并固定：`attrs==26.1.0`、`jsonschema-specifications==2025.9.1`、`referencing==0.37.0`、`rpds-py==2026.9.1`（均 MIT），以及 Python <3.13 所需 `typing-extensions==4.16.0`（**PSF-2.0**，不是 MIT）。rpds-py 2026.9.1 要求 Python ≥3.11；本批工具验证使用 Python 3.11，禁止省略该项或依赖未记录的全局环境。其官方版本与许可证分别查对应 PyPI 项目版本页。

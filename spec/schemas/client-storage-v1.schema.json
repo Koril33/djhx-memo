@@ -38,6 +38,9 @@
       "$ref": "#/$defs/BackupLedger"
     },
     {
+      "$ref": "#/$defs/BackupPublication"
+    },
+    {
       "$ref": "#/$defs/BackupManifest"
     },
     {
@@ -1401,6 +1404,40 @@
         "schema_version",
         "migrations_sha256"
       ],
+      "additionalProperties": false
+    },
+    "BackupPublication": {
+      "type": "object",
+      "properties": {
+        "document_type": { "const": "backup_publication" },
+        "format_version": { "const": 1 },
+        "context_id": { "$ref": "#/$defs/Uuid" },
+        "published_at": {
+          "anyOf": [
+            { "$ref": "#/$defs/UtcTime" },
+            { "type": "null" }
+          ]
+        },
+        "directory": { "$ref": "#/$defs/Location" },
+        "output": {
+          "allOf": [
+            { "$ref": "#/$defs/OutputCommit" },
+            {
+              "properties": {
+                "backup_id": { "$ref": "#/$defs/Uuid" },
+                "task_id": { "$ref": "#/$defs/Uuid" },
+                "dataset_id": { "$ref": "#/$defs/Uuid" },
+                "size_bytes": { "$ref": "#/$defs/U64" },
+                "archive_sha256": { "$ref": "#/$defs/Sha256" },
+                "manifest_sha256": { "$ref": "#/$defs/Sha256" },
+                "completeness": { "const": "complete" },
+                "phase": { "enum": ["writing", "published", "ledger_recorded"] }
+              }
+            }
+          ]
+        }
+      },
+      "required": ["document_type", "format_version", "context_id", "published_at", "directory", "output"],
       "additionalProperties": false
     },
     "BackupManifest": {

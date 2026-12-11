@@ -178,6 +178,29 @@
       }
     },
     {
+      "name": "BackupPublication",
+      "definition": "BackupPublication",
+      "document": {
+        "document_type": "backup_publication",
+        "format_version": 1,
+        "context_id": "00000000-0000-4000-8000-000000000001",
+        "published_at": null,
+        "directory": { "kind": "saf", "uri": "content://example.provider/tree/001", "display_name": "Example" },
+        "output": {
+          "backup_id": "00000000-0000-4000-8000-000000000004",
+          "task_id": "00000000-0000-4000-8000-000000000003",
+          "dataset_id": "00000000-0000-4000-8000-000000000002",
+          "target": { "kind": "saf", "uri": "content://example.provider/tree/001/document/002", "display_name": "example.djhx-backup.zip" },
+          "provider_identity": "example-provider-001-002",
+          "size_bytes": "100",
+          "archive_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "completeness": "complete",
+          "phase": "writing"
+        }
+      }
+    },
+    {
       "name": "BackupManifest",
       "definition": "BackupManifest",
       "document": {

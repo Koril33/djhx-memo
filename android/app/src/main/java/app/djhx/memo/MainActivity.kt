@@ -63,7 +63,15 @@ class MainActivity : ComponentActivity() {
     }
     private val model: MemoModel by viewModels()
     internal val presentation by lazy { PresentationStore(applicationContext) }
+    private val backupSchedule = BackupScheduleSettings(this) { model.reportText(it) }
+    private val storageInventory = StorageInventory(this)
     private val preferenceFiles = PreferenceFiles(this) { model.reportText(it) }
+    private val backupFiles = BackupFiles(
+        this,
+        { model.flush() },
+        { id, revision -> model.activateDataset { (application as MemoApplication).gateway.activateDataset(id, revision) } },
+        { model.reportText(it) },
+    )
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updateInstallers.restore((application as MemoApplication).updates.systemInstallerCallbacks)
@@ -80,7 +88,10 @@ class MainActivity : ComponentActivity() {
                 }
                 CompositionLocalProvider(
                     LocalPreferenceFiles provides preferenceFiles,
+                    LocalBackupFiles provides backupFiles,
+                    LocalBackupSchedule provides backupSchedule,
                     LocalStorageInspection provides ::showStorageInspection,
+                    LocalStorageInventory provides storageInventory::show,
                 ) {
                     MemoScreen(model, ::openLink, rememberInternetRouteAvailable())
                 }
@@ -89,6 +100,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStart() {
         super.onStart()
+        (application as MemoApplication).backupScheduler.connectEditor(this, model::flushForScheduledBackup)
         model.foreground(true)
         (application as MemoApplication).updates.foreground(this, true)
     }
@@ -98,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
     override fun onDestroy() {
+        (application as MemoApplication).backupScheduler.disconnectEditor(this)
         updateInstallers.clear()
         super.onDestroy()
     }

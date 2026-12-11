@@ -66,7 +66,7 @@ pub(crate) struct UpdatePreferences {
     pub(crate) download_policy: String,
     pub(crate) source: String,
     #[serde(deserialize_with = "crate::dataset::nullable")]
-    custom_base_url: Option<String>,
+    pub(crate) custom_base_url: Option<String>,
 }
 
 impl Default for UpdatePreferences {
@@ -92,14 +92,21 @@ impl UpdatePreferences {
         }
     }
 
-    pub(crate) fn set_source(&mut self, source: &str) {
+    pub(crate) fn set_source(&mut self, source: &str, base: Option<String>) {
         self.source = source.into();
-        self.custom_base_url = None;
+        self.custom_base_url = base;
     }
 }
 
-fn valid_mirror(raw: &str) -> bool {
-    if raw.len() > 2048
+pub(crate) fn valid_mirror(raw: &str) -> bool {
+    let Some((scheme, location)) = raw.split_once("://") else {
+        return false;
+    };
+    let authority = location.split('/').next().unwrap_or_default();
+    if !scheme.eq_ignore_ascii_case("https")
+        || authority.is_empty()
+        || authority.contains('@')
+        || raw.len() > 2048
         || raw
             .chars()
             .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')
@@ -211,6 +218,10 @@ impl Document {
 pub struct NativePreferences(PathBuf);
 
 impl NativePreferences {
+    pub(crate) fn check_document(bytes: &[u8]) -> Result<(), CoreError> {
+        Document::parse(bytes).map(|_| ())
+    }
+
     pub(crate) fn for_config(path: &Path) -> Self {
         Self(path.join("preferences.json"))
     }
@@ -430,7 +441,7 @@ mod tests {
         crate::prepare_storage(paths.clone(), crate::APPLICATION_ID.into()).unwrap();
         let config = Path::new(&paths.config);
         let store = NativePreferences::new(paths.clone());
-        change_updates(config, |u| u.set_source("github")).unwrap();
+        change_updates(config, |u| u.set_source("github", None)).unwrap();
         let display = PresentationPreferences {
             theme: "dark".into(),
             ..store.presentation().unwrap()

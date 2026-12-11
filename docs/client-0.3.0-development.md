@@ -1,6 +1,6 @@
 # 0.3.0 客户端开发与验收计划
 
-发行范围以[客户端契约](../spec/client-0.3.0.md)为准，源码版本见[统一来源](../config/release.json)。存储已开始实施，身份和默认目录的验证见[S1 记录](reviews/client-storage-s1-review.md)。编辑器工作包和最终目标包验收待进行。
+发行范围以[客户端契约](../spec/client-0.3.0.md)为准，源码版本见[统一来源](../config/release.json)。存储已开始实施，身份和默认目录的验证见[S1 记录](reviews/client-storage-s1-review.md)。三项编辑器修复已进入候选。存储实现、原生验证和剩余发行门槛见[候选验证](releases/0.3.0-validation.md)。
 
 ## 1. 工作拆分
 

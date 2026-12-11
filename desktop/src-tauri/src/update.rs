@@ -43,6 +43,40 @@ impl Updates {
 }
 
 #[tauri::command]
+pub(crate) async fn export_verified_update(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<Updates>>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("UPDATE_UNSUPPORTED".into());
+    }
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if state.installing.load(Ordering::Acquire) {
+            return Err("UPDATE_BUSY".into());
+        }
+        let Some(path) =
+            super::choose_export_path(window.app_handle(), "djhx-memo-update.exe", "exe")
+                .map_err(|_| "UPDATE_STORAGE".to_string())?
+        else {
+            return Ok(false);
+        };
+        let outcome = state.service.save_verified_package(
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| "UPDATE_STORAGE".to_string())?,
+        );
+        if outcome == "OK" {
+            Ok(true)
+        } else {
+            Err(outcome)
+        }
+    })
+    .await
+    .map_err(|_| "UPDATE_STORAGE".to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn update_invoke(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<Updates>>,
@@ -50,6 +84,7 @@ pub(crate) async fn update_invoke(
     auto_check: Option<bool>,
     download_policy: Option<String>,
     download_source: Option<String>,
+    custom_base_url: Option<String>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("UPDATE_UNSUPPORTED".into());
@@ -79,10 +114,23 @@ pub(crate) async fn update_invoke(
             state.service.cancel();
             return state.snapshot();
         }
+        if action == "clear_cache" {
+            let status = state.service.clear_package_cache();
+            if status != "OK" {
+                let mut value: Value = serde_json::from_str(&state.snapshot()).unwrap_or_default();
+                value["error"] = Value::String(status);
+                return value.to_string();
+            }
+            return state.snapshot();
+        }
         if action == "source" {
-            return state
-                .service
-                .set_download_source(download_source.unwrap_or_default());
+            return if let Some(base) = custom_base_url {
+                state.service.set_custom_download_base(base)
+            } else {
+                state
+                    .service
+                    .set_download_source(download_source.unwrap_or_default())
+            };
         }
         let Some(operation) = state.operation.enter() else {
             return state.snapshot();

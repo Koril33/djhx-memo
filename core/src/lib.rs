@@ -3,6 +3,8 @@
 #![warn(missing_docs)]
 
 pub mod attachments;
+pub mod backup;
+pub mod backup_jobs;
 mod bootstrap;
 mod dataset;
 mod db;
@@ -10,17 +12,32 @@ mod highlight;
 mod list_actions;
 mod markdown_export;
 mod model;
+mod native_backup;
+mod native_backup_schedule;
 mod native_preferences;
 mod purge;
 mod search;
 mod share;
+mod storage_inventory;
+pub mod storage_locations;
 mod storage_paths;
 mod sync;
 mod update_barrier;
 mod update_catalog;
 pub use dataset::{StorageInspection, inspect_storage};
 pub use markdown_export::markdown_export_filename;
+pub use native_backup::{
+    BackupCancellation, DatasetChoice, NativeVerifiedBackup, RestoreDestination,
+    native_dataset_choices, native_locations_revision, private_backup_staging,
+    verify_native_backup,
+};
+#[cfg(any(windows, target_os = "linux"))]
+pub use native_backup_schedule::NativeScheduledDirectory;
+pub use native_backup_schedule::{
+    NativeBackupSchedule, ScheduledAuthority, ScheduledBackupTarget, ScheduledDocument,
+};
 pub use native_preferences::{NativePreferences, PresentationPreferences};
+pub use storage_inventory::{NativeStorageOverview, native_storage_overview, storage_manifest};
 pub use storage_paths::{
     APPLICATION_ID, StoragePaths, prepare_storage, private_directory, valid_app_id,
 };

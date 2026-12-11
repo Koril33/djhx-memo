@@ -3,6 +3,7 @@
 use crate::CoreError;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::HashSet;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -11,13 +12,13 @@ use std::{
 use uuid::Uuid;
 
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 /// Stable product identity used by release packages and the signed update catalog.
 pub const APPLICATION_ID: &str = "site.djhx.memo";
 
 /// Platform-resolved private directories. The bootstrap stays under the default state root.
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct StoragePaths {
     /// Active note storage.
     pub data: String,
@@ -29,7 +30,7 @@ pub struct StoragePaths {
     pub cache: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Context {
     document_type: String,
@@ -40,36 +41,36 @@ pub(crate) struct Context {
     created_at: String,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Location {
     Native { path: String },
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Locations {
     document_type: String,
     format_version: u32,
-    context_id: Uuid,
+    pub(crate) context_id: Uuid,
     pub(crate) revision: String,
-    data: Location,
-    config: Location,
-    state: Location,
-    cache: Location,
+    pub(crate) data: Location,
+    pub(crate) config: Location,
+    pub(crate) state: Location,
+    pub(crate) cache: Location,
     pub(crate) active_dataset_id: Option<Uuid>,
-    datasets: Vec<DatasetEntry>,
+    pub(crate) datasets: Vec<DatasetEntry>,
     pub(crate) last_operation_id: Option<Uuid>,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct DatasetEntry {
-    dataset_id: Uuid,
-    active_location: Location,
-    location_generation: String,
-    last_transaction_id: Option<Uuid>,
-    retired_locations: [(); 0],
+pub(crate) struct DatasetEntry {
+    pub(crate) dataset_id: Uuid,
+    pub(crate) active_location: Location,
+    pub(crate) location_generation: String,
+    pub(crate) last_transaction_id: Option<Uuid>,
+    pub(crate) retired_locations: Vec<Location>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -248,7 +249,7 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
         Some("locations.json" | "profiles.json" | "profiles.previous.json" | "storage.json") => {
             4 * 1024 * 1024
         }
-        Some("space-transaction.json") => 8 * 1024 * 1024,
+        Some("space-transaction.json" | "location-transaction.json") => 8 * 1024 * 1024,
         Some("device-state.json") => 16 * 1024 * 1024,
         _ => 64 * 1024,
     };
@@ -267,6 +268,9 @@ pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> 
     serde_json::to_writer_pretty(&mut staging, value).map_err(io::Error::other)?;
     staging.write_all(b"\n")?;
     staging.as_file().sync_all()?;
+    #[cfg(windows)]
+    windows::atomic_replace(staging.into_temp_path(), path)?;
+    #[cfg(not(windows))]
     staging.persist(path)?;
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;
@@ -311,18 +315,35 @@ impl StoragePaths {
 
     pub(crate) fn read_locations(&self, context: &Context) -> io::Result<Locations> {
         let actual: Locations = read_json(&self.bootstrap().join("locations.json"))?;
-        let mut expected = self.locations(context.context_id);
-        match actual.active_dataset_id {
-            None => {}
-            Some(dataset) => {
-                let operation = actual.last_operation_id.ok_or_else(invalid)?;
-                expected.activate(dataset, operation)?;
-            }
-        }
-        if actual != expected {
+        actual.validate(context)?;
+        if actual.revision == "0" && actual.paths() != *self {
             return Err(invalid());
         }
+        self.check_platform_locations(&actual)?;
         Ok(actual)
+    }
+
+    pub(crate) fn check_platform_locations(&self, locations: &Locations) -> io::Result<()> {
+        if !cfg!(target_os = "android") {
+            return Ok(());
+        }
+        let paths = locations.paths();
+        if paths.config != self.config || paths.state != self.state || paths.cache != self.cache {
+            return Err(invalid());
+        }
+        let parent = Path::new(&self.data).parent().ok_or_else(invalid)?;
+        for entry in &locations.datasets {
+            if !entry.retired_locations.is_empty() {
+                return Err(invalid());
+            }
+            let path = Path::new(entry.active_location.value());
+            if path != Path::new(&self.data)
+                && path != parent.join("datasets").join(entry.dataset_id.to_string())
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn commit_dataset(
@@ -346,41 +367,7 @@ impl StoragePaths {
             return Err(invalid());
         }
         let data = Path::new(&self.data);
-        let existing_context = file_exists(&self.bootstrap().join("context.json"))?;
-        if existing_context && !data.is_dir() {
-            return Err(invalid());
-        }
-        let mut roots = Vec::new();
-        for value in [&self.data, &self.config, &self.state, &self.cache] {
-            if value.len() > 4096 || value.chars().any(char::is_control) {
-                return Err(invalid());
-            }
-            let path = Path::new(value);
-            // Android's CACHE directory already has the package's SELinux/UID boundary
-            // and framework-managed mode. Our children use the usual private mode.
-            if cfg!(target_os = "android") && value == &self.cache {
-                let metadata = fs::symlink_metadata(path)?;
-                if !path.is_absolute()
-                    || path
-                        .components()
-                        .any(|part| matches!(part, Component::ParentDir))
-                    || linked(&metadata)
-                    || !metadata.is_dir()
-                {
-                    return Err(invalid());
-                }
-            } else {
-                private_directory(path)?;
-            }
-            let resolved = fs::canonicalize(path)?;
-            if roots
-                .iter()
-                .any(|other: &PathBuf| other.starts_with(&resolved) || resolved.starts_with(other))
-            {
-                return Err(invalid());
-            }
-            roots.push(resolved);
-        }
+        private_directory(Path::new(&self.state))?;
         let bootstrap = self.bootstrap();
         private_directory(&bootstrap)?;
         let init_lock = bootstrap.join(".init.lock");
@@ -395,25 +382,31 @@ impl StoragePaths {
         let context_path = bootstrap.join("context.json");
         if file_exists(&context_path)? {
             let context = self.read_context(application_id)?;
+            crate::storage_locations::recover(self, &context)?;
             let locations = self.read_locations(&context)?;
-            let binding: DefaultRootBinding = read_json(&data.join(".default-root.json"))?;
-            if binding.context_id != context.context_id {
-                return Err(invalid());
+            let paths = locations.paths();
+            paths.check_roots(false)?;
+            let selected = Path::new(&paths.data);
+            if selected == data {
+                let binding: DefaultRootBinding = read_json(&data.join(".default-root.json"))?;
+                if binding.context_id != context.context_id {
+                    return Err(invalid());
+                }
             }
-            // Updater validates its replay anchor independently so corruption does not close notes.
-            file_exists(&data.join(".instance.lock"))?;
+            file_exists(&selected.join(".instance.lock"))?;
             if locations.active_dataset_id.is_none()
                 && !file_exists(&bootstrap.join("dataset-init.json"))?
             {
-                for entry in fs::read_dir(data)? {
+                for entry in fs::read_dir(selected)? {
                     let name = entry?.file_name();
                     if name != ".instance.lock" && name != ".default-root.json" {
                         return Err(invalid());
                     }
                 }
             }
-            return crate::native_preferences::initialize(Path::new(&self.config));
+            return crate::native_preferences::initialize(Path::new(&paths.config));
         }
+        self.check_roots(true)?;
         if fs::read_dir(data)?.next().is_some()
             || fs::read_dir(&bootstrap)?.count() != 1
             || file_exists(&Path::new(&self.state).join("update-state.json"))?
@@ -447,7 +440,152 @@ impl StoragePaths {
     }
 }
 
+impl StoragePaths {
+    /// Validates the registered roots and rejects aliases between them.
+    pub(crate) fn check_roots(&self, creating: bool) -> io::Result<()> {
+        let mut roots = Vec::new();
+        for value in [&self.data, &self.config, &self.state, &self.cache] {
+            if !valid_path(value) {
+                return Err(invalid());
+            }
+            let path = Path::new(value);
+            // Android's cacheDir already has the app's UID/SELinux boundary.
+            if cfg!(target_os = "android") && value == &self.cache {
+                let metadata = fs::symlink_metadata(path)?;
+                if linked(&metadata) || !metadata.is_dir() {
+                    return Err(invalid());
+                }
+            } else if creating || value == &self.cache {
+                private_directory(path)?;
+            } else {
+                check_private_directory(path)?;
+            }
+            let resolved = fs::canonicalize(path)?;
+            if roots
+                .iter()
+                .any(|other: &PathBuf| overlap(other, &resolved))
+            {
+                return Err(invalid());
+            }
+            roots.push(resolved);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+pub(crate) fn valid_path(value: &str) -> bool {
+    let path = Path::new(value);
+    value.len() <= 4096
+        && !value.chars().any(char::is_control)
+        && path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+}
+
+pub(crate) fn decimal(value: &str) -> io::Result<u64> {
+    let parsed: u64 = value.parse().map_err(|_| invalid())?;
+    if parsed.to_string() != value {
+        return Err(invalid());
+    }
+    Ok(parsed)
+}
+
+impl Location {
+    pub(crate) fn native(path: &Path) -> io::Result<Self> {
+        let path = path
+            .to_str()
+            .filter(|path| valid_path(path))
+            .ok_or_else(invalid)?;
+        Ok(Self::Native { path: path.into() })
+    }
+
+    pub(crate) fn value(&self) -> &str {
+        let Self::Native { path } = self;
+        path
+    }
+}
+
 impl Locations {
+    pub(crate) fn paths(&self) -> StoragePaths {
+        StoragePaths {
+            data: self.data.value().into(),
+            config: self.config.value().into(),
+            state: self.state.value().into(),
+            cache: self.cache.value().into(),
+        }
+    }
+
+    pub(crate) fn active(&self) -> io::Result<&DatasetEntry> {
+        self.datasets
+            .iter()
+            .find(|entry| Some(entry.dataset_id) == self.active_dataset_id)
+            .ok_or_else(invalid)
+    }
+
+    pub(crate) fn validate(&self, context: &Context) -> io::Result<()> {
+        let revision = decimal(&self.revision)?;
+        if self.document_type != "locations"
+            || self.format_version != 1
+            || self.context_id != context.context_id
+            || (revision == 0) != self.last_operation_id.is_none()
+            || (revision == 0) != self.active_dataset_id.is_none()
+            || self
+                .last_operation_id
+                .is_some_and(|id| id.get_version_num() != 4)
+            || self.datasets.len() > 128
+            || revision == 0 && !self.datasets.is_empty()
+            || revision > 0 && self.active()?.active_location != self.data
+        {
+            return Err(invalid());
+        }
+        let mut ids = HashSet::new();
+        let mut paths = HashSet::new();
+        for root in [&self.config, &self.state, &self.cache] {
+            let path = root.value();
+            if !valid_path(path) || !paths.insert(path) {
+                return Err(invalid());
+            }
+        }
+        if !valid_path(self.data.value()) {
+            return Err(invalid());
+        }
+        for dataset in &self.datasets {
+            if !ids.insert(dataset.dataset_id)
+                || dataset.dataset_id.get_version_num() != 4
+                || decimal(&dataset.location_generation)?
+                    != dataset.retired_locations.len() as u64 + 1
+                || dataset
+                    .last_transaction_id
+                    .is_none_or(|id| id.get_version_num() != 4)
+                || dataset.retired_locations.len() > 128
+            {
+                return Err(invalid());
+            }
+            for location in
+                std::iter::once(&dataset.active_location).chain(&dataset.retired_locations)
+            {
+                let path = location.value();
+                if !valid_path(path) || !paths.insert(path) {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn advance(&mut self, operation: Uuid) -> io::Result<()> {
+        self.revision = decimal(&self.revision)?
+            .checked_add(1)
+            .ok_or_else(invalid)?
+            .to_string();
+        self.last_operation_id = Some(operation);
+        Ok(())
+    }
     fn activate(&mut self, dataset: Uuid, operation: Uuid) -> io::Result<()> {
         if self.active_dataset_id.is_some() || self.revision != "0" || !self.datasets.is_empty() {
             return Err(invalid());
@@ -464,7 +602,7 @@ impl Locations {
             },
             location_generation: "1".into(),
             last_transaction_id: Some(operation),
-            retired_locations: [],
+            retired_locations: vec![],
         });
         Ok(())
     }

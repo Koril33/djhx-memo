@@ -27,6 +27,8 @@ internal fun nativeStoragePaths(app: Context): StoragePaths =
         cache = app.cacheDir.absolutePath,
     )
 
+internal val LocalStorageInventory = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 internal val LocalStorageInspection = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 internal fun MainActivity.showStorageInspection() {
