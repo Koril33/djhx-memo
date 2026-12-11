@@ -22,7 +22,7 @@
   import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
   import { NoteNavigation } from './lib/note-navigation';
-  import { DraftFocus } from './lib/draft-focus';
+  import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './lib/draft-focus';
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
   import { locateHeadings, type Heading } from './lib/headings';
@@ -1017,9 +1017,9 @@
     if (editor.note?.id === note.id && !noteNavigating) return;
     await noteNavigation.open({ profile: state.profile.id, id: note.id, document: documentKey });
   }
-  const draftFocus = new DraftFocus(
-    () => document.visibilityState === 'visible' && document.hasFocus(),
-  );
+  const editorWindowForeground = () =>
+    document.visibilityState === 'visible' && document.hasFocus();
+  const draftFocus = new DraftFocus(editorWindowForeground);
   let draftFocusOrigin: Element | null = null;
   function canCreateDraft(): boolean {
     return (
@@ -1039,6 +1039,16 @@
       !shareTarget
     );
   }
+  async function activateTrayDraft(activation: number, current: () => boolean): Promise<boolean> {
+    // Restoring WebView2 and moving focus in the same turn detaches its IME candidate window.
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    if (!current()) return false;
+    const active = await native<boolean>('activate_draft_window', { activation }).catch(
+      () => false,
+    );
+    if (active) draftFocus.activated(activation);
+    return active;
+  }
   async function newNote(activation?: number): Promise<void> {
     if (!canCreateDraft()) return;
     noteNavigation.cancel();
@@ -1047,24 +1057,23 @@
     const original = documentKey;
     const profile = state!.profile.id;
     const sameSpace = () => canCreateDraft() && state?.profile.id === profile;
+    const current = () => request.current() && sameSpace() && documentKey === original;
     if (activation !== undefined) {
-      // Let the restored WebView2 settle before focusing it (IME positioning).
-      // A newer user action cancels the request before any native focus move.
-      setTimeout(async () => {
-        if (!request.current() || !sameSpace()) return;
-        if (await native<boolean>('activate_draft_window', { activation }).catch(() => false)) {
-          draftFocus.activated(activation);
+      if (runtime?.linux) {
+        const expires = performance.now() + trayRestoreTimeoutMs;
+        const ownsWindow = () => performance.now() < expires && current();
+        const active = activateTrayDraft(activation, ownsWindow);
+        if (!(await waitForTrayPaint(active, ownsWindow, editorWindowForeground))) {
+          if (request.current()) draftFocus.cancel();
+          return;
         }
-      }, 80);
+      } else {
+        // Windows may already have mounted the draft when native activation arrives.
+        void activateTrayDraft(activation, () => request.current() && sameSpace());
+      }
     }
     try {
-      if (
-        !(await editor.open(
-          null,
-          () => request.current() && sameSpace() && documentKey === original,
-        ))
-      )
-        return;
+      if (!(await editor.open(null, current))) return;
       clearListActions();
       enterDraft();
       const draft = ++documentKey;

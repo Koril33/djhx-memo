@@ -1,5 +1,98 @@
-import { describe, expect, it, vi } from 'vitest';
-import { DraftFocus } from './draft-focus';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './draft-focus';
+
+describe('restoring the Linux tray window', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function frames() {
+    vi.useFakeTimers();
+    const pending: Array<() => void> = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: () => void) => pending.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    return pending;
+  }
+
+  it.each([true, false])(
+    'checks ownership after the restored page paints (current=%s)',
+    async (owned) => {
+      const pending = frames();
+      const request = new DraftFocus(() => true);
+      const current = request.begin(1);
+      const ready = waitForTrayPaint(Promise.resolve(true), current.current, () => true);
+      await Promise.resolve();
+      expect(pending).toHaveLength(1);
+      pending.shift()!();
+      expect(pending).toHaveLength(1);
+      if (!owned) request.cancel();
+      pending.shift()!();
+      await expect(ready).resolves.toBe(owned);
+    },
+  );
+
+  it('keeps the old document if native activation is refused', async () => {
+    const pending = frames();
+    await expect(
+      waitForTrayPaint(
+        Promise.resolve(false),
+        () => true,
+        () => true,
+      ),
+    ).resolves.toBe(false);
+    expect(pending).toHaveLength(0);
+  });
+
+  it('abandons a hidden window when the compositor supplies no frame', async () => {
+    const pending = frames();
+    const ready = waitForTrayPaint(
+      Promise.resolve(true),
+      () => true,
+      () => false,
+    );
+    await Promise.resolve();
+    expect(pending).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(trayRestoreTimeoutMs);
+    await expect(ready).resolves.toBe(false);
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
+  });
+
+  it('waits for actual foreground after a compositor acknowledges the window', async () => {
+    const pending = frames();
+    let foreground = false;
+    const ready = waitForTrayPaint(
+      Promise.resolve(true),
+      () => true,
+      () => foreground,
+    );
+    await Promise.resolve();
+    pending.shift()!();
+    pending.shift()!();
+    expect(pending).toHaveLength(1);
+    foreground = true;
+    pending.shift()!();
+    await expect(ready).resolves.toBe(true);
+  });
+
+  it('ignores a native acknowledgement that arrives after timeout', async () => {
+    const pending = frames();
+    let activate!: (value: boolean) => void;
+    const native = new Promise<boolean>((resolve) => {
+      activate = resolve;
+    });
+    const ready = waitForTrayPaint(
+      native,
+      () => true,
+      () => true,
+    );
+    await vi.advanceTimersByTimeAsync(trayRestoreTimeoutMs);
+    await expect(ready).resolves.toBe(false);
+    activate(true);
+    await Promise.resolve();
+    expect(pending).toHaveLength(0);
+  });
+});
 
 describe('new draft focus', () => {
   it('delivers a foreground request immediately after render, only once', () => {
