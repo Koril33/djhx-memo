@@ -627,11 +627,13 @@ fn open_native_window(
     djhx_memo_core::prepare_storage(paths.clone(), id.clone())?;
     let webview_data = Path::new(&paths.cache).join("webview");
     djhx_memo_core::private_directory(&webview_data)?;
-    let core = MemoApp::new(
-        paths.data.clone(),
+    let core = MemoApp::open_native(
+        paths.clone(),
+        id.clone(),
         Box::new(SystemCredentials(id.clone())),
         cfg!(debug_assertions),
     )?;
+    app.manage(paths.clone());
     app.manage(djhx_memo_core::NativePreferences::new(paths.clone()));
     let supports_updates =
         cfg!(all(windows, target_arch = "x86_64")) && id == djhx_memo_core::APPLICATION_ID;
@@ -797,8 +799,14 @@ fn main() {
                 }
             };
             let open = move |handle: tauri::AppHandle| {
-                if open_native_window(&handle, paths, id, window_config).is_err() {
-                    report_startup_error(&handle);
+                if open_native_window(&handle, paths.clone(), id.clone(), window_config).is_err() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let report = storage::inspection_message(paths, id, false);
+                        let handle_for_exit = handle.clone();
+                        handle.dialog().message(format!(
+                            "无法打开本机存储。请保全原文件。\nCould not open local storage. Preserve the original files.\n\n{report}"
+                        )).show(move |_| handle_for_exit.exit(1));
+                    });
                 }
             };
             if has_context {
@@ -843,6 +851,9 @@ fn main() {
             set_presentation,
             storage::read_presentation,
             storage::write_presentation,
+            storage::export_preferences,
+            storage::import_preferences,
+            storage::inspect_native_storage,
             system_appearance
             ,update::update_invoke, update::install_update
         ])

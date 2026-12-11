@@ -45,8 +45,8 @@ impl Engine {
             ));
         }
         drop(self.writable(target)?);
-        let source_db = db::open(&self.path(&source))?;
-        let mut target_db = db::open(&self.path(target))?;
+        let source_db = self.open_db(&source)?;
+        let mut target_db = self.open_db(target)?;
         let _slot = self
             .attachment_work
             .try_lock()
@@ -161,7 +161,9 @@ impl Engine {
         let mut staged_bytes = 0_i64;
         for &digest in digests {
             if let Some(existing) = object(target_db, digest)?
-                && existing.read(&self.root, &target.id, digest).is_ok()
+                && existing
+                    .read(&self.dataset.space_dir(target), digest)
+                    .is_ok()
             {
                 copies.push(CopiedImage {
                     digest: digest.into(),
@@ -178,12 +180,13 @@ impl Engine {
             if staged_bytes > PENDING_LIMIT {
                 return Ok(Some(("ATTACHMENT_PENDING_LIMIT", Vec::new())));
             }
-            let Ok(bytes) = meta.read(&self.root, &source.id, digest) else {
+            let Ok(bytes) = meta.read(&self.dataset.space_dir(source), digest) else {
                 missing.push(digest.to_owned());
                 continue;
             };
             meta.generation = id();
-            let staged = Staged::prepare(&self.root, &target.id, &meta.generation, &bytes)?;
+            let staged =
+                Staged::prepare(&self.dataset.space_dir(target), &meta.generation, &bytes)?;
             copies.push(CopiedImage {
                 digest: digest.into(),
                 object: meta,

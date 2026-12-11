@@ -166,7 +166,7 @@ impl Engine {
                 .check_image_selection(profile, selection)
                 .map_err(|_| Invalid)?;
             source_kind = source_profile.kind.clone();
-            let db = db::open(&self.path(&source_profile)).map_err(|_| Failed)?;
+            let db = self.open_db(&source_profile).map_err(|_| Failed)?;
             let tx = db.unchecked_transaction().map_err(|_| Failed)?;
             if let Some((note, generation)) = requested_note {
                 let n = db::note(&tx, note).map_err(|_| Invalid)?;
@@ -246,7 +246,7 @@ impl Engine {
             .check_image_selection(profile, selection)
             .map_err(|_| Invalid)?;
         drop(guard);
-        let db = db::open(&self.path(&source_profile)).map_err(|_| Failed)?;
+        let db = self.open_db(&source_profile).map_err(|_| Failed)?;
         let tx = db.unchecked_transaction().map_err(|_| Failed)?;
         let mut rows = export_note_rows(&tx, include_deleted, deleted_only).map_err(|_| Failed)?;
         let mut planned = BTreeMap::new();
@@ -346,7 +346,12 @@ impl Engine {
                     continue;
                 }
                 remaining -= u64::from(storage.size);
-                let Ok(bytes) = storage.read(&self.root, profile, digest) else {
+                let Ok(bytes) = storage.read(
+                    &self
+                        .dataset
+                        .space_dir_for(source_kind, self.profile_key(profile)),
+                    digest,
+                ) else {
                     outcome.missing.push(format!("sha256:{digest}"));
                     continue;
                 };
@@ -365,7 +370,7 @@ impl Engine {
                     let (_guard, selected) = self
                         .check_image_selection(profile, selection)
                         .map_err(|_| Invalid)?;
-                    let mut db = db::open(&self.path(&selected)).map_err(|_| Failed)?;
+                    let mut db = self.open_db(&selected).map_err(|_| Failed)?;
                     let tx = db
                         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                         .map_err(|_| Failed)?;

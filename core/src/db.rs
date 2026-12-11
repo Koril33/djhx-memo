@@ -14,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_bootstrap.sql"),
     include_str!("../migrations/0006_attachments.sql"),
     include_str!("../migrations/0007_attachment_transfers.sql"),
+    include_str!("../migrations/0008_storage_identity.sql"),
 ];
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -21,7 +22,32 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
 }
 
 pub(crate) fn open_at_version(path: &Path, target: usize) -> Result<Connection> {
-    let mut db = Connection::open(path)?;
+    configure(Connection::open(path)?, path, target)
+}
+
+pub(crate) fn open_existing(
+    path: &Path,
+    readonly: bool,
+    verify: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    let mode = if readonly {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let db = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    verify(&db)?;
+    if readonly {
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        return Ok(db);
+    }
+    configure(db, path, MIGRATIONS.len())
+}
+
+fn configure(mut db: Connection, path: &Path, target: usize) -> Result<Connection> {
+    db.pragma_update(None, "trusted_schema", false)?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     use rusqlite::functions::FunctionFlags;
     // Only this connection can provide a prepared value. The content check

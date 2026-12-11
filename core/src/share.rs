@@ -61,7 +61,7 @@ impl Engine {
     }
 
     pub(crate) fn share_availability(&self, profile: &Profile) -> Result<Option<String>> {
-        if profile.kind != "account" || bootstrap::pending(&db::open(&self.path(profile))?)? {
+        if profile.kind != "account" || bootstrap::pending(&self.open_db(profile)?)? {
             return Ok(None);
         }
         Ok(self.current_share(profile)?.map(|s| s.binding))
@@ -112,7 +112,7 @@ impl Engine {
         let mut requested = false;
         loop {
             self.share_check(profile, session)?;
-            let db = db::open(&self.path(profile))?;
+            let db = self.open_db(profile)?;
             if bootstrap::pending(&db)?
                 || db::get_state(&db, "epoch")?.as_deref() != Some(&session.epoch)
             {
@@ -231,7 +231,7 @@ impl Engine {
                     && request["profile_id"].as_str() == Some(&s.profile)
             })
             .ok_or_else(|| AppError::new("SESSION_CHANGED", "分享操作的账号空间或会话已变化"))?;
-        if bootstrap::pending(&db::open(&self.path(profile))?)? {
+        if bootstrap::pending(&self.open_db(profile)?)? {
             return Err(bootstrap::not_ready());
         }
         if action == "share_list" {

@@ -32,11 +32,17 @@ class CoreGateway(context: Context) : CoreBridge {
     suspend fun resumeAfterUpdate() = withContext(Dispatchers.IO) { core.resumeAfterUpdate() }
     private val appContext = context.applicationContext
     private val core by lazy {
-        MemoApp(
-            ((appContext as? MemoApplication)?.storagePaths ?: openNativeStorage(appContext)).data,
-            KeystoreCredentials(appContext),
-            BuildConfig.DEBUG,
-        ).also { app ->
+        val opened = try {
+            MemoApp.openNative(
+                (appContext as? MemoApplication)?.storagePaths ?: openNativeStorage(appContext),
+                appContext.packageName,
+                KeystoreCredentials(appContext),
+                BuildConfig.DEBUG,
+            )
+        } catch (_: CoreException) {
+            throw CoreFailure("STORAGE_RECOVERY_REQUIRED", "")
+        }
+        opened.also { app ->
             // 后台首次初始化不能默认持有 SSE；Activity.onStart 再显式激活前台。
             app.invoke("{\"action\":\"foreground\",\"active\":false}")
         }

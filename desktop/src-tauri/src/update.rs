@@ -64,6 +64,9 @@ pub(crate) async fn update_invoke(
         } else {
             "https://github.com/Koril33/djhx-memo/releases/latest".into()
         };
+        if url.is_empty() {
+            return Err("UPDATE_SOURCE".into());
+        }
         super::open_external(window.app_handle().clone(), url)
             .map_err(|_| "UPDATE_BROWSER".to_string())?;
         return Ok(state.snapshot());

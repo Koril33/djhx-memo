@@ -81,16 +81,10 @@ impl Engine {
     fn checkpoint_for_update(&self) -> std::result::Result<(), CoreError> {
         let registry = self.registry.lock().map_err(|_| CoreError::Storage)?;
         for profile in &registry.profiles {
-            let path = self.path(profile);
-            if !path.exists() {
+            let db = self.open_db(profile).map_err(|_| CoreError::Storage)?;
+            if profile.read_only {
                 continue;
             }
-            // Do not migrate a dormant profile merely to checkpoint it.
-            let db = rusqlite::Connection::open_with_flags(
-                path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-            )
-            .map_err(|_| CoreError::Storage)?;
             let busy: i64 = db
                 .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
                 .map_err(|_| CoreError::Storage)?;

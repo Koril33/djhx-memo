@@ -285,6 +285,42 @@ pub struct UpdateService {
 
 #[uniffi::export]
 impl UpdateService {
+    /// Imports portable preferences while deferring changes during downloads or installation.
+    pub fn import_preferences(
+        &self,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<crate::PresentationPreferences, crate::CoreError> {
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| crate::CoreError::PreferencesBusy)?;
+        let mut state = self.state.lock().map_err(|_| crate::CoreError::Storage)?;
+        if state.phase == "preparing" || self.source_changing.load(Ordering::Acquire) {
+            return Err(crate::CoreError::PreferencesBusy);
+        }
+        if self.bootstrap.is_none() {
+            return Err(crate::CoreError::Storage);
+        }
+        let presentation =
+            crate::NativePreferences::for_config(&self.config_root).import_document(bytes)?;
+        let prefs = native_preferences::updates(&self.config_root)
+            .map_err(|_| crate::CoreError::Storage)?;
+        state.saved.auto_check = prefs.auto_check;
+        state.saved.download_policy = prefs.download_policy;
+        let selected = match prefs.source.as_str() {
+            "memo" => Some(DownloadSource::Memo),
+            "github" => Some(DownloadSource::Github),
+            _ => None,
+        };
+        if let Some(source) = selected {
+            state.source = source;
+            state.source_error = None;
+        } else {
+            state.source_error = Some("UPDATE_SOURCE");
+        }
+        Ok(presentation)
+    }
+
     /// Opens updater state; corrupt state disables updates without affecting notes.
     #[uniffi::constructor]
     pub fn new(
@@ -361,6 +397,13 @@ impl UpdateService {
         let Ok(_op) = self.operation.try_lock() else {
             return self.snapshot();
         };
+        if self
+            .state
+            .lock()
+            .is_ok_and(|s| s.source_error == Some("UPDATE_SOURCE"))
+        {
+            return self.snapshot();
+        }
         if !manual
             && self
                 .state
@@ -455,7 +498,13 @@ impl UpdateService {
 
     /// Fixed browser-only Linux entry. It never produces an installable candidate.
     pub fn manual_download_url(&self) -> String {
-        let source = self.state.lock().map_or(DownloadSource::Memo, |s| s.source);
+        let Ok(state) = self.state.lock() else {
+            return String::new();
+        };
+        if state.source_error == Some("UPDATE_SOURCE") {
+            return String::new();
+        }
+        let source = state.source;
         match (source, cfg!(target_arch = "x86_64")) {
             (DownloadSource::Memo, true) => "https://memo.djhx.site/downloads/latest/djhx-memo-linux-amd64.deb",
             (DownloadSource::Github, true) => "https://github.com/Koril33/djhx-memo/releases/latest/download/djhx-memo-linux-amd64.deb",
@@ -520,6 +569,15 @@ impl UpdateService {
                 return Err("UPDATE_BUSY");
             }
             let _op = self.operation.try_lock().map_err(|_| "UPDATE_BUSY")?;
+            if self
+                .state
+                .lock()
+                .map_err(|_| "UPDATE_STORAGE")?
+                .source_error
+                == Some("UPDATE_SOURCE")
+            {
+                return Err("UPDATE_SOURCE");
+            }
             if self.state.lock().map_err(|_| "UPDATE_STORAGE")?.error == Some("UPDATE_STORAGE") {
                 return Err("UPDATE_STORAGE");
             }

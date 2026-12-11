@@ -21,6 +21,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import uniffi.djhx_memo_core.CoreException
 import uniffi.djhx_memo_core.NativePreferences
+import uniffi.djhx_memo_core.PresentationPreferences
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -68,6 +69,14 @@ class PresentationStore(context: Context) {
             Toast.makeText(app, R.string.preferences_storage_failed, Toast.LENGTH_SHORT).show()
         }
         preferences = value
+    }
+
+    internal fun validateDocument(bytes: ByteArray) = native.validateDocument(bytes)
+
+    internal fun exportDocument(): ByteArray = native.exportDocument()
+
+    internal fun applyImported(display: PresentationPreferences) {
+        preferences = DisplayPreferences(display.language, display.theme, display.timeZone)
     }
 }
 
@@ -209,14 +218,19 @@ internal fun LocalizedDialog(
 @Composable
 internal fun profileLabel(profile: org.json.JSONObject?): String {
     val context = LocalContext.current
+    val label = profile?.optString("label").orEmpty()
     return when (profile?.optString("kind")) {
-        "account" -> profile.optString("label")
-        "recovery" -> context.getString(
-            R.string.recovery_profile,
-            profile.optString("username"),
-            formattedTime(profile.optString("label").substringAfterLast(" · "))
-        )
-        else -> context.getString(R.string.local_notes)
+        "account" -> label
+        "recovery" -> if (label.startsWith("恢复空间 · ")) {
+            context.getString(
+                R.string.recovery_profile,
+                profile.optString("username"),
+                formattedTime(label.substringAfterLast(" · "))
+            )
+        } else {
+            label
+        }
+        else -> label.takeIf { it.isNotEmpty() && it != "本机笔记" } ?: context.getString(R.string.local_notes)
     }
 }
 
@@ -225,7 +239,7 @@ internal fun profileLabel(profile: org.json.JSONObject?): String {
 internal fun shortProfileLabel(profile: org.json.JSONObject?): String = when (profile?.optString("kind")) {
     "account" -> profile.optString("username")
     "recovery" -> androidx.compose.ui.res.stringResource(R.string.recovery_short)
-    else -> androidx.compose.ui.res.stringResource(R.string.local_notes)
+    else -> profileLabel(profile)
 }
 
 internal fun noteExcerpt(content: String): String = content.lineSequence().dropWhile { it.isBlank() }.drop(1)

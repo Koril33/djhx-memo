@@ -231,13 +231,13 @@ impl Engine {
     }
 
     pub(crate) fn attachment_state(&self, profile: &Profile) -> Result<Value> {
-        if profile.kind == "local" {
+        if profile.kind != "account" || profile.read_only {
             return Ok(
-                json!({"insert": true, "revision": self.attachment_revision.load(Ordering::Acquire).to_string()}),
+                json!({"insert": profile.kind == "local", "revision": self.attachment_revision.load(Ordering::Acquire).to_string()}),
             );
         }
-        let db = db::open(&self.path(profile))?;
-        let ready = profile.kind == "account" && !bootstrap::pending(&db)? && enabled(&db)?;
+        let db = self.open_db(profile)?;
+        let ready = !bootstrap::pending(&db)? && enabled(&db)?;
         let (uploads, downloads, stalled): (i64, i64, i64) = db.query_row(
             "SELECT count(*) FILTER(WHERE direction='upload'),count(*) FILTER(WHERE direction='download'),
               count(*) FILTER(WHERE blocked<>0 OR attempts>0)
@@ -270,7 +270,7 @@ impl Engine {
                     "此空间无账号图片配额",
                 ));
             }
-            let db = db::open(&self.path(&profile))?;
+            let db = self.open_db(&profile)?;
             if !enabled(&db)? || bootstrap::pending(&db)? {
                 return Err(AppError::new(
                     "ATTACHMENTS_NOT_AVAILABLE",
@@ -293,7 +293,7 @@ impl Engine {
             .and_then(cloud_usage);
         let _lease = self.activity.enter()?;
         let _guard = self.attachment_fence(&session)?;
-        let db = db::open(&self.path(&session.profile))?;
+        let db = self.open_db(&session.profile)?;
         if !enabled(&db)?
             || bootstrap::pending(&db)?
             || db::get_state(&db, "epoch")?.as_deref() != Some(&session.epoch)
@@ -333,7 +333,7 @@ impl Engine {
             if profile.kind != "account" || profile.read_only {
                 return Ok(());
             }
-            let db = db::open(&self.path(&profile))?;
+            let db = self.open_db(&profile)?;
             if bootstrap::pending(&db)? || !enabled(&db)? {
                 return Ok(());
             }
@@ -364,14 +364,17 @@ impl Engine {
             if let Ok(slot) = self.attachment_work.try_lock() {
                 file_slot = Some(slot);
                 drop(self.attachment_fence(&session)?);
-                let db = db::open(&self.path(&session.profile))?;
+                let db = self.open_db(&session.profile)?;
                 let existing = object(&db, &task.digest)?.is_some_and(|old| {
-                    old.read(&self.root, &session.profile.id, &task.digest)
+                    old.read(&self.dataset.space_dir(&session.profile), &task.digest)
                         .is_ok()
                 });
                 if !existing {
-                    match Staged::prepare(&self.root, &session.profile.id, &meta.generation, bytes)
-                    {
+                    match Staged::prepare(
+                        &self.dataset.space_dir(&session.profile),
+                        &meta.generation,
+                        bytes,
+                    ) {
                         Ok(stage) => staged = Some(stage),
                         Err(_) => result = TransferResult::Wait(300),
                     }
@@ -381,7 +384,7 @@ impl Engine {
             }
         }
         let guard = self.attachment_fence(&session)?;
-        let mut db = db::open(&self.path(&session.profile))?;
+        let mut db = self.open_db(&session.profile)?;
         let tx = db.transaction_with_behavior(Immediate)?;
         if !enabled(&tx)?
             || db::get_state(&tx, "epoch")?.as_deref() != Some(&session.epoch)
@@ -489,7 +492,7 @@ impl Engine {
             return TransferResult::Downloaded(bytes, meta);
         }
 
-        let Ok(db) = db::open(&self.path(&s.profile)) else {
+        let Ok(db) = self.open_db(&s.profile) else {
             return TransferResult::Wait(60);
         };
         let Ok(Some(meta)) = object(&db, &task.digest) else {
@@ -545,7 +548,7 @@ impl Engine {
         {
             return TransferResult::Wait(3600);
         }
-        let Ok(bytes) = meta.read(&self.root, &s.profile.id, &task.digest) else {
+        let Ok(bytes) = meta.read(&self.dataset.space_dir(&s.profile), &task.digest) else {
             return TransferResult::Wait(60);
         };
         let Ok(response) = self.attachment_http(s, "PUT", &path, Some((meta.mime.as_str(), bytes)))
@@ -597,7 +600,7 @@ impl Engine {
         {
             let _lease = self.activity.enter()?;
             let _guard = self.attachment_fence(s)?;
-            let db = db::open(&self.path(&s.profile))?;
+            let db = self.open_db(&s.profile)?;
             if bootstrap::pending(&db)?
                 || !enabled(&db)?
                 || db::get_state(&db, "epoch")?.as_deref() != Some(&s.epoch)

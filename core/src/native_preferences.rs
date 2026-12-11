@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    io,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -65,6 +65,7 @@ pub(crate) struct UpdatePreferences {
     pub(crate) auto_check: bool,
     pub(crate) download_policy: String,
     pub(crate) source: String,
+    #[serde(deserialize_with = "crate::dataset::nullable")]
     custom_base_url: Option<String>,
 }
 
@@ -86,19 +87,7 @@ impl UpdatePreferences {
             "notify" | "unmetered" | "any"
         ) && match self.source.as_str() {
             "memo" | "github" => self.custom_base_url.is_none(),
-            // S6 validates and enables custom mirror transport. Preserve a valid HTTPS
-            // field without letting S1 silently change which host is used.
-            "custom" => self.custom_base_url.as_deref().is_some_and(|url| {
-                url.len() <= 2048
-                    && reqwest::Url::parse(url).is_ok_and(|url| {
-                        url.scheme() == "https"
-                            && url.host().is_some()
-                            && url.username().is_empty()
-                            && url.password().is_none()
-                            && url.query().is_none()
-                            && url.fragment().is_none()
-                    })
-            }),
+            "custom" => self.custom_base_url.as_deref().is_some_and(valid_mirror),
             _ => false,
         }
     }
@@ -107,6 +96,39 @@ impl UpdatePreferences {
         self.source = source.into();
         self.custom_base_url = None;
     }
+}
+
+fn valid_mirror(raw: &str) -> bool {
+    if raw.len() > 2048
+        || raw
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')
+    {
+        return false;
+    }
+    // Check the source before the URL parser normalizes dot segments.
+    let encoded = raw.to_ascii_lowercase();
+    let safe_escapes = encoded.split('%').skip(1).all(|part| {
+        part.get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .is_some_and(|byte| !byte.is_ascii_control() && !matches!(byte, b'/' | b'\\' | b'%'))
+    });
+    let safe_path = encoded.split_once("://").is_some_and(|(_, base)| {
+        base.split('/').all(|part| {
+            let segment = part.replace("%2e", ".");
+            !matches!(segment.as_str(), "." | "..")
+        })
+    });
+    safe_escapes
+        && safe_path
+        && reqwest::Url::parse(raw).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
 }
 
 // Explicit fields reject both duplicate and unknown keys through serde. A nested
@@ -156,13 +178,30 @@ impl Document {
     }
     fn load(path: &Path) -> io::Result<Self> {
         let value: Self = read_json(path)?;
-        if value.document_type != "preferences"
-            || value.format_version != 1
-            || !value.display().valid()
-            || !value.updates.valid()
-        {
-            return Err(io::ErrorKind::InvalidData.into());
+        value.validate().map_err(io::Error::other)?;
+        Ok(value)
+    }
+
+    fn validate(&self) -> Result<(), CoreError> {
+        if self.document_type != "preferences" {
+            return Err(CoreError::PreferencesFormat);
         }
+        if self.format_version != 1 {
+            return Err(CoreError::PreferencesVersion);
+        }
+        if !self.display().valid() || !self.updates.valid() {
+            return Err(CoreError::PreferencesFormat);
+        }
+        Ok(())
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, CoreError> {
+        if bytes.len() > 64 * 1024 {
+            return Err(CoreError::PreferencesLimit);
+        }
+        let value: Self =
+            serde_json::from_slice(bytes).map_err(|_| CoreError::PreferencesFormat)?;
+        value.validate()?;
         Ok(value)
     }
 }
@@ -171,12 +210,32 @@ impl Document {
 #[derive(uniffi::Object)]
 pub struct NativePreferences(PathBuf);
 
+impl NativePreferences {
+    pub(crate) fn for_config(path: &Path) -> Self {
+        Self(path.join("preferences.json"))
+    }
+
+    /// Reads a bounded regular file selected by the native application.
+    pub fn read_selected_file(path: &Path) -> Result<Vec<u8>, CoreError> {
+        let mut bytes = Vec::new();
+        crate::attachments::open_input(path)
+            .map_err(|_| CoreError::Storage)?
+            .take(64 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| CoreError::Storage)?;
+        if bytes.len() > 64 * 1024 {
+            return Err(CoreError::PreferencesLimit);
+        }
+        Ok(bytes)
+    }
+}
+
 #[uniffi::export]
 impl NativePreferences {
     /// Attaches to the configuration root prepared by the platform.
     #[uniffi::constructor]
     pub fn new(paths: StoragePaths) -> Arc<Self> {
-        Arc::new(Self(Path::new(&paths.config).join("preferences.json")))
+        Arc::new(Self::for_config(Path::new(&paths.config)))
     }
 
     /// Reads the current native display settings or returns a redacted storage error.
@@ -196,6 +255,46 @@ impl NativePreferences {
         let current = Document::load(&self.0).map_err(|_| CoreError::Storage)?;
         write_json(&self.0, &Document::new(display, current.updates))
             .map_err(|_| CoreError::Storage)
+    }
+
+    /// Exports only the portable settings. Callers publish through a native picker.
+    pub fn export_document(&self) -> Result<Vec<u8>, CoreError> {
+        let _lock = PREFERENCES_LOCK.lock().map_err(|_| CoreError::Storage)?;
+        let settings = Document::load(&self.0).map_err(|_| CoreError::Storage)?;
+        let mut bytes = serde_json::to_vec_pretty(&settings).map_err(|_| CoreError::Storage)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    /// Validates the immutable bytes retained by a native picker before confirmation.
+    pub fn validate_document(&self, bytes: Vec<u8>) -> Result<(), CoreError> {
+        Document::parse(&bytes).map(|_| ())
+    }
+
+    /// Revalidates and atomically replaces only preferences, preserving an invalid previous file.
+    pub fn import_document(&self, bytes: Vec<u8>) -> Result<PresentationPreferences, CoreError> {
+        let document = Document::parse(&bytes)?;
+        let _lock = PREFERENCES_LOCK.lock().map_err(|_| CoreError::Storage)?;
+        if file_exists(&self.0).map_err(|_| CoreError::Storage)? && Document::load(&self.0).is_err()
+        {
+            let original = Self::read_selected_file(&self.0)?;
+            let saved = self
+                .0
+                .with_file_name(format!("preferences-invalid-{}.json", uuid::Uuid::new_v4()));
+            let parent = saved.parent().ok_or(CoreError::Storage)?;
+            let mut copy =
+                tempfile::NamedTempFile::new_in(parent).map_err(|_| CoreError::Storage)?;
+            copy.write_all(&original).map_err(|_| CoreError::Storage)?;
+            copy.as_file().sync_all().map_err(|_| CoreError::Storage)?;
+            copy.persist_noclobber(&saved)
+                .map_err(|_| CoreError::Storage)?;
+            #[cfg(unix)]
+            std::fs::File::open(parent)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|_| CoreError::Storage)?;
+        }
+        write_json(&self.0, &document).map_err(|_| CoreError::Storage)?;
+        Ok(document.display())
     }
 }
 
@@ -242,6 +341,87 @@ pub(crate) fn change_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_transfer_is_bounded_and_keeps_bad_originals_and_nonportable_state() {
+        use crate::{APPLICATION_ID, UpdateService, storage_paths::fixture_paths};
+        let temp = tempfile::tempdir().unwrap();
+        let paths = fixture_paths(temp.path());
+        paths.initialize(APPLICATION_ID).unwrap();
+        let store = NativePreferences::new(paths.clone());
+        let updater = UpdateService::new(
+            paths.clone(),
+            "system-managed".into(),
+            "0.2.15".into(),
+            0,
+            APPLICATION_ID.into(),
+        );
+        let anchor = paths.bootstrap().join("replay-anchor.json");
+        let saved_anchor = std::fs::read(&anchor).unwrap();
+        let initial = store.export_document().unwrap();
+        let mut document: serde_json::Value = serde_json::from_slice(&initial).unwrap();
+        document["language"] = serde_json::json!("zh-CN");
+        document["editor_mode"] = serde_json::json!("split");
+        document["updates"]["auto_check"] = serde_json::json!(false);
+        document["updates"]["source"] = serde_json::json!("github");
+        let imported = serde_json::to_vec(&document).unwrap();
+
+        let mut missing = document.clone();
+        missing["updates"]
+            .as_object_mut()
+            .unwrap()
+            .remove("custom_base_url");
+        assert!(matches!(
+            store.validate_document(serde_json::to_vec(&missing).unwrap()),
+            Err(CoreError::PreferencesFormat)
+        ));
+        assert!(matches!(
+            store.import_document(vec![0; 64 * 1024 + 1]),
+            Err(CoreError::PreferencesLimit)
+        ));
+        assert_eq!(store.export_document().unwrap(), initial);
+
+        std::fs::write(&store.0, b"damaged original").unwrap();
+        let display = updater.import_preferences(imported).unwrap();
+        assert_eq!(display.language, "zh-CN");
+        assert_eq!(display.editor_mode, "split");
+        let snapshot: serde_json::Value = serde_json::from_str(&updater.snapshot()).unwrap();
+        assert_eq!(snapshot["auto_check"], false);
+        assert_eq!(snapshot["download_source"], "github");
+        assert_eq!(std::fs::read(anchor).unwrap(), saved_anchor);
+        let copy = std::fs::read_dir(&paths.config)
+            .unwrap()
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("preferences-invalid-")
+            })
+            .unwrap()
+            .path();
+        assert_eq!(std::fs::read(copy).unwrap(), b"damaged original");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&store.export_document().unwrap()).unwrap(),
+            document
+        );
+    }
+
+    #[test]
+    fn mirror_validation_rejects_encoded_segments_before_normalization() {
+        assert!(valid_mirror("https://mirror.example.invalid/releases"));
+        for input in [
+            "https://mirror.example.invalid/a/../b",
+            "https://mirror.example.invalid/a/%2e%2e/b",
+            "https://mirror.example.invalid/a%2fb",
+            "https://mirror.example.invalid/a%1fb",
+            "https://mirror.example.invalid/a%5Cb",
+            "https://mirror.example.invalid/a%252Fb",
+            "https://user@mirror.example.invalid/",
+        ] {
+            assert!(!valid_mirror(input), "{input}");
+        }
+    }
 
     #[test]
     fn presentation_and_update_writes_preserve_each_others_options_and_corrupt_files() {

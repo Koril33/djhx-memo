@@ -58,14 +58,17 @@ fn image_usage_reads_only_the_selected_session_and_reports_offline_as_unknown() 
         .as_str()
         .unwrap()
         .to_owned();
-    let size = object(&db::open(&engine.path(&Profile::local())).unwrap(), &digest)
-        .unwrap()
-        .unwrap()
-        .size;
+    let size = object(
+        &db::open(&engine.path(&engine.local_profile())).unwrap(),
+        &digest,
+    )
+    .unwrap()
+    .unwrap()
+    .size;
     {
         let mut registry = engine.registry.lock().unwrap();
         registry.selected = profile.id.clone();
-        registry.profiles.push(profile.clone());
+        engine.dataset.add_fixture(&mut registry, profile.clone());
     }
     engine
         .tokens
@@ -150,7 +153,7 @@ fn cross_space_copy_and_trash_export_keep_private_generations() {
         id: id(),
         kind: "account".into(),
         label: "Fixture".into(),
-        server_url: Some("http://127.0.0.1:80".into()),
+        server_url: Some("http://127.0.0.1".into()),
         user_id: Some(id()),
         username: Some("fixture".into()),
         device_id: Some(id()),
@@ -159,7 +162,7 @@ fn cross_space_copy_and_trash_export_keep_private_generations() {
     {
         let mut registry = engine.registry.lock().unwrap();
         registry.selected = profile.id.clone();
-        registry.profiles.push(profile.clone());
+        engine.dataset.add_fixture(&mut registry, profile.clone());
     }
     let target_db = db::open(&engine.path(&profile)).unwrap();
     let epoch = id();
@@ -174,13 +177,17 @@ fn cross_space_copy_and_trash_export_keep_private_generations() {
     assert_eq!(engine.dispatch(&request).unwrap()["imported"], 0);
     let copy = db::list(&target_db, "", false).unwrap().remove(0);
     assert_ne!(copy.id, source["id"]);
-    let local_db = db::open(&engine.path(&Profile::local())).unwrap();
+    let local_db = db::open(&engine.path(&engine.local_profile())).unwrap();
     let local_object = object(&local_db, &digest).unwrap().unwrap();
     let target_object = object(&target_db, &digest).unwrap().unwrap();
     assert_ne!(local_object.generation, target_object.generation);
     assert_eq!(
-        target_object.read(&root, &profile.id, &digest).unwrap(),
-        local_object.read(&root, "local", &digest).unwrap()
+        target_object
+            .read(&engine.dataset.space_dir(&profile), &digest)
+            .unwrap(),
+        local_object
+            .read(&engine.dataset.space_dir(&engine.local_profile()), &digest)
+            .unwrap()
     );
     assert_eq!(engine.attachment_state(&profile).unwrap()["uploads"], 1);
     engine
@@ -354,10 +361,16 @@ fn local_image_restarts_deduplicates_and_replays_insert_receipt() {
         "ATTACHMENT_REQUEST_CONFLICT"
     );
     insert(&app, &draft("", 0, 0), &bytes).unwrap();
-    let db = db::open(&root.join("local.sqlite")).unwrap();
+    let db = db::open(&app.path(&app.local_profile())).unwrap();
     assert_eq!(db::list(&db, "", false).unwrap().len(), 2);
     assert_eq!(
-        std::fs::read_dir(root.join("local.blobs")).unwrap().count(),
+        std::fs::read_dir(
+            app.dataset
+                .space_dir(&app.local_profile())
+                .join("attachments")
+        )
+        .unwrap()
+        .count(),
         1
     );
     let usage = json!({"action":"local_image_usage","profile_id":"local"});
@@ -370,7 +383,14 @@ fn local_image_restarts_deduplicates_and_replays_insert_receipt() {
             .is_err()
     );
     // An unrelated file in the controlled directory is not a published object.
-    std::fs::write(root.join("local.blobs").join("unpublished-test"), [12; 200]).unwrap();
+    std::fs::write(
+        app.dataset
+            .space_dir(&app.local_profile())
+            .join("attachments")
+            .join("unpublished-test"),
+        [12; 200],
+    )
+    .unwrap();
     assert_eq!(
         app.dispatch(&usage).unwrap()["local_bytes"],
         preview.bytes.len()
@@ -422,7 +442,7 @@ fn local_image_fences_and_files_fail_closed() {
     );
     drop(hold);
 
-    let db = db::open(&root.join("local.sqlite")).unwrap();
+    let db = db::open(&app.path(&app.local_profile())).unwrap();
     db.execute_batch("CREATE TRIGGER reject_receipt BEFORE INSERT ON attachment_insert_receipts BEGIN SELECT RAISE(ABORT,'QA'); END;").unwrap();
     assert_eq!(
         insert(&app, &edit, &bytes).unwrap_err().code,
@@ -430,7 +450,13 @@ fn local_image_fences_and_files_fail_closed() {
     );
     assert!(db::list(&db, "", false).unwrap().is_empty());
     assert_eq!(
-        std::fs::read_dir(root.join("local.blobs")).unwrap().count(),
+        std::fs::read_dir(
+            app.dataset
+                .space_dir(&app.local_profile())
+                .join("attachments")
+        )
+        .unwrap()
+        .count(),
         0
     );
     db.execute_batch("DROP TRIGGER reject_receipt;").unwrap();
@@ -439,8 +465,10 @@ fn local_image_fences_and_files_fail_closed() {
     lookup["selection_revision"] = json!("1");
     let digest = lookup["digest"].as_str().unwrap();
     let old = object(&db, digest).unwrap().unwrap();
-    let file = root
-        .join("local.blobs")
+    let file = app
+        .dataset
+        .space_dir(&app.local_profile())
+        .join("attachments")
         .join(format!("blob-{}", old.generation));
     std::fs::write(&file, "truncated").unwrap();
     assert_eq!(
@@ -539,11 +567,14 @@ fn native_preview_grants_use_utf16_occurrences_and_exact_file_generation() {
         handle.read_preview_object(&grant).unwrap().mime,
         "image/png"
     );
-    let db = db::open(&root.join("local.sqlite")).unwrap();
+    let db = db::open(&handle.inner.path(&handle.inner.local_profile())).unwrap();
     let digest = request["digest"].as_str().unwrap();
     let previous = object(&db, digest).unwrap().unwrap();
-    let path = root
-        .join("local.blobs")
+    let path = handle
+        .inner
+        .dataset
+        .space_dir(&handle.inner.local_profile())
+        .join("attachments")
         .join(format!("blob-{}", previous.generation));
     std::fs::write(path, "corrupt fixture").unwrap();
     insert(&handle.inner, &draft("", 0, 0), &raw).unwrap();
@@ -579,14 +610,36 @@ fn native_preview_grants_use_utf16_occurrences_and_exact_file_generation() {
 fn generation_publication_never_replaces_an_existing_name() {
     let (root, app, _) = fixture();
     let generation = id();
-    let mut first = Staged::prepare(&root, "local", &generation, b"old").unwrap();
+    let mut first = Staged::prepare(
+        &app.dataset.space_dir(&app.local_profile()),
+        &generation,
+        b"old",
+    )
+    .unwrap();
     first.keep_on_commit_attempt();
     drop(first);
-    assert!(Staged::prepare(&root, "local", &generation, b"new").is_err());
-    let final_path = root.join("local.blobs").join(format!("blob-{generation}"));
+    assert!(
+        Staged::prepare(
+            &app.dataset.space_dir(&app.local_profile()),
+            &generation,
+            b"new"
+        )
+        .is_err()
+    );
+    let final_path = app
+        .dataset
+        .space_dir(&app.local_profile())
+        .join("attachments")
+        .join(format!("blob-{generation}"));
     assert_eq!(std::fs::read(final_path).unwrap(), b"old");
     assert_eq!(
-        std::fs::read_dir(root.join("local.blobs")).unwrap().count(),
+        std::fs::read_dir(
+            app.dataset
+                .space_dir(&app.local_profile())
+                .join("attachments")
+        )
+        .unwrap()
+        .count(),
         1
     );
     drop(app);
@@ -599,21 +652,31 @@ fn local_blobs_never_follow_symlinks() {
     let (root, app, bytes) = fixture();
     let target = root.join("other");
     std::fs::create_dir(&target).unwrap();
-    std::os::unix::fs::symlink(&target, root.join("local.blobs")).unwrap();
+    let attachments = app
+        .dataset
+        .space_dir(&app.local_profile())
+        .join("attachments");
+    std::fs::remove_dir(&attachments).unwrap();
+    std::os::unix::fs::symlink(&target, &attachments).unwrap();
     assert_eq!(
         insert(&app, &draft("", 0, 0), &bytes).unwrap_err().code,
         "LOCAL_STORAGE_FAILED"
     );
     assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
-    std::fs::remove_file(root.join("local.blobs")).unwrap();
+    std::fs::remove_file(&attachments).unwrap();
+    crate::private_directory(&attachments).unwrap();
     let saved = insert(&app, &draft("", 0, 0), &bytes).unwrap();
     let lookup = image_lookup(&saved["note"]);
-    let file = std::fs::read_dir(root.join("local.blobs"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let file = std::fs::read_dir(
+        app.dataset
+            .space_dir(&app.local_profile())
+            .join("attachments"),
+    )
+    .unwrap()
+    .next()
+    .unwrap()
+    .unwrap()
+    .path();
     let moved = target.join("identical");
     std::fs::rename(&file, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &file).unwrap();
@@ -708,7 +771,7 @@ fn incomplete_search_does_not_hide_note_or_fall_back_to_raw_markdown() {
     let n = app
         .dispatch(&json!({"action":"create","request_id":id(),"content":body}))
         .unwrap();
-    let db = db::open(&root.join("local.sqlite")).unwrap();
+    let db = db::open(&app.path(&app.local_profile())).unwrap();
     assert_eq!(db::list(&db, "", false).unwrap().len(), 1);
     assert_eq!(
         db::search_notes(&db, &digest, true).unwrap_err().code,

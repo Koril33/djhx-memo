@@ -67,6 +67,7 @@ impl Engine {
         method: &str,
         path: &str,
     ) -> Result<reqwest::blocking::RequestBuilder> {
+        self.dataset.verify_session(profile)?;
         let server = profile
             .server_url
             .as_ref()
@@ -119,28 +120,7 @@ impl Engine {
         Ok(json)
     }
     pub(crate) fn normalized_server(&self, input: &str) -> Result<String> {
-        let mut url = reqwest::Url::parse(input.trim())
-            .map_err(|_| AppError::new("INVALID_REQUEST", "服务器地址格式无效"))?;
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || !url.path().trim_matches('/').is_empty()
-            || url.host_str().is_none()
-        {
-            return Err(AppError::new(
-                "INVALID_REQUEST",
-                "服务器地址须为不含账号、子路径或查询参数的根地址",
-            ));
-        }
-        if url.scheme() != "https" && !(self.allow_http && url.scheme() == "http") {
-            return Err(AppError::new(
-                "INVALID_REQUEST",
-                "正式客户端仅允许 HTTPS 服务器",
-            ));
-        }
-        url.set_path("");
-        Ok(url.to_string().trim_end_matches('/').to_owned())
+        dataset::normalize_server(input, self.allow_http)
     }
     pub(crate) fn authenticate(&self, request: &Value, register: bool) -> Result<Value> {
         let server = self.normalized_server(&text(request, "server_url")?)?;
@@ -156,6 +136,19 @@ impl Engine {
                     && p.username.as_deref() == Some(&username)
             })
             .cloned();
+        if let Some(profile) = &known {
+            self.dataset.verify_session(profile)?;
+        }
+        if username.is_empty()
+            || username.chars().count() > 128
+            || username.len() > 512
+            || username.chars().any(char::is_control)
+        {
+            return Err(AppError::new(
+                "INVALID_REQUEST",
+                "账号名超过本地空间登记限制",
+            ));
+        }
         let device_id = known
             .as_ref()
             .and_then(|p| p.device_id.clone())
@@ -189,7 +182,7 @@ impl Engine {
             ));
         }
         let mut registry = lock(&self.registry)?;
-        let profile = registry
+        let mut profile = registry
             .profiles
             .iter()
             .find(|p| {
@@ -201,34 +194,47 @@ impl Engine {
             .unwrap_or_else(|| Profile {
                 id: id(),
                 kind: "account".into(),
-                label: format!("{username} · {server}"),
+                label: username.clone(),
                 server_url: Some(server),
                 user_id: Some(user),
                 username: Some(username),
-                device_id: Some(device_id),
+                device_id: Some(device_id.clone()),
                 read_only: false,
             });
-        let mut db = db::open(&self.path(&profile))?;
-        let is_new = !registry.profiles.iter().any(|p| p.id == profile.id);
+        let mut updated = registry.clone();
+        let is_new = !updated.profiles.iter().any(|p| p.id == profile.id);
+        let old_key = self.dataset.credential_key(&profile);
+        profile.device_id = Some(device_id);
         if is_new {
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            db::set_state(&tx, "epoch", &epoch)?;
-            db::set_state(&tx, "bootstrap", "pending")?;
-            tx.commit()?;
-            registry.profiles.push(profile.clone());
-        } else if db::get_state(&db, "epoch")?.is_none() {
+            updated.profiles.push(profile.clone());
+            self.dataset
+                .change_profiles(&registry, &updated, &[(&profile.id, Some(&epoch))])?;
+        } else {
+            self.dataset.verify_session(&profile)?;
+            if let Some(existing) = updated.profiles.iter_mut().find(|p| p.id == profile.id) {
+                existing.device_id.clone_from(&profile.device_id);
+            }
+        }
+        let mut db = self.open_db(&profile)?;
+        if db::get_state(&db, "epoch")?.is_none() {
             db::set_state(&db, "epoch", &epoch)?;
         }
         if bootstrap::pending(&db)? {
             bootstrap::unstage(&mut db)?;
         }
-        if registry.selected != profile.id {
+        let switched = updated.selected != profile.id;
+        updated.selected.clone_from(&profile.id);
+        updated.logged_out.remove(&profile.id);
+        let persisted = self.save_session_binding(&mut updated, &profile, &token)?;
+        *registry = updated;
+        if switched {
             self.selection_revision.fetch_add(1, Ordering::SeqCst);
-            registry.selected = profile.id.clone();
         }
-        registry.logged_out.remove(&profile.id);
-        self.persist_registry(&registry)?;
-        let persisted = self.credentials.save(profile.id.clone(), token.clone());
+        if let Some(old_key) =
+            old_key.filter(|old| Some(old) != self.dataset.credential_key(&profile).as_ref())
+        {
+            self.credentials.remove(old_key);
+        }
         lock(&self.tokens)?.insert(profile.id.clone(), token);
         lock(&self.credentials_loaded)?.insert(profile.id.clone());
         lock(&self.persistent)?.insert(profile.id.clone(), persisted);
@@ -238,13 +244,39 @@ impl Engine {
         self.clear_sharing(&profile.id)?;
         drop(registry);
         self.changed(&profile);
-        let local = db::open(&self.root.join("local.sqlite"))?;
+        let local_profile = self.local_profile();
+        let local = self.open_db(&local_profile)?;
         let import_count = if bootstrap::pending(&db)? {
             0
         } else {
-            self.import_count(&local, &db, "local")?
+            self.import_count(&local, &db, &local_profile.id)?
         };
         Ok(json!({"profile":profile,"import_count":import_count,"credential_persistent":persisted}))
+    }
+
+    fn save_session_binding(
+        &self,
+        registry: &mut Registry,
+        profile: &Profile,
+        token: &str,
+    ) -> Result<bool> {
+        // First remove durable permission to reload an older token. If the
+        // app dies during the platform write, the next launch requires login.
+        registry.persistent_bindings.remove(&profile.id);
+        self.persist_device(registry)?;
+        let Some(key) = self.dataset.credential_key(profile) else {
+            return Ok(false);
+        };
+        if !self.credentials.save(key.clone(), token.into()) {
+            return Ok(false);
+        }
+        registry.persistent_bindings.insert(profile.id.clone());
+        if let Err(error) = self.persist_device(registry) {
+            registry.persistent_bindings.remove(&profile.id);
+            self.credentials.remove(key);
+            return Err(error);
+        }
+        Ok(true)
     }
     pub(crate) fn forget_token_if_current(
         &self,
@@ -261,14 +293,17 @@ impl Engine {
             return Ok(false);
         }
         registry.logged_out.insert(profile.id.clone());
-        self.persist_registry(&registry)?;
+        registry.persistent_bindings.remove(&profile.id);
+        let saved = self.persist_device(&registry);
         lock(&self.tokens)?.remove(&profile.id);
         self.clear_sharing(&profile.id)?;
         lock(&self.persistent)?.remove(&profile.id);
-        self.credentials.remove(profile.id.clone());
+        if let Some(key) = self.dataset.credential_key(profile) {
+            self.credentials.remove(key);
+        }
         // Even if the disk is unavailable, authentication has already been removed.
         // A later login must clear this private staging before accepting a new session.
-        if let Ok(mut db) = db::open(&self.path(profile))
+        if let Ok(mut db) = self.open_db(profile)
             && bootstrap::pending(&db).unwrap_or(false)
         {
             let _ = bootstrap::unstage(&mut db);
@@ -277,6 +312,7 @@ impl Engine {
         info.error = Some(AppError::new("AUTH_REQUIRED", "请重新登录，本地笔记已保留"));
         lock(&self.statuses)?.insert(profile.id.clone(), info);
         self.event.fetch_add(1, Ordering::SeqCst);
+        saved?;
         Ok(true)
     }
     pub(crate) fn logout(&self, profile: &Profile) -> Result<Value> {
@@ -292,9 +328,9 @@ impl Engine {
         // A delayed logout cannot move a different account's selected space.
         if registry.selected == profile.id && registry.logged_out.contains(&profile.id) {
             self.selection_revision.fetch_add(1, Ordering::SeqCst);
-            registry.selected = "local".into();
+            registry.selected.clone_from(&self.dataset.local_id);
         }
-        self.persist_registry(&registry)?;
+        self.persist_device(&registry)?;
         self.event.fetch_add(1, Ordering::SeqCst);
         Ok(json!({"remote_revoked":remote_revoked}))
     }
@@ -317,12 +353,13 @@ impl Engine {
         if current.kind != "account" {
             return Err(AppError::new("RECOVERY_REQUIRED", "已保全恢复空间"));
         }
-        let mut old_db = db::open(&self.path(profile))?;
+        let mut old_db = self.open_db(profile)?;
         if bootstrap::pending(&old_db)? {
             bootstrap::unstage(&mut old_db)?;
         }
         current.kind = "recovery".into();
         current.read_only = true;
+        current.device_id = None;
         current.label = format!(
             "恢复空间 · {} · {}",
             profile.username.as_deref().unwrap_or("账号"),
@@ -332,30 +369,51 @@ impl Engine {
         fresh.id = id();
         fresh.kind = "account".into();
         fresh.read_only = false;
-        let fresh_db = db::open(&self.path(&fresh))?;
-        db::set_state(&fresh_db, "epoch", epoch)?;
+        let previous_epoch = db::get_state(&old_db, "epoch")?;
+        drop(old_db);
+        updated.origins.insert(
+            profile.id.clone(),
+            dataset::RecoveryOrigin::server_epoch(
+                self.dataset.id().to_owned(),
+                profile.id.clone(),
+                previous_epoch,
+            ),
+        );
         updated.profiles.push(fresh.clone());
-        if updated.selected == profile.id {
-            self.selection_revision.fetch_add(1, Ordering::SeqCst);
-            updated.selected = fresh.id.clone();
+        let switched = updated.selected == profile.id;
+        if switched {
+            updated.selected.clone_from(&fresh.id);
         }
         updated.logged_out.insert(profile.id.clone());
-        self.persist_registry(&updated)?;
+        updated.persistent_bindings.remove(&profile.id);
+        self.dataset.change_profiles(
+            &registry,
+            &updated,
+            &[(&profile.id, None), (&fresh.id, Some(epoch))],
+        )?;
         *registry = updated;
-        let stored = self.credentials.save(fresh.id.clone(), token.clone());
-        lock(&self.tokens)?.insert(fresh.id.clone(), token);
-        lock(&self.persistent)?.insert(fresh.id.clone(), stored);
+        if switched {
+            self.selection_revision.fetch_add(1, Ordering::SeqCst);
+        }
+        let stored = self.save_session_binding(&mut registry, &fresh, &token);
+        if stored.is_ok() {
+            lock(&self.tokens)?.insert(fresh.id.clone(), token);
+        }
+        lock(&self.persistent)?.insert(fresh.id.clone(), stored.as_ref().copied().unwrap_or(false));
         lock(&self.tokens)?.remove(&profile.id);
         lock(&self.persistent)?.remove(&profile.id);
-        self.credentials.remove(profile.id.clone());
+        if let Some(key) = self.dataset.credential_key(profile) {
+            self.credentials.remove(key);
+        }
         lock(&self.statuses)?.insert(profile.id.clone(), SyncInfo::new("recovery_required"));
         drop(registry);
         self.changed(&fresh);
+        stored?;
         Ok(())
     }
 
     fn pull(&self, profile: &Profile, epoch: &str) -> Result<()> {
-        let mut db = db::open(&self.path(profile))?;
+        let mut db = self.open_db(profile)?;
         let mut cursor = db::get_state(&db, "cursor")?.unwrap_or_else(|| "0".into());
         let mut upper: Option<String> = None;
         loop {
@@ -433,7 +491,11 @@ impl Engine {
             engine: self,
             profile_id: profile.id.clone(),
         };
-        let token_at_start = self.token(profile).ok();
+        let token_at_start = match self.token(profile) {
+            Ok(token) => Some(token),
+            Err(error) if error.code == "AUTH_REQUIRED" => None,
+            Err(error) => return Err(error),
+        };
         let mut result = (|| {
             let result = self.sync_round(profile);
             if result
@@ -506,7 +568,7 @@ impl Engine {
         }
         let selection = self.selection_revision.load(Ordering::SeqCst);
         let token = self.token(profile)?;
-        let mut db = db::open(&self.path(profile))?;
+        let mut db = self.open_db(profile)?;
         let awaiting = bootstrap::pending(&db)?;
         if awaiting && bootstrap::inactive(&db)? {
             return Ok(());
@@ -789,7 +851,7 @@ impl Engine {
                     let line = String::from_utf8_lossy(&bytes);
                     if let Some(data) = line.strip_prefix("data:")
                         && let Ok(signal) = serde_json::from_str::<Value>(data.trim())
-                        && let Ok(db) = db::open(&engine.path(&profile))
+                        && let Ok(db) = engine.open_db(&profile)
                     {
                         let cursor = db::get_state(&db, "cursor")
                             .ok()

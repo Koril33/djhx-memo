@@ -63,6 +63,7 @@
   let preferences: Preferences = { ...defaultPreferences };
   let listVisible = true;
   let presentationWrites = Promise.resolve();
+  let preferenceTransfer = false;
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
   let shareTarget: ShareTarget | null = null;
   $: if (
@@ -163,8 +164,13 @@
   }
   async function readNativePresentation(): Promise<void> {
     try {
-      const display = await native<NativePresentation>('read_presentation');
-      preferences = {
+      applyNativePresentation(await native<NativePresentation>('read_presentation'));
+    } catch {
+      failure = new LocalizedError('preferencesFailed');
+    }
+  }
+  function applyNativePresentation(display: NativePresentation): void {
+    preferences = {
         language: display.language,
         theme: display.theme,
         timeZone: display.time_zone,
@@ -173,10 +179,34 @@
         editorMode: display.editor_mode,
         outlineVisible: display.outline_visible,
       };
-      listVisible = display.note_list_visible;
-      mode = preferences.editorMode;
-    } catch {
-      failure = new LocalizedError('preferencesFailed');
+    listVisible = display.note_list_visible;
+    mode = preferences.editorMode;
+  }
+  async function transferPreferences(importing: boolean): Promise<void> {
+    if (preferenceTransfer) return;
+    preferenceTransfer = true;
+    try {
+      await presentationWrites;
+      if (importing) {
+        const display = await native<NativePresentation | null>('import_preferences');
+        if (display) {
+          applyNativePresentation(display);
+          notify('preferencesImported');
+        }
+      } else if (await native<boolean>('export_preferences')) {
+        notify('preferencesExported');
+      }
+    } catch (error) {
+      const messages: Record<string, MessageKey> = {
+        STORAGE_FORMAT_INVALID: 'preferencesInvalid',
+        STORAGE_VERSION_UNSUPPORTED: 'preferencesInvalid',
+        STORAGE_LIMIT_EXCEEDED: 'preferencesTooLarge',
+        STORAGE_TARGET_EXISTS: 'preferencesTargetExists',
+        STORAGE_BUSY: 'preferencesBusy',
+      };
+      failure = new LocalizedError(messages[String(error)] ?? 'preferencesFailed');
+    } finally {
+      preferenceTransfer = false;
     }
   }
 
@@ -2982,27 +3012,33 @@
           >
         {:else if settingsTab === 'appearance'}
           <label class="field"
-            >{t('language')}<select bind:value={preferences.language} on:change={updatePreferences}>
+            >{t('language')}<select disabled={preferenceTransfer} bind:value={preferences.language} on:change={updatePreferences}>
               <option value="system">{t('followSystem')}</option><option value="zh-CN"
                 >简体中文</option
               ><option value="en">English</option>
             </select></label
           >
           <label class="field"
-            >{t('appearance')}<select bind:value={preferences.theme} on:change={updatePreferences}>
+            >{t('appearance')}<select disabled={preferenceTransfer} bind:value={preferences.theme} on:change={updatePreferences}>
               <option value="system">{t('followSystem')}</option><option value="light"
                 >{t('light')}</option
               ><option value="dark">{t('dark')}</option>
             </select></label
           >
           <label class="field"
-            >{t('timeZone')}<select bind:value={preferences.timeZone} on:change={updatePreferences}>
+            >{t('timeZone')}<select disabled={preferenceTransfer} bind:value={preferences.timeZone} on:change={updatePreferences}>
               <option value="Asia/Shanghai">{t('shanghai')}</option><option value="UTC"
                 >{t('utc')}</option
               ><option value="system">{t('followSystem')}</option>
             </select></label
           >
+          <button class="secondary-button" disabled={busy || preferenceTransfer}
+            on:click={() => run(() => transferPreferences(true))}>{t('importPreferences')}</button>
+          <button class="secondary-button" disabled={busy || preferenceTransfer}
+            on:click={() => run(() => transferPreferences(false))}>{t('exportPreferences')}</button>
         {:else}
+          <button class="secondary-button" disabled={busy}
+            on:click={() => run(() => native<void>('inspect_native_storage'))}>{t('inspectStorage')}</button>
           <Help id="export-help" heading={t('exportSpace')} label={t('helpTitle')}
             >{t('exportHelp')}</Help
           >
@@ -3022,7 +3058,7 @@
           {#if state?.profile.kind === 'account'}<label class="field"
               >{t('sourceSpace')}<select bind:value={importSource}
                 >{#each state.profiles.filter((p) => p.kind === 'local' || p.kind === 'recovery') as profile (profile.id)}<option
-                    value={profile.id}
+                    value={profile.kind === 'local' ? 'local' : profile.id}
                     >{profileLabel(profile, t, language, preferences.timeZone)}</option
                   >{/each}</select
               ></label

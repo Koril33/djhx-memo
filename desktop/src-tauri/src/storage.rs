@@ -1,6 +1,6 @@
 //! Resolve OS roots before any native or WebView store is opened.
 
-use djhx_memo_core::StoragePaths;
+use djhx_memo_core::{CoreError, StoragePaths};
 use djhx_memo_core::{NativePreferences, PresentationPreferences};
 #[cfg(target_os = "linux")]
 use std::env;
@@ -9,6 +9,177 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{io, path::Path};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+fn preference_error(error: CoreError) -> &'static str {
+    match error {
+        CoreError::PreferencesFormat => "STORAGE_FORMAT_INVALID",
+        CoreError::PreferencesVersion => "STORAGE_VERSION_UNSUPPORTED",
+        CoreError::PreferencesLimit => "STORAGE_LIMIT_EXCEEDED",
+        CoreError::PreferencesBusy => "STORAGE_BUSY",
+        CoreError::Storage => "PREFERENCES_STORAGE",
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn export_preferences(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    store: tauri::State<'_, Arc<NativePreferences>>,
+) -> Result<bool, &'static str> {
+    if window.label() != "main" {
+        return Err("STORAGE_PATH_UNSAFE");
+    }
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = store.export_document().map_err(preference_error)?;
+        let Some(path) = super::choose_export_path(&app, "djhx-memo-preferences.json", "json")
+            .map_err(|_| "PREFERENCES_STORAGE")?
+        else {
+            return Ok(false);
+        };
+        if path.symlink_metadata().is_ok() {
+            return Err("STORAGE_TARGET_EXISTS");
+        }
+        super::publish_new_file(&path, &bytes).map_err(|_| "PREFERENCES_STORAGE")?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "PREFERENCES_STORAGE")?
+}
+
+#[tauri::command]
+pub(crate) async fn import_preferences(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    store: tauri::State<'_, Arc<NativePreferences>>,
+    updates: tauri::State<'_, Arc<super::update::Updates>>,
+) -> Result<Option<PresentationPreferences>, &'static str> {
+    if window.label() != "main" {
+        return Err("STORAGE_PATH_UNSAFE");
+    }
+    let store = store.inner().clone();
+    let updates = updates.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(chosen) = app
+            .dialog()
+            .file()
+            .add_filter("JSON", &["json"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = chosen.into_path().map_err(|_| "STORAGE_PATH_UNSAFE")?;
+        let bytes = NativePreferences::read_selected_file(&path).map_err(preference_error)?;
+        store
+            .validate_document(bytes.clone())
+            .map_err(preference_error)?;
+        let chinese = app
+            .state::<super::Backend>()
+            .chinese
+            .load(std::sync::atomic::Ordering::Acquire);
+        let question = if chinese {
+            "导入此文件会替换显示、编辑和软件更新偏好。继续吗？"
+        } else {
+            "Importing this file replaces display, editor, and update preferences. Continue?"
+        };
+        if !app
+            .dialog()
+            .message(question)
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+        {
+            return Ok(None);
+        }
+        updates
+            .service
+            .import_preferences(bytes)
+            .map(Some)
+            .map_err(preference_error)
+    })
+    .await
+    .map_err(|_| "PREFERENCES_STORAGE")?
+}
+
+pub(crate) fn inspection_message(paths: StoragePaths, id: String, chinese: bool) -> String {
+    let report = djhx_memo_core::inspect_storage(paths, id, cfg!(debug_assertions));
+    let mut lines = if chinese {
+        vec![
+            format!(
+                "空间登记有效：{}",
+                if report.registry_valid { "是" } else { "否" }
+            ),
+            format!(
+                "有上一份登记：{}",
+                if report.previous_registry_available {
+                    "是"
+                } else {
+                    "否"
+                }
+            ),
+            format!(
+                "有待处理的提交：{}",
+                if report.transaction_pending {
+                    "是"
+                } else {
+                    "否"
+                }
+            ),
+            format!(
+                "无法验证的空间：{}，待核验的未登记数据库：{}",
+                report.unavailable_spaces.len(),
+                report.unregistered_spaces.len()
+            ),
+        ]
+    } else {
+        vec![
+            format!("Registry valid: {}", report.registry_valid),
+            format!(
+                "Previous registry available: {}",
+                report.previous_registry_available
+            ),
+            format!(
+                "Pending storage transaction: {}",
+                report.transaction_pending
+            ),
+            format!(
+                "Unavailable spaces: {}. Unregistered database candidates: {}.",
+                report.unavailable_spaces.len(),
+                report.unregistered_spaces.len()
+            ),
+        ]
+    };
+    lines.extend(
+        report
+            .unavailable_spaces
+            .into_iter()
+            .chain(report.unregistered_spaces)
+            .take(12),
+    );
+    lines.join("\n")
+}
+
+#[tauri::command]
+pub(crate) async fn inspect_native_storage(
+    window: tauri::WebviewWindow,
+    paths: tauri::State<'_, StoragePaths>,
+) -> Result<(), &'static str> {
+    if window.label() != "main" {
+        return Err("STORAGE_PATH_UNSAFE");
+    }
+    let paths = paths.inner().clone();
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let chinese = app
+            .state::<super::Backend>()
+            .chinese
+            .load(std::sync::atomic::Ordering::Acquire);
+        let message = inspection_message(paths, app.config().identifier.clone(), chinese);
+        app.dialog().message(message).show(|_| {});
+    })
+    .await
+    .map_err(|_| "PREFERENCES_STORAGE")
+}
 
 #[tauri::command]
 pub(crate) fn read_presentation(

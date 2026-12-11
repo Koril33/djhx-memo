@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     }
     private val model: MemoModel by viewModels()
     internal val presentation by lazy { PresentationStore(applicationContext) }
+    private val preferenceFiles = PreferenceFiles(this) { model.reportText(it) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updateInstallers.restore((application as MemoApplication).updates.systemInstallerCallbacks)
@@ -77,7 +78,12 @@ class MainActivity : ComponentActivity() {
                     window.statusBarColor = android.graphics.Color.TRANSPARENT
                     window.navigationBarColor = android.graphics.Color.TRANSPARENT
                 }
-                MemoScreen(model, ::openLink, rememberInternetRouteAvailable())
+                CompositionLocalProvider(
+                    LocalPreferenceFiles provides preferenceFiles,
+                    LocalStorageInspection provides ::showStorageInspection,
+                ) {
+                    MemoScreen(model, ::openLink, rememberInternetRouteAvailable())
+                }
             }
         }
     }

@@ -4,6 +4,8 @@
 
 这是[存储 S0](client-storage-s0.md)的目标接口，不是当前已导出的函数。现有 MemoApp/JSON action 不因本文自动改变；S1 起按本契约接入。类型的 JSON 投影见[Schema](schemas/client-storage-v1.schema.json)，身份、资源与事务规则同时适用。
 
+S2 提供偏好文件的阶段性原生入口。桌面只接受主窗口发出的导入/导出意图，Android 由 Activity 持有系统选择器。两者以原生持有的一次性输入快照完成预检、确认和替换。界面无需获得任意路径、SAF URI 或更新凭据。取消返回无变更，成功返回当前展示偏好；通用的能力 ID、计划回执和异步批量操作仍依以下契约分阶段实现。
+
 原生层构造 `StorageService(paths, platform_io, credentials, backup_secrets)`：
 
 - `StoragePaths` 含解析后的 data/config/state/cache 根及固定 bootstrap 根，均为原生 PathBuf/平台等价类型，不从笔记、网页 URL 或普通 JSON 构造器读取。

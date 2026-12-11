@@ -26,7 +26,12 @@ private val shareErrors = mapOf(
     "SHARE_SYNC_PENDING" to R.string.share_pending,
     "SHARE_LIMIT_REACHED" to R.string.share_limit
 )
-internal fun errorResource(code: String?): Int = importErrors[code] ?: attachmentErrors[code] ?: shareErrors[code] ?: coreErrorResource(code)
+private val storageErrors = mapOf(
+    "STORAGE_RECOVERY_REQUIRED" to R.string.storage_recovery_required,
+    "STORAGE_OWNERSHIP_MISMATCH" to R.string.storage_recovery_required
+)
+internal fun errorResource(code: String?): Int =
+    importErrors[code] ?: attachmentErrors[code] ?: shareErrors[code] ?: storageErrors[code] ?: coreErrorResource(code)
 private fun coreErrorResource(code: String?): Int = when (code) {
     "NOTE_PURGED" -> R.string.note_purged
     "PURGE_PENDING" -> R.string.purge_pending

@@ -2,6 +2,8 @@
 
 本分支采用 `site.djhx.memo`。调试包使用 `site.djhx.memo.debug`，与正式包及旧版分别安装。应用通过 Android Context API 解析 `filesDir/data`、`filesDir/config`、`noBackupFilesDir/state` 和 `cacheDir`。安装前先保全旧包中的笔记和附件。目录、空间登记、SAF 输出及备份恢复的关口见[存储实施计划](../docs/client-storage-implementation.md)。
 
+设置 → 显示使用系统文件选择器导入和导出偏好 JSON。设置 → 数据中的“检查本机存储”可核对登记问题和待核验数据库。笔记和附件随各空间保存在应用私有目录。
+
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 **0.1.10/code11已公开发布**，统一品牌、单篇Markdown导出和删除留白；API35正式0.1.9→0.1.10安装/原笔记保留通过，边界见[0.1.10记录](../docs/releases/0.1.10-validation.md)。

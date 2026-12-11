@@ -370,4 +370,17 @@
     <string name="forget_device_done">Device record removed.</string>
     <string name="forget_device_failed">Could not remove the device record. Refresh and retry.</string>
     <string name="device_not_revoked">This device is active again. Refresh and revoke it first.</string>
+    <string name="preferences_import">Import preferences</string>
+    <string name="preferences_export">Export preferences</string>
+    <string name="preferences_imported">Preferences imported</string>
+    <string name="preferences_exported">Preferences exported</string>
+    <string name="preferences_confirm_import">Importing this file replaces display, editor, and update preferences. Continue?</string>
+    <string name="preferences_invalid">Invalid preferences format or version.</string>
+    <string name="preferences_limit">The preferences file exceeds 64 KiB.</string>
+    <string name="preferences_busy">Wait for the current update operation to finish.</string>
+    <string name="storage_inspection">Inspect local storage</string>
+    <string name="storage_yes">Yes</string>
+    <string name="storage_no">No</string>
+    <string name="storage_recovery_required">Could not open local storage safely. Preserve the original files and open Settings → Data → Inspect local storage.</string>
+    <string name="storage_inspection_summary">Registry valid: %1$s\nPrevious registry available: %2$s\nPending transaction: %3$s\nUnavailable spaces: %4$d\nUnregistered database candidates: %5$d</string>
 </resources>

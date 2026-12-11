@@ -429,7 +429,7 @@ fn first_sync_hides_partial_pages_cancels_and_chases_real_http() {
     );
     assert_eq!(staged_search["hits"], json!([]));
     assert_eq!(staged_search["initializing_profile_ids"], json!([profile]));
-    let db = rusqlite::Connection::open(client.root.0.join(format!("{profile}.sqlite"))).unwrap();
+    let db = rusqlite::Connection::open(client.space_database(&profile)).unwrap();
     let count = |table: &str| {
         db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
             r.get::<_, i64>(0)
@@ -579,8 +579,33 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             .remove(0)
             .digest;
         assert_eq!(writer.state()["attachments"]["uploads"], 1);
-        assert!(writer.root.0.join(format!("{profile}.blobs")).is_dir());
-        assert!(!writer.root.0.join("local.blobs").exists());
+        assert!(
+            writer
+                .root
+                .0
+                .join(format!("data/spaces/{profile}/attachments"))
+                .is_dir()
+        );
+        let local = writer.state()["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["kind"] == "local")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            std::fs::read_dir(
+                writer
+                    .root
+                    .0
+                    .join(format!("data/spaces/{local}/attachments"))
+            )
+            .unwrap()
+            .count(),
+            0
+        );
         let writer = writer.restart();
         assert_eq!(writer.state()["attachments"]["uploads"], 1);
         writer.sync();
@@ -642,8 +667,7 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             reader.state()["sync"]["bootstrap"]["mode"],
             if snapshot { "snapshot" } else { "legacy_pull" }
         );
-        let db =
-            rusqlite::Connection::open(reader.root.0.join(format!("{target}.sqlite"))).unwrap();
+        let db = rusqlite::Connection::open(reader.space_database(&target)).unwrap();
         let count = |table: &str| {
             db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
                 r.get::<_, i64>(0)
@@ -721,7 +745,10 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
             .read_preview_object(nodes[0].object.as_ref().unwrap())
             .unwrap()
             .bytes;
-        let filename = reader.root.0.join(format!("{target}.blobs"));
+        let filename = reader
+            .root
+            .0
+            .join(format!("data/spaces/{target}/attachments"));
         assert!(filename.is_dir());
         assert_eq!(count("attachment_transfers"), 0);
         assert_eq!(
@@ -809,9 +836,7 @@ fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
                 json!({"action":"foreground","active":true}),
             );
             until(&mut || other_reader.state()["attachments"]["stalled"] == 1);
-            let private =
-                rusqlite::Connection::open(other_reader.root.0.join(format!("{target}.sqlite")))
-                    .unwrap();
+            let private = rusqlite::Connection::open(other_reader.space_database(&target)).unwrap();
             assert_eq!(
                 private
                     .query_row("SELECT count(*) FROM attachment_objects", [], |r| r
@@ -1147,7 +1172,26 @@ impl Client {
         self.state()["profile"]["id"].as_str().unwrap().into()
     }
     fn token(&self) -> String {
-        self.credentials.load(self.profile()).unwrap()
+        let state = std::fs::read(self.root.0.join("state/device-state.json")).unwrap();
+        let device: Value = serde_json::from_slice(&state).unwrap();
+        let profile = self.profile();
+        let key = device["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|binding| binding["profile_id"] == profile)
+            .unwrap()["credential_ref"]
+            .as_str()
+            .unwrap();
+        self.credentials.load(key.to_owned()).unwrap()
+    }
+    fn space_database(&self, profile: &str) -> PathBuf {
+        self.root
+            .0
+            .join("data")
+            .join("spaces")
+            .join(profile)
+            .join("notes.sqlite")
     }
     fn sync(&self) {
         let result = call(&self.app, json!({"action":"sync","wait":true}));
@@ -1677,7 +1721,7 @@ fn offline_conflicts_response_loss_and_epoch_recovery() {
     assert_eq!(captured["results"][0]["status"], "accepted");
     let old_op = captured["results"][0]["op_id"].clone();
     let profile = c.profile();
-    let db = rusqlite::Connection::open(c.root.0.join(format!("{profile}.sqlite"))).unwrap();
+    let db = rusqlite::Connection::open(c.space_database(&profile)).unwrap();
     let frozen: String = db
         .query_row(
             "SELECT op_id FROM outbox WHERE note_id=?",
@@ -1854,7 +1898,7 @@ fn account_switch_revocation_and_failed_credential_removal() {
     let logged_out = call(&a.app, json!({"action":"logout"}));
     assert_eq!(logged_out["remote_revoked"], false);
     a = a.restart();
-    assert_eq!(a.profile(), "local");
+    assert_eq!(a.state()["profile"]["kind"], "local");
     call(
         &a.app,
         json!({"action":"switch","profile_id":alice_profile}),
@@ -1894,8 +1938,8 @@ fn delayed_old_401_preserves_reauthenticated_session() {
         "the delayed old request must observe actual server rejection without invalidating its replacement"
     );
     assert_eq!(
-        client.credentials.load(client.profile()),
-        Some(fresh_token),
+        client.token(),
+        fresh_token,
         "a late 401 for an obsolete token removed the newly authorized credential"
     );
     client.sync();

@@ -370,4 +370,17 @@
     <string name="forget_device_done">设备记录已删除。</string>
     <string name="forget_device_failed">设备记录未能删除，请刷新后重试。</string>
     <string name="device_not_revoked">设备已重新登录，请刷新后先吊销。</string>
+    <string name="preferences_import">导入偏好</string>
+    <string name="preferences_export">导出偏好</string>
+    <string name="preferences_imported">已导入偏好</string>
+    <string name="preferences_exported">已导出偏好</string>
+    <string name="preferences_confirm_import">导入此文件会替换显示、编辑和软件更新偏好。继续吗？</string>
+    <string name="preferences_invalid">偏好文件格式或版本无效。</string>
+    <string name="preferences_limit">偏好文件超过 64 KiB。</string>
+    <string name="preferences_busy">请等待当前更新操作完成。</string>
+    <string name="storage_inspection">检查本机存储</string>
+    <string name="storage_yes">是</string>
+    <string name="storage_no">否</string>
+    <string name="storage_recovery_required">本机存储无法安全打开。请保全原文件，并打开设置 → 数据 → 检查本机存储。</string>
+    <string name="storage_inspection_summary">空间登记有效：%1$s\n有上一份登记：%2$s\n有待处理的提交：%3$s\n无法验证的空间：%4$d\n待核验的未登记数据库：%5$d</string>
 </resources>

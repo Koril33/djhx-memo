@@ -42,25 +42,34 @@ pub(crate) struct Context {
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Location {
+pub(crate) enum Location {
     Native { path: String },
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Locations {
+pub(crate) struct Locations {
     document_type: String,
     format_version: u32,
     context_id: Uuid,
-    revision: String,
+    pub(crate) revision: String,
     data: Location,
     config: Location,
     state: Location,
     cache: Location,
-    active_dataset_id: Option<Uuid>,
-    // S1 initializes the registry. S2 owns the data-set entries.
-    datasets: [(); 0],
-    last_operation_id: Option<Uuid>,
+    pub(crate) active_dataset_id: Option<Uuid>,
+    datasets: Vec<DatasetEntry>,
+    pub(crate) last_operation_id: Option<Uuid>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct DatasetEntry {
+    dataset_id: Uuid,
+    active_location: Location,
+    location_generation: String,
+    last_transaction_id: Option<Uuid>,
+    retired_locations: [(); 0],
 }
 
 #[derive(Deserialize, Serialize)]
@@ -150,11 +159,11 @@ impl ReplayAnchor {
     }
 }
 
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn valid_timestamp(value: &str) -> bool {
+pub(crate) fn valid_timestamp(value: &str) -> bool {
     chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|t| {
         t.with_timezone(&Utc)
             .to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -162,11 +171,11 @@ fn valid_timestamp(value: &str) -> bool {
     })
 }
 
-fn invalid() -> io::Error {
+pub(crate) fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid native storage")
 }
 
-fn linked(meta: &fs::Metadata) -> bool {
+pub(crate) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -202,11 +211,18 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
         }
         Err(error) => return Err(error),
     }
+    check_private_directory(path)
+}
+
+pub(crate) fn check_private_directory(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() || linked(&meta) {
+        return Err(invalid());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let meta = fs::symlink_metadata(path)?;
-        if linked(&meta) || meta.permissions().mode() & 0o077 != 0 {
+        if meta.permissions().mode() & 0o077 != 0 {
             return Err(invalid());
         }
     }
@@ -228,10 +244,13 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     if !file_exists(path)? {
         return Err(io::ErrorKind::NotFound.into());
     }
-    let limit = if path.file_name().is_some_and(|s| s == "locations.json") {
-        4 * 1024 * 1024
-    } else {
-        64 * 1024
+    let limit = match path.file_name().and_then(|name| name.to_str()) {
+        Some("locations.json" | "profiles.json" | "profiles.previous.json" | "storage.json") => {
+            4 * 1024 * 1024
+        }
+        Some("space-transaction.json") => 8 * 1024 * 1024,
+        Some("device-state.json") => 16 * 1024 * 1024,
+        _ => 64 * 1024,
     };
     let mut bytes = Vec::new();
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
@@ -271,7 +290,7 @@ impl StoragePaths {
             state: native(&self.state),
             cache: native(&self.cache),
             active_dataset_id: None,
-            datasets: [],
+            datasets: vec![],
             last_operation_id: None,
         }
     }
@@ -284,15 +303,45 @@ impl StoragePaths {
             || context.application_id != application_id
             || context.channel != "stable"
             || !valid_timestamp(&context.created_at)
-            || read_json::<Locations>(&self.bootstrap().join("locations.json"))?
-                != self.locations(context.context_id)
         {
             return Err(invalid());
         }
         Ok(context)
     }
 
-    fn initialize(&self, application_id: &str) -> io::Result<()> {
+    pub(crate) fn read_locations(&self, context: &Context) -> io::Result<Locations> {
+        let actual: Locations = read_json(&self.bootstrap().join("locations.json"))?;
+        let mut expected = self.locations(context.context_id);
+        match actual.active_dataset_id {
+            None => {}
+            Some(dataset) => {
+                let operation = actual.last_operation_id.ok_or_else(invalid)?;
+                expected.activate(dataset, operation)?;
+            }
+        }
+        if actual != expected {
+            return Err(invalid());
+        }
+        Ok(actual)
+    }
+
+    pub(crate) fn commit_dataset(
+        &self,
+        context: &Context,
+        dataset: Uuid,
+        operation: Uuid,
+    ) -> io::Result<()> {
+        let mut locations = self.read_locations(context)?;
+        if locations.active_dataset_id == Some(dataset)
+            && locations.last_operation_id == Some(operation)
+        {
+            return Ok(());
+        }
+        locations.activate(dataset, operation)?;
+        write_json(&self.bootstrap().join("locations.json"), &locations)
+    }
+
+    pub(crate) fn initialize(&self, application_id: &str) -> io::Result<()> {
         if !valid_app_id(application_id) {
             return Err(invalid());
         }
@@ -346,14 +395,16 @@ impl StoragePaths {
         let context_path = bootstrap.join("context.json");
         if file_exists(&context_path)? {
             let context = self.read_context(application_id)?;
+            let locations = self.read_locations(&context)?;
             let binding: DefaultRootBinding = read_json(&data.join(".default-root.json"))?;
             if binding.context_id != context.context_id {
                 return Err(invalid());
             }
             // Updater validates its replay anchor independently so corruption does not close notes.
             file_exists(&data.join(".instance.lock"))?;
-            let has_registry = file_exists(&data.join("profiles.json"))?;
-            if !has_registry {
+            if locations.active_dataset_id.is_none()
+                && !file_exists(&bootstrap.join("dataset-init.json"))?
+            {
                 for entry in fs::read_dir(data)? {
                     let name = entry?.file_name();
                     if name != ".instance.lock" && name != ".default-root.json" {
@@ -393,6 +444,29 @@ impl StoragePaths {
         )?;
         write_json(&context_path, &context)?;
         crate::native_preferences::initialize(Path::new(&self.config))
+    }
+}
+
+impl Locations {
+    fn activate(&mut self, dataset: Uuid, operation: Uuid) -> io::Result<()> {
+        if self.active_dataset_id.is_some() || self.revision != "0" || !self.datasets.is_empty() {
+            return Err(invalid());
+        }
+        self.revision = "1".into();
+        self.active_dataset_id = Some(dataset);
+        self.last_operation_id = Some(operation);
+        self.datasets.push(DatasetEntry {
+            dataset_id: dataset,
+            active_location: Location::Native {
+                path: match &self.data {
+                    Location::Native { path } => path.clone(),
+                },
+            },
+            location_generation: "1".into(),
+            last_transaction_id: Some(operation),
+            retired_locations: [],
+        });
+        Ok(())
     }
 }
 

@@ -2,6 +2,8 @@
 
 本分支的原生应用 ID 为 `site.djhx.memo`，开发包使用 `site.djhx.memo.debug`。Windows 通过系统 Known Folder 获取根，Linux 按 XDG 分层。[存储规范](../spec/client-storage.md#4-默认位置与路径解析)列出数据、配置、设备状态及缓存目录。首次使用新身份前先保全旧客户端的笔记和附件。[分阶段计划](../docs/client-storage-implementation.md)跟踪空间登记、目录迁移和备份恢复。
 
+设置 → 偏好设置可导入和导出 JSON。导入预检通过后询问是否替换偏好，导出使用新文件名。设置 → 数据中的“检查本机存储”显示登记、待处理提交和待核验的数据库。
+
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 历史客户端 **0.1.10** 已公开发布，统一sunrise图形与中英文名称，支持当前笔记Markdown导出并调整删除留白；Windows日常0.1.8→0.1.10与Linux实际DEB覆盖升级通过，具体范围见[本轮记录](../docs/releases/0.1.10-validation.md)。Windows使用原签名更新目录，Linux继续DEB系统包管理。原0.1.7安装屏障与既有数据身份保持。

@@ -43,6 +43,7 @@ class AppUpdates internal constructor(
         )
     }
     private val service by nativeService
+    internal fun importPreferences(bytes: ByteArray) = service.importPreferences(bytes)
     private val journal = app.getSharedPreferences("updates-install", Context.MODE_PRIVATE)
     private var confirmationIntent: Intent? = null
     private var activity = WeakReference<MainActivity>(null)
