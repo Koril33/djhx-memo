@@ -92,9 +92,8 @@ export function profileLabel(
   language: Language,
   timeZone: Preferences['timeZone'],
 ): string {
-  if (profile.kind === 'local') return profile.label && profile.label !== '本机笔记'
-    ? profile.label
-    : t('localNotes');
+  if (profile.kind === 'local')
+    return profile.label && profile.label !== '本机笔记' ? profile.label : t('localNotes');
   if (profile.kind === 'recovery') {
     if (!profile.label.startsWith('恢复空间 · ')) return profile.label;
     const timestamp = profile.label.split(' · ').at(-1) ?? '';

@@ -26,7 +26,12 @@
   import { locateHeadings, type Heading } from './lib/headings';
   import type { CodeHighlights } from './lib/code-highlights';
   import { isLargeNote } from './lib/note-size';
-  import { PreviewState, taskSnapshotMatches, toggledTask, type PreviewSnapshot } from './lib/preview-state';
+  import {
+    PreviewState,
+    taskSnapshotMatches,
+    toggledTask,
+    type PreviewSnapshot,
+  } from './lib/preview-state';
   import {
     createTranslator,
     LocalizedError,
@@ -164,7 +169,9 @@
     };
     presentationWrites = presentationWrites
       .then(() => native<void>('write_presentation', { display }))
-      .catch(() => { failure = new LocalizedError('preferencesFailed'); });
+      .catch(() => {
+        failure = new LocalizedError('preferencesFailed');
+      });
   }
   async function readNativePresentation(): Promise<void> {
     try {
@@ -175,14 +182,14 @@
   }
   function applyNativePresentation(display: NativePresentation): void {
     preferences = {
-        language: display.language,
-        theme: display.theme,
-        timeZone: display.time_zone,
-        markdownLintEnabled: display.markdown_lint_enabled,
-        splitScrollSync: display.split_scroll_sync,
-        editorMode: display.editor_mode,
-        outlineVisible: display.outline_visible,
-      };
+      language: display.language,
+      theme: display.theme,
+      timeZone: display.time_zone,
+      markdownLintEnabled: display.markdown_lint_enabled,
+      splitScrollSync: display.split_scroll_sync,
+      editorMode: display.editor_mode,
+      outlineVisible: display.outline_visible,
+    };
     listVisible = display.note_list_visible;
     mode = preferences.editorMode;
   }
@@ -552,13 +559,28 @@
   let checkingScheduledBackup = false;
 
   async function checkScheduledBackup(): Promise<void> {
-    if (checkingScheduledBackup || busy || lifecyclePending || transitioning || noteNavigating || editor.composing)
+    if (
+      checkingScheduledBackup ||
+      busy ||
+      lifecyclePending ||
+      transitioning ||
+      noteNavigating ||
+      editor.composing
+    )
       return;
     checkingScheduledBackup = true;
     try {
       if (!(await native<boolean>('scheduled_backup_ready'))) return;
       await editor.flush();
-      if (editor.unsaved || editor.composing || busy || lifecyclePending || transitioning || noteNavigating) return;
+      if (
+        editor.unsaved ||
+        editor.composing ||
+        busy ||
+        lifecyclePending ||
+        transitioning ||
+        noteNavigating
+      )
+        return;
       await native('run_next_backup_schedule');
     } catch {
       // The settings card reports the worker's individual attempt.
@@ -623,7 +645,8 @@
           expected_generation: generation,
         }),
       });
-      if (key === imageFrameKey) imageFrame = { key, nodes, carriedFrom: carried ? carryFrom : undefined };
+      if (key === imageFrameKey)
+        imageFrame = { key, nodes, carriedFrom: carried ? carryFrom : undefined };
     } catch {
       // Stale grants must not survive a failed refresh.
       if (key === imageFrameKey) imageFrame = null;
@@ -649,7 +672,13 @@
     activeTaskLayout?.attachmentRevision === state?.attachments?.revision
       ? activeTaskLayout?.imageKey
       : undefined;
-  $: void updateImageFrame(imageKey, state?.profile.id, editor.note?.id, editor.note?.generation, preserveImageFrame);
+  $: void updateImageFrame(
+    imageKey,
+    state?.profile.id,
+    editor.note?.id,
+    editor.note?.generation,
+    preserveImageFrame,
+  );
   $: outline = locateHeadings(previewSnapshot.source);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
@@ -1299,7 +1328,9 @@
     task.setAttribute('aria-busy', 'true');
     task.setAttribute('aria-disabled', 'true');
     const ownsDocument = () =>
-      !editorDisposed && documentKey === snapshot.documentKey && state?.profile.id === snapshot.profileId;
+      !editorDisposed &&
+      documentKey === snapshot.documentKey &&
+      state?.profile.id === snapshot.profileId;
     const matches = () =>
       ownsDocument() &&
       job.inputRevision === editor.inputRevision &&
@@ -1326,7 +1357,11 @@
           line,
         });
         if (!ownsDocument() || !canWriteTaskNote() || activeMismatch) return;
-        if (job.inputRevision !== editor.inputRevision || editor.composing || sourceView?.compositionStarted)
+        if (
+          job.inputRevision !== editor.inputRevision ||
+          editor.composing ||
+          sourceView?.compositionStarted
+        )
           return;
         if (result.id !== saved.id || result.content !== expected || result.deleted)
           throw new LocalizedError('previewChanged');
@@ -1989,7 +2024,8 @@
           polling = true;
           void refreshState()
             .catch((error) => {
-              if (!(error instanceof InvokeError && error.detail.code === 'UPDATE_BUSY')) failure = error;
+              if (!(error instanceof InvokeError && error.detail.code === 'UPDATE_BUSY'))
+                failure = error;
             })
             .finally(() => {
               polling = false;
@@ -3185,30 +3221,48 @@
           >
         {:else if settingsTab === 'appearance'}
           <label class="field"
-            >{t('language')}<select disabled={preferenceTransfer} bind:value={preferences.language} on:change={updatePreferences}>
+            >{t('language')}<select
+              disabled={preferenceTransfer}
+              bind:value={preferences.language}
+              on:change={updatePreferences}
+            >
               <option value="system">{t('followSystem')}</option><option value="zh-CN"
                 >简体中文</option
               ><option value="en">English</option>
             </select></label
           >
           <label class="field"
-            >{t('appearance')}<select disabled={preferenceTransfer} bind:value={preferences.theme} on:change={updatePreferences}>
+            >{t('appearance')}<select
+              disabled={preferenceTransfer}
+              bind:value={preferences.theme}
+              on:change={updatePreferences}
+            >
               <option value="system">{t('followSystem')}</option><option value="light"
                 >{t('light')}</option
               ><option value="dark">{t('dark')}</option>
             </select></label
           >
           <label class="field"
-            >{t('timeZone')}<select disabled={preferenceTransfer} bind:value={preferences.timeZone} on:change={updatePreferences}>
+            >{t('timeZone')}<select
+              disabled={preferenceTransfer}
+              bind:value={preferences.timeZone}
+              on:change={updatePreferences}
+            >
               <option value="Asia/Shanghai">{t('shanghai')}</option><option value="UTC"
                 >{t('utc')}</option
               ><option value="system">{t('followSystem')}</option>
             </select></label
           >
-          <button class="secondary-button" disabled={busy || preferenceTransfer}
-            on:click={() => run(() => transferPreferences(true))}>{t('importPreferences')}</button>
-          <button class="secondary-button" disabled={busy || preferenceTransfer}
-            on:click={() => run(() => transferPreferences(false))}>{t('exportPreferences')}</button>
+          <button
+            class="secondary-button"
+            disabled={busy || preferenceTransfer}
+            on:click={() => run(() => transferPreferences(true))}>{t('importPreferences')}</button
+          >
+          <button
+            class="secondary-button"
+            disabled={busy || preferenceTransfer}
+            on:click={() => run(() => transferPreferences(false))}>{t('exportPreferences')}</button
+          >
         {:else}
           <StorageOverview {language} flush={() => editor.flush()} />
           <StorageBackup {language} flush={() => editor.flush()} />

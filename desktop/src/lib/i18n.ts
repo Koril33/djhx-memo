@@ -961,10 +961,22 @@ export const messages = {
   exportPreferences: { 'zh-CN': '导出偏好', en: 'Export preferences' },
   preferencesImported: { 'zh-CN': '已导入偏好', en: 'Preferences imported' },
   preferencesExported: { 'zh-CN': '已导出偏好', en: 'Preferences exported' },
-  preferencesInvalid: { 'zh-CN': '偏好文件格式或版本无效。', en: 'Invalid preferences format or version.' },
-  preferencesTooLarge: { 'zh-CN': '偏好文件超过 64 KiB。', en: 'The preferences file exceeds 64 KiB.' },
-  preferencesTargetExists: { 'zh-CN': '目标文件已存在，请选择新文件名。', en: 'The target exists. Choose a new filename.' },
-  preferencesBusy: { 'zh-CN': '请等待当前更新操作完成。', en: 'Wait for the current update operation to finish.' },
+  preferencesInvalid: {
+    'zh-CN': '偏好文件格式或版本无效。',
+    en: 'Invalid preferences format or version.',
+  },
+  preferencesTooLarge: {
+    'zh-CN': '偏好文件超过 64 KiB。',
+    en: 'The preferences file exceeds 64 KiB.',
+  },
+  preferencesTargetExists: {
+    'zh-CN': '目标文件已存在，请选择新文件名。',
+    en: 'The target exists. Choose a new filename.',
+  },
+  preferencesBusy: {
+    'zh-CN': '请等待当前更新操作完成。',
+    en: 'Wait for the current update operation to finish.',
+  },
   editorPlaceholder: {
     'zh-CN': '开始书写…',
     en: 'Start writing…',

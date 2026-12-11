@@ -48,8 +48,7 @@ type LocatedCheckbox = Tokens.Checkbox & { sourceLine?: number };
 function ownCheckbox(item: Tokens.ListItem): LocatedCheckbox | undefined {
   const first = item.tokens[0];
   if (!item.task) return;
-  const token =
-    first?.type === 'paragraph' || first?.type === 'text' ? first.tokens?.[0] : first;
+  const token = first?.type === 'paragraph' || first?.type === 'text' ? first.tokens?.[0] : first;
   if (token?.type === 'checkbox') return token as LocatedCheckbox;
 }
 
@@ -139,7 +138,8 @@ export function renderMarkdown(
         }
         const alt = escapeHtml(node.alt);
         const unavailable = escapeHtml(t('attachmentUnavailable'));
-        if (!node.url) return `<span class="blocked-image">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
+        if (!node.url)
+          return `<span class="blocked-image">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
         const width = Math.max(1, Math.min(2048, Math.floor(node.width ?? 1)));
         const height = Math.max(1, Math.min(2048, Math.floor(node.height ?? 1)));
         return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;

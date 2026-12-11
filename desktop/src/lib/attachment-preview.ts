@@ -27,7 +27,8 @@ export function prepareAttachmentSource(source: string, nodes: readonly ImageNod
       end <= start ||
       end > source.length ||
       !source.startsWith('![', start)
-    ) continue;
+    )
+      continue;
     const marker = `djhx-preview-${nonce}-${markers.size}`;
     transformed += source.slice(previous, start);
     const from = transformed.length;
@@ -162,7 +163,8 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
         }
         next();
       });
-      for (const target of article.querySelectorAll('[data-attachment-url]')) observer.observe(target);
+      for (const target of article.querySelectorAll('[data-attachment-url]'))
+        observer.observe(target);
     });
   }
   reset();
