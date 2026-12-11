@@ -682,6 +682,16 @@ impl Engine {
         if action == "state" {
             return self.state(&profile);
         }
+        if self.cli_mode && action == "cli_share_session" {
+            return self.cli_share_session(&profile);
+        }
+        if self.cli_mode && action == "cli_transfer" {
+            drop(_activity);
+            return self.cli_transfer(&profile, request["digest"].as_str());
+        }
+        if self.cli_mode && action == "cli_image_list" {
+            return self.cli_image_list(&profile, &text(request, "id")?);
+        }
         if action == "attachment_editor_anchor" {
             return self.attachment_editor_anchor(request);
         }

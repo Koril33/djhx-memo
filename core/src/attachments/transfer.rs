@@ -140,7 +140,7 @@ pub(crate) fn worker(engine: &Arc<Engine>) -> TransferWorker {
             if let Some(engine) = weak.upgrade() {
                 let requested = engine.attachment_wake.swap(false, Ordering::AcqRel);
                 if engine.foreground.load(Ordering::Acquire) || requested {
-                    let _ = engine.attachment_step();
+                    let _ = engine.attachment_step(None);
                 }
             } else {
                 break;
@@ -172,6 +172,8 @@ struct BoundSession {
 enum TransferResult {
     Verified,
     Downloaded(Vec<u8>, Object),
+    QuotaExceeded(u64),
+    UploadsPaused(u64),
     Wait(u64),
     Missing(u64),
     Reject,
@@ -179,19 +181,114 @@ enum TransferResult {
     EpochChanged,
 }
 
-fn fetch_task(db: &Connection) -> Result<Option<Task>> {
+fn fetch_task(db: &Connection, target: Option<&str>) -> Result<Option<Task>> {
     Ok(db.query_row(
         "SELECT digest,direction,demand,attempts FROM attachment_transfers t
-         WHERE blocked=0 AND retry_at<=?1 AND
+         WHERE blocked=0 AND retry_at<=?1 AND (?2 IS NULL OR digest=?2) AND
            ((direction='upload' AND EXISTS(SELECT 1 FROM active_attachment_uploads u WHERE u.digest=t.digest))
             OR (direction='download' AND EXISTS(SELECT 1 FROM note_attachment_refs r WHERE r.digest=t.digest)))
          ORDER BY retry_at,direction,digest LIMIT 1",
-        [chrono::Utc::now().timestamp()],
+        params![chrono::Utc::now().timestamp(), target],
         |r| Ok(Task { digest:r.get(0)?, direction:r.get(1)?, demand:r.get(2)?, attempts:r.get(3)? }),
     ).optional()?)
 }
 
+fn cloud_state(db: &Connection, digest: &str) -> Result<&'static str> {
+    if !enabled(db)? {
+        return Ok("unavailable");
+    }
+    let pending: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM active_attachment_uploads WHERE digest=?)",
+        [digest],
+        |r| r.get(0),
+    )?;
+    if pending {
+        return Ok("pending");
+    }
+    let present = db
+        .query_row(
+            "SELECT present FROM attachment_observations WHERE digest=? AND
+        epoch=(SELECT value FROM sync_state WHERE key='epoch')",
+            [digest],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?;
+    Ok(match present {
+        Some(true) => "verified",
+        Some(false) => "missing",
+        None => "unknown",
+    })
+}
+
 impl Engine {
+    // Respect retry_at and the same fenced transfer path as GUI workers. A bounded
+    // invocation leaves any unprocessed demand durable for the next CLI process.
+    pub(crate) fn cli_transfer(&self, profile: &Profile, target: Option<&str>) -> Result<Value> {
+        if !self.cli_mode
+            || profile.id != self.profile(&json!({}))?.id
+            || profile.kind != "account"
+            || target.is_some_and(|d| !valid_digest(d))
+        {
+            return Err(AppError::new("INVALID_REQUEST", "附件任务目标无效"));
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut reason = None;
+        for _ in 0..100 {
+            if Instant::now() >= deadline {
+                break;
+            }
+            match self.attachment_step(target)? {
+                None => break,
+                Some("processed") => (),
+                Some(code) => {
+                    reason = Some(code);
+                }
+            }
+        }
+        if let Some(digest) = target {
+            let db = self.open_db(profile)?;
+            return Ok(json!({"digest":digest,"state":cloud_state(&db,digest)?,"reason":reason}));
+        }
+        self.attachment_state(profile)
+    }
+
+    pub(crate) fn cli_image_list(&self, profile: &Profile, id: &str) -> Result<Value> {
+        let db = self.open_db(profile)?;
+        let tx = db.unchecked_transaction()?;
+        if profile.kind == "account" && bootstrap::pending(&tx)? {
+            return Err(bootstrap::not_ready());
+        }
+        let note = db::note(&tx, id)?;
+        let refs = super::image_references(&note.content)
+            .map_err(|_| AppError::new("ATTACHMENT_REFERENCE_LIMIT", "图片引用解析超出限制"))?;
+        let mut objects = std::collections::BTreeMap::new();
+        let mut rows = Vec::with_capacity(refs.len());
+        for r in refs {
+            let state = match objects.entry(r.digest.clone()) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let present = object(&tx, &r.digest)?.is_some_and(|meta| {
+                        meta.read(&self.dataset.space_dir(profile), &r.digest)
+                            .is_ok()
+                    });
+                    e.insert((
+                        present,
+                        if profile.kind == "account" {
+                            cloud_state(&tx, &r.digest)?
+                        } else {
+                            "local_only"
+                        },
+                    ))
+                }
+            };
+            rows.push(
+                json!({"digest":r.digest,"alt":r.alt,"start":r.source.start,"end":r.source.end,
+                "local":if state.0 {"available"} else {"missing"},"cloud":state.1}),
+            );
+        }
+        Ok(json!({"note_id":id,"generation":note.generation.to_string(),"images":rows}))
+    }
+
     pub(crate) fn wake_attachments(&self) {
         self.attachment_wake.store(true, Ordering::Release);
         if let Ok(worker) = self.attachment_worker.lock()
@@ -325,22 +422,22 @@ impl Engine {
         Ok(registry)
     }
 
-    fn attachment_step(&self) -> Result<()> {
+    fn attachment_step(&self, target: Option<&str>) -> Result<Option<&'static str>> {
         let (session, task) = {
             let _lease = self.activity.enter()?;
             let selection = self.selection_revision.load(Ordering::Acquire);
             let profile = self.profile(&json!({}))?;
             if profile.kind != "account" || profile.read_only {
-                return Ok(());
+                return Ok(None);
             }
             let db = self.open_db(&profile)?;
             if bootstrap::pending(&db)? || !enabled(&db)? {
-                return Ok(());
+                return Ok(None);
             }
             let token = self.token(&profile)?;
             let epoch = db::get_state(&db, "epoch")?.unwrap_or_default();
-            let Some(task) = fetch_task(&db)? else {
-                return Ok(());
+            let Some(task) = fetch_task(&db, target)? else {
+                return Ok(None);
             };
             (
                 BoundSession {
@@ -390,7 +487,7 @@ impl Engine {
             || db::get_state(&tx, "epoch")?.as_deref() != Some(&session.epoch)
             || bootstrap::pending(&tx)?
         {
-            return Ok(());
+            return Ok(None);
         }
         let exact = params![task.digest, task.direction, task.demand];
         let matches: bool = tx.query_row(
@@ -398,16 +495,21 @@ impl Engine {
             exact, |r| r.get(0)
         )?;
         if !matches {
-            return Ok(());
+            return Ok(None);
         }
         let remove =
             "DELETE FROM attachment_transfers WHERE digest=?1 AND direction=?2 AND demand=?3";
+        let progress = match result {
+            TransferResult::QuotaExceeded(_) => "quota_exceeded",
+            TransferResult::UploadsPaused(_) => "uploads_paused",
+            _ => "processed",
+        };
         match result {
             TransferResult::Unauthorized => {
                 drop(tx);
                 drop(guard);
                 self.forget_token_if_current(&session.profile, Some(&session.token))?;
-                return Ok(());
+                return Ok(None);
             }
             TransferResult::EpochChanged => {
                 db::set_state(&tx, "attachment_enabled", "0")?;
@@ -436,7 +538,16 @@ impl Engine {
             TransferResult::Reject => {
                 tx.execute("UPDATE attachment_transfers SET blocked=1 WHERE digest=?1 AND direction=?2 AND demand=?3", exact)?;
             }
-            TransferResult::Wait(minimum) | TransferResult::Missing(minimum) => {
+            TransferResult::Wait(_)
+            | TransferResult::Missing(_)
+            | TransferResult::QuotaExceeded(_)
+            | TransferResult::UploadsPaused(_) => {
+                let minimum = match result {
+                    TransferResult::Wait(seconds) | TransferResult::Missing(seconds) => seconds,
+                    TransferResult::QuotaExceeded(seconds)
+                    | TransferResult::UploadsPaused(seconds) => seconds,
+                    _ => 60,
+                };
                 if task.direction == "download" && matches!(result, TransferResult::Missing(_)) {
                     observe_remote(&tx, &session.epoch, &task.digest, false)?;
                 }
@@ -458,7 +569,7 @@ impl Engine {
             self.attachment_revision.fetch_add(1, Ordering::Release);
         }
         self.event.fetch_add(1, Ordering::Release);
-        Ok(())
+        Ok(Some(progress))
     }
 
     fn run_attachment(&self, s: &BoundSession, task: &Task) -> TransferResult {
@@ -539,14 +650,14 @@ impl Engine {
             return transfer_error(head);
         }
         if limits["uploads_enabled"] == false {
-            return TransferResult::Wait(60);
+            return TransferResult::UploadsPaused(60);
         }
         if let (Some(quota), Some(stored)) = (
             limits["quota_bytes"].as_u64(),
             limits["stored_bytes"].as_u64(),
         ) && quota.saturating_sub(stored) < u64::from(meta.size)
         {
-            return TransferResult::Wait(3600);
+            return TransferResult::QuotaExceeded(3600);
         }
         let Ok(bytes) = meta.read(&self.dataset.space_dir(&s.profile), &task.digest) else {
             return TransferResult::Wait(60);
@@ -706,9 +817,8 @@ fn transfer_error(response: Response) -> TransferResult {
         (401, Some("AUTH_REQUIRED")) => TransferResult::Unauthorized,
         (409, Some("SYNC_EPOCH_MISMATCH")) => TransferResult::EpochChanged,
         (404, Some("NOT_FOUND")) => TransferResult::Missing(wait),
-        (_, Some("ATTACHMENT_QUOTA_EXCEEDED" | "ATTACHMENTS_DISABLED")) => {
-            TransferResult::Wait(wait.max(3600))
-        }
+        (_, Some("ATTACHMENT_QUOTA_EXCEEDED")) => TransferResult::QuotaExceeded(wait.max(3600)),
+        (_, Some("ATTACHMENTS_DISABLED")) => TransferResult::UploadsPaused(wait.max(3600)),
         (_, Some("ATTACHMENT_STORAGE_FULL")) => TransferResult::Wait(wait.max(300)),
         (400 | 413 | 415 | 422, Some(_)) => TransferResult::Reject,
         _ => TransferResult::Wait(wait),
@@ -743,12 +853,12 @@ mod tests {
         let mut note = db::create(&tx, image.clone(), &id(), true).unwrap();
         enqueue_upload(&tx, &digest).unwrap();
         tx.commit().unwrap();
-        assert!(fetch_task(&db).unwrap().is_some());
+        assert!(fetch_task(&db, None).unwrap().is_some());
 
         db::freeze(&mut db).unwrap().unwrap();
         note.content = "removed before reconnect".into();
         db::put(&db, &note).unwrap();
-        assert!(fetch_task(&db).unwrap().is_some());
+        assert!(fetch_task(&db, None).unwrap().is_some());
 
         let snapshot = json!({"content":image});
         db.execute(
@@ -757,9 +867,9 @@ mod tests {
         )
         .unwrap();
         db.execute("DELETE FROM outbox", []).unwrap();
-        assert!(fetch_task(&db).unwrap().is_some());
+        assert!(fetch_task(&db, None).unwrap().is_some());
         db.execute("DELETE FROM note_shadows", []).unwrap();
-        assert!(fetch_task(&db).unwrap().is_none());
+        assert!(fetch_task(&db, None).unwrap().is_none());
         let stored: i64 = db
             .query_row("SELECT count(*) FROM attachment_transfers", [], |row| {
                 row.get(0)

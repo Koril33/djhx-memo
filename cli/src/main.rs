@@ -2,6 +2,8 @@ mod account;
 mod conflict;
 mod credentials;
 mod files;
+mod image;
+mod share;
 mod storage;
 mod writing;
 
@@ -94,6 +96,16 @@ enum Cmd {
     Devices {
         #[command(subcommand)]
         command: account::Device,
+    },
+    /// 插入图片、查看笔记引用及图片用量
+    Image {
+        #[command(subcommand)]
+        command: image::Image,
+    },
+    /// 管理在线分享链接
+    Share {
+        #[command(subcommand)]
+        command: share::Share,
     },
     /// 查看、比较及整理冲突副本
     Conflict {
@@ -242,7 +254,13 @@ fn execute(cli: &Cli) -> Result<Value> {
         || cli.sync
         || matches!(
             cli.command,
-            Cmd::Logout | Cmd::Sync { .. } | Cmd::Devices { .. }
+            Cmd::Logout
+                | Cmd::Sync { .. }
+                | Cmd::Devices { .. }
+                | Cmd::Share { .. }
+                | Cmd::Image {
+                    command: image::Image::Usage
+                }
         );
     if cli.sync
         && (cli.space.as_deref() == Some("local")
@@ -268,6 +286,7 @@ fn execute(cli: &Cli) -> Result<Value> {
         && matches!(
             cli.command,
             Cmd::Sync { .. }
+                | Cmd::Share { .. }
                 | Cmd::Logout
                 | Cmd::Devices { .. }
                 | Cmd::Conflict { .. }
@@ -302,9 +321,11 @@ fn execute(cli: &Cli) -> Result<Value> {
                     &round,
                 ))
             } else {
-                Ok(round)
+                Ok(image::finish_round(&s, round))
             }
         }
+        Cmd::Image { command } => image::execute(&s, command, cli.sync),
+        Cmd::Share { command } => share::execute(&s, command),
         Cmd::Logout => {
             let mut result = s.call(json!({"action":"logout"}))?;
             result["local_cleared"] = json!(s.access.error().is_none());
@@ -493,6 +514,9 @@ fn main() -> ExitCode {
         && !matches!(
             cli.command,
             Cmd::New { .. }
+                | Cmd::Image {
+                    command: image::Image::Add { .. }
+                }
                 | Cmd::Edit(_)
                 | Cmd::Append(_)
                 | Cmd::Task { .. }

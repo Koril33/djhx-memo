@@ -75,3 +75,28 @@ mxm conflict resolve "$copy" --target "$original" \
 ```
 
 使用 `--editor` 可改为交互整理。提交前任一方变化，命令退出 1，并在 stderr 给出独立编辑稿的位置。成功后原笔记和冲突副本均保留。
+
+## 图片与导出
+
+```bash
+mxm image add "$id" "插图.png" --sync --json
+mxm image list "$id" --json
+mxm image usage --json
+mxm export "$id" --output "图文笔记.zip"
+```
+
+`image add` 默认追加到末尾，支持静态 PNG、JPEG。替换选区时同时传 `--start`、`--end`（UTF-8 字节偏移）和读到的 `--expected-generation`。本机空间省略 `--sync`。账号写入可先本地保存，再执行 `mxm sync` 传图。脚本以退出码和两个字段判断完成：`sync=synced` 表示正文已确认，`image.state=verified` 表示该摘要已在当前云端核验。配额不足时可见 `image.state=pending`、`image.reason=quota_exceeded`，本机保留图片。
+
+完整导出发现缺图时退出 1，JSON 返回 `EXPORT_INCOMPLETE`、`missing` 摘要数组和 `over_budget`。目标文件保持原样。账号空间可以运行 `mxm sync` 下载已登记的缺图，再次导出。若只需文字，使用 `mxm export "$id" --text-only --output "笔记文字.zip"`。有图引用的纯文字 ZIP 保留 Markdown，清单分别注明缺失和主动省略的图片。
+
+## 分享
+
+```bash
+mxm share show "$id" --json
+mxm share create "$id" --expected-rev "$rev" --expected-version "$version" --expires 7d --yes --url
+mxm share list --json
+mxm share rotate "$id" --expected-rev "$rev" --expected-version "$version" --expires 1d --yes --url
+mxm share revoke "$id" --expected-version "$version" --yes
+```
+
+每次操作前用 `share show` 读取最新的 `note_rev` 和 `version`，填入上例的变量。创建、轮换时的 `--yes` 确认持链接者可以读取当前内容和后续同步的修改。有效期可选 `1d`、`7d` 或 `30d`。需要取回现有链接时用 `share show "$id" --url`。若版本过期或写入回执丢失，命令退出 1；`current` 是随后读到的权威状态，重读也失败时会返回 `readback_error`。按当前状态核对意图后再操作。

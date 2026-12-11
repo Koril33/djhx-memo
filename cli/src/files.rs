@@ -33,14 +33,12 @@ pub fn export(
     } else {
         session.app.prepare_note_set_export(req.to_string())
     }
-    .map_err(|_| "EXPORT_PREPARE_FAILED")?;
-    let job = prepared.job.ok_or_else(|| {
-        format!(
-            "EXPORT_INCOMPLETE missing={} over_budget={}",
-            prepared.missing.join(","),
-            prepared.over_budget
-        )
-    })?;
+    .map_err(|e| e.to_string())?;
+    let Some(job) = prepared.job else {
+        return Ok(json!({"ok":false, "error":{"code":"EXPORT_INCOMPLETE"},
+            "missing":prepared.missing, "over_budget":prepared.over_budget,
+            "hint":"完整导出未生成文件。补齐图片后重试，或显式传 --text-only 仅导出文字。"}));
+    };
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -64,6 +62,6 @@ pub fn export(
         }
     })?;
     Ok(
-        json!({"output":path,"format":if prepared.zip{"zip"}else{"markdown"},"omitted":prepared.omitted}),
+        json!({"output":path,"format":if prepared.zip{"zip"}else{"markdown"},"omitted":prepared.omitted,"missing":prepared.missing}),
     )
 }

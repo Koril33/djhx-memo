@@ -179,14 +179,23 @@ impl Session {
 }
 
 fn invoke(app: &MemoApp, request: Value) -> Result<Value> {
-    let mut response: Value = serde_json::from_str(&app.invoke(request.to_string()))
-        .map_err(|_| "INVALID_CORE_RESPONSE")?;
+    decode(&app.invoke(request.to_string()))
+}
+pub fn decode(raw: &str) -> Result<Value> {
+    let mut response: Value = serde_json::from_str(raw).map_err(|_| "INVALID_CORE_RESPONSE")?;
     if response["ok"] == true {
         Ok(response["data"].take())
     } else {
         Err(response["error"]["code"]
             .as_str()
-            .unwrap_or("CORE_FAILED")
+            .filter(|code| {
+                code.len() <= 80
+                    && !code.is_empty()
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .unwrap_or("INVALID_CORE_RESPONSE")
             .into())
     }
 }

@@ -1,6 +1,6 @@
 # mxm CLI 首版规范
 
-**状态：已实施至阶段 2，后续阶段见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
+**状态：已实施至阶段 3，后续阶段见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
 
 ## 1. 平台、数据与身份
 
@@ -51,6 +51,12 @@ Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密�
 - login/register 接受账号名、--server 和 --device-name。交互隐藏输入；--secrets-stdin 用专用登录命令的 stdin 逐行读取密码、注册邀请码。Linux 可显式选择 --credential-store encrypted 或 system，有图形会话默认系统密钥环，无桌面默认加密文件。--unlock-fd N（N ≥ 3）或 systemd 的 mxm-unlock 凭据提供解锁口令，正文仍可独占 stdin。凭据保存失败必须非零退出，报告脱敏原因。
 - 独立 CLI 进程只在显式 sync、远程账号/设备操作或写入 --sync 时访问服务。sync --note ID --generation G 按空间、UUID、写入代次重查；普通同步表示空间同步结果。回执随 core 已验证的冻结操作在同一事务保存，包含 op_id、权威 rev/seq，冲突时额外返回服务器给出的 conflict_note_id。合并前被取代的代次报告 superseded。永久删除按请求代次和独立 op_id 单独核验；可用 --purge --op-id 查询原操作。本机、空间切换和登录等没有写入目标的命令使用 --sync 是用法错误。
 - conflict show/diff COPY 读取原笔记与副本；resolve COPY --target ID --original-generation G --copy-generation G 只写指定的一侧。正文从管道或编辑器读入。core 在同一笔事务校验关联、双方代次和可写状态，保存失败保留人工草稿。copy --from SPACE ID... 与 devices list/revoke/forget 复用原生操作。阶段 2 不扩展服务端协议。
+
+### 阶段 3 命令契约
+
+- `image add ID FILE` 默认在正文末尾插入。可指定 UTF-8 字节范围 `--start/--end` 和 `--expected-generation`；切开字符、越界或代次不符时拒绝写入。账号下 `--sync` 分别报告正文回执和目标图片传输状态。后续 `sync` 继续当前可执行的附件任务。图片引用列表区分本地可读、缺图与云端已观察状态。
+- 完整导出受阻时退出 1，返回稳定错误码、独立缺图摘要数组和预算标记，保留既有目标文件。用户显式传 `--text-only` 时返回省略摘要列表。
+- `share show ID` 读取当前权威笔记 rev、分享版本；创建和轮换显式传入这两个值、有效期及 `--yes`，在已确认的本地代次上校验。撤销确认当前分享版本。读分享状态不提交本地编辑；发生冲突或回执不明时只重读状态。显式传 `--url` 的单笔业务命令才输出活动链接。
 
 ## 4. 备份、恢复及更新边界
 

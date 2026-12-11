@@ -11,3 +11,15 @@ fn offline_workflow_across_real_processes() {
         .expect("start Python 3 smoke test");
     assert!(status.success());
 }
+
+#[test]
+fn image_export_reports_missing_bytes_without_delivering_a_partial_zip() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/image_workflow.py");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let status = Command::new(python)
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_mxm"))
+        .status()
+        .expect("start Python 3 image workflow");
+    assert!(status.success());
+}
