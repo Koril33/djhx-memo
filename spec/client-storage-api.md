@@ -62,6 +62,10 @@ context 包含 context_id、dataset_id（无数据时可空）、selection_revis
 
 备份任务编辑时，job.target 必须与本次原生选择/既有持久授权对应，不能仅凭可读 JSON 字段获取系统访问权限。外部手工编辑设备状态触发重新预检，不能使调度器越权写文件。对非当前活动数据集不偷偷切换执行排他任务。
 
+手动 `backup` 使用 `new_output_file` 能力；`backup_job_save` 保存可持久重验的 `output_directory` 授权。工作器从绑定目录创建独立输出文件，其实际文件身份与任务目录身份分别核验。`validate_backup` 的 `source_capability` 指归档文件，`open_dataset` 的同名字段指 `data_root` 目录能力。`relocate_root` 的目标角色须匹配对应根。Android 恢复的目标能力由原生层提供，仅绑定本机私有恢复位置，外部 SAF 只授权读取归档或写用户输出。
+
+存储清单是 `overview` 的脱敏报告出口，走可信设置和平台原生文件选择及交付，不是可恢复数据备份。Markdown/附件继续使用[笔记桥接和导出契约](core-bridge.md)，安装包另存走更新器的已验证包出口。新增桥接前须在相应阶段补齐具体签名和受限输出权限。前端不因读取总览获得任意文件读取或写入权限。
+
 ## 5. 幂等、进度和结果
 
 1. prepare 的相同 request_id/相同意图在有效期内返回同一计划；不同意图返回 REQUEST_REUSED。start 在任何副作用之前持久登记 request_id→operation_id、计划摘要和事务；重复 start 只能返回同一操作，不再复制/恢复/发布。

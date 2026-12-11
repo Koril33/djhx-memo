@@ -2,9 +2,9 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
-## 0.3.0 客户端存储专项（待实施）
+## 0.3.0 客户端开发范围（待实施）
 
-维护者已接受[存储规范](spec/client-storage.md)与[实施计划](docs/client-storage-implementation.md)：应用身份目标 `site.djhx.memo`，profiles 保留 JSON，三端目录分层、用户访问、桌面迁移及完整备份恢复。v1 前不以旧包/目录/格式兼容为设计限制，但先保全实际数据。此次仅文档，不改功能代码或版本元数据，不构建/发布 0.3.0；下文旧 ID 及身份保持约束属于历史背景。
+维护者确定本次范围包含存储和应用身份重设计，以及桌面 TODO 对齐、预览勾选闪动和 Linux 光标绘制残影三项修复。按[发行契约](spec/client-0.3.0.md)与[开发验收计划](docs/client-0.3.0-development.md)实施。存储使用 `site.djhx.memo`，profiles 保留 JSON，v1 前可重建身份和布局，实施前先保全实际数据。以下历史版本中的旧 ID 与当时的身份保持约束保留原背景。
 
 ## 原始计划与历史增量
 

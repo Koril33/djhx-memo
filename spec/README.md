@@ -4,6 +4,7 @@
 
 | 文档 | 定义内容 |
 |---|---|
+| [client-0.3.0.md](client-0.3.0.md) | 0.3.0 发行范围（待实施）：原生客户端存储、桌面任务对齐与勾选、Linux 光标绘制 |
 | [client-storage.md](client-storage.md) | 0.3.0 存储设计，待实施：site.djhx.memo、JSON profiles、三端分层目录、访问/迁移/备份恢复及 v1 前兼容边界 |
 | [client-storage-s0.md](client-storage-s0.md) / [client-storage-api.md](client-storage-api.md) | S0 待实施：JSON Schema/样例、ZIP64/age、提交/恢复、资源上限与原生接口 |
 | [release-versioning.md](release-versioning.md) | 统一发行来源、递增、开发构建、tag 和版本检查 |

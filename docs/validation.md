@@ -2,6 +2,8 @@
 
 源码发行版本见[唯一来源](../config/release.json)，版本检查规则见[统一发行版本](../spec/release-versioning.md)。公开状态、各平台实际验证和未验收项分别见[发行记录](releases/)；本清单不维护滚动版本元组。
 
+0.3.0 的存储和桌面编辑器专项验收见[开发与验收计划](client-0.3.0-development.md)。实际结果随候选提交和制品另行记录。
+
 2026-11-19 更新：维护者确认已完成连续 7 天日常使用，未发现阻断问题；按维护者决定，不再把该试用列为当前待办。仓库未保留逐日明细、设备覆盖与断网/冲突/导出专项记录，因此不据此宣称三端矩阵已独立验收；完整 v1 仍需三端发布清单和完整设备矩阵。
 
 历史发布轮的实际检查与独立评审按日期保留：0.1.8 见[发布检查](releases/0.1.8-validation.md)与[独立评审](reviews/client-0.1.8-review.md)；0.1.5 见[发布检查](releases/0.1.5-validation.md)与[增量验证](client-updates-0.1.5-validation.md)；0.1.4 见[发布验证](releases/0.1.4-validation.md)、[交叉评审](reviews/client-0.1.4-review.md)与[增量验证](client-updates-0.1.4-validation.md)。这些记录不替代下列完整 v1 验收。
