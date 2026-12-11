@@ -26,3 +26,18 @@ PR #62 合并后的[账号态对齐评审](reviews/web-account-client-0.2.12.md)
 现有 Android `ServerIntegrationTest` 在本分支和原样 `v0.2.12` Go 服务上均停于第 72 行。新账号处于首次引导时实际返回 `import_count=0`，旧测试在首次同步之前断言为 1。两个版本均完成注册。保留原测试断言，这一仪器用例记为基线未通过。[Android 用例](../android/app/src/androidTest/java/app/djhx/memo/ServerIntegrationTest.kt) · [首次引导契约](../spec/sync-bootstrap.md)
 
 移动 WebKit 是浏览器引擎及移动视口回归。实体 Safari、Android 手机浏览器、不同平台的中文输入法和系统剪贴板组合仍需真机验收。Windows 和 Linux 原生窗口未逐端执行本轮同账号图形互通，签名安装包升级也未重验。本轮无生产部署、标签或发行操作。[设备与发行基线](releases/0.2.12-validation.md)
+
+## 0.3.0 基线上的 Web 样式与搜索对齐
+
+在 Windows 的本地 Web 页面运行 Playwright，用合成的会话、列表和详情响应隔离服务器数据。本次验证的是实际浏览器中的编辑器、样式和搜索交互。
+
+搜索回归在 Chromium、Firefox、WebKit、移动 WebKit 配置各通过一次。用例检查普通列表无命中标记，搜索时标题和摘要显示服务端命中、计数可见，方向键移动焦点后按回车打开选中的笔记。[浏览器用例](../web/e2e/search-results.browser.spec.ts)
+
+**源码编辑器切换实测**。使用 Chromium 桌面引擎，在无查询的列表打开 A（标题加 450 行正文），聚焦编辑器后按 Ctrl+End、Shift+Home 选中最后一行。打开 B，再打开 A，重新聚焦，读取 CodeMirror 滚动容器的 scrollTop 和 DOM 选区。窄屏通过返回列表按钮切换。基线与样式改动后均会丢失位置和选区。以下为改动后的测量，单位为 CSS 像素。
+
+| 视口 | 离开 A 前 | 返回 A 后 |
+| --- | --- | --- |
+| 1440 × 800 | 10913 px，选中最后一行 | 0 px，选区为空 |
+| 390 × 800 | 13003 px，选中最后一行 | 0 px，选区为空 |
+
+Web 按文档键重新挂载编辑器。此轮记录切换行为；未实施文档视图缓存，也未测量预览模式和实体手机。

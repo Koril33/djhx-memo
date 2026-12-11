@@ -546,9 +546,32 @@
   function search(): void {
     clearTimeout(searchTimer);
     selected = new Set();
+    pageAbort?.abort();
+    notes = [];
+    nextCursor = null;
+    listBusy = true;
     searchTimer = setTimeout(() => void refreshList(), 170);
   }
 
+  function navigateResults(event: KeyboardEvent, index = -1): void {
+    if (event.isComposing || event.keyCode === 229 || multi || !query.trim() || !notes.length)
+      return;
+    if (index === -1 && event.key === 'Enter') {
+      event.preventDefault();
+      void openNote(notes[0]);
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0) searchInput?.focus();
+    else
+      resultList
+        ?.querySelectorAll<HTMLButtonElement>('.note-row')
+        [Math.min(next, notes.length - 1)]?.focus();
+  }
+
+  let resultList: HTMLUListElement;
   async function changeSection(next: typeof section): Promise<void> {
     if (section === next || !(await flush())) return;
     section = next;
@@ -914,6 +937,8 @@
       id: current.id,
       rev: current.rev,
       title: titleFrom(current.content),
+      title_segments: [],
+      hit_count: 0,
       snippet: '',
       segments: [],
       deleted: current.note?.deleted ?? row?.deleted ?? false,
@@ -1532,6 +1557,7 @@
               bind:this={searchInput}
               bind:value={query}
               on:input={search}
+              on:keydown={(event) => navigateResults(event)}
               data-testid="search-notes"
               type="search"
               aria-label={t('searchNotes')}
@@ -1643,8 +1669,8 @@
               <i></i><i></i><i></i>
             </div>
           {:else}
-            <ul class="note-list">
-              {#each notes as note (note.id)}
+            <ul class="note-list" bind:this={resultList}>
+              {#each notes as note, index (note.id)}
                 <li class:row-active={doc?.id === note.id}>
                   {#if multi}<input
                       class="row-select"
@@ -1656,17 +1682,24 @@
                   <button
                     class="note-row"
                     data-testid="note-row"
+                    on:keydown={(event) => navigateResults(event, index)}
                     type="button"
                     aria-current={doc?.id === note.id ? 'true' : undefined}
                     on:click={() => (multi ? toggleSelected(note) : void openNote(note))}
                   >
-                    <span class="note-row-title">{note.title || t('emptyNoteTitle')}</span>
+                    <span class="note-row-title"
+                      >{#if query.trim() && note.title_segments?.length}{#each note.title_segments as segment}{#if segment.hit}<mark
+                              >{segment.text}</mark
+                            >{:else}{segment.text}{/if}{/each}{:else}{note.title ||
+                          t('emptyNoteTitle')}{/if}</span
+                    >
                     {#if note.segments?.length}<span class="note-excerpt"
                         >{#each note.segments as segment}{#if segment.hit}<mark>{segment.text}</mark
                             >{:else}{segment.text}{/if}{/each}</span
                       >{:else if note.snippet}<span class="note-excerpt">{note.snippet}</span>{/if}
                     <span class="row-meta"
-                      >{time(note.updated_at)}
+                      >{#if query.trim()}<span>{t('matches', { count: note.hit_count })}</span>{/if}
+                      {time(note.updated_at)}
                       {#if note.conflict}<span
                           class="conflict-label"
                           title={conflictTitle(note.conflict)}>{t('conflictCopy')}</span

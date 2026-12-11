@@ -1,3 +1,5 @@
+@import './notebook-theme.css';
+
 :root {
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
@@ -6,24 +8,6 @@
   background: var(--canvas);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --canvas: #f7f6f2;
-  --surface: #fcfbf8;
-  --ink: #292e2b;
-  --muted: #6b726b;
-  --accent: #3d7963;
-  --border: #e5e7de;
-  --selected: #eaf0e9;
-  --hover: #efeee8;
-  --on-accent: #ffffff;
-  --danger: #9c4f43;
-  --warning: #866a37;
-  --warning-surface: #f6f0e4;
-  --error-surface: #f7eae6;
-  --shadow: #24292114;
-  --backdrop: #1d211f52;
-  --green: var(--accent);
-  --editor-active: #f3f3ed;
-  --editor-selection: #d5e4da;
   --syntax-404740: #58665c;
   --syntax-708: #805986;
   --syntax-219: #536a9b;
@@ -41,23 +25,6 @@
   color-scheme: light;
 }
 :root[data-theme='dark'] {
-  --canvas: #1d211f;
-  --surface: #242a26;
-  --ink: #e7ebe6;
-  --muted: #a5aea5;
-  --accent: #91bba7;
-  --border: #373e38;
-  --selected: #303d34;
-  --hover: #2b332d;
-  --on-accent: #18281f;
-  --danger: #e1a195;
-  --warning: #dbc18b;
-  --warning-surface: #353128;
-  --error-surface: #3b2d29;
-  --shadow: #00000033;
-  --backdrop: #090e0b88;
-  --editor-active: #29312b;
-  --editor-selection: #425c4d;
   --syntax-404740: #a6baac;
   --syntax-708: #d5a6de;
   --syntax-219: #a4b6f0;
@@ -716,53 +683,6 @@ svg {
 .blocked-link {
   color: var(--muted);
   text-decoration: underline dotted;
-}
-/* Center the 20px mark in the first line independently of the SVG
-   or the amount of text in the item. */
-.task-check,
-.task-static {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 1lh;
-  min-height: 0;
-  line-height: inherit;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  position: relative;
-}
-.task-check::before,
-.task-static::before {
-  content: '';
-  position: absolute;
-  width: 20px;
-  height: 20px;
-  border: 1px solid var(--muted);
-  border-radius: 4px;
-  inset: 0;
-  margin: auto;
-}
-.task-check.checked::before,
-.task-static.checked::before {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.task-check.checked,
-.task-static.checked {
-  color: var(--on-accent);
-}
-.task-check svg,
-.task-static svg {
-  width: 16px;
-  height: 16px;
-  position: relative;
-}
-.task-check[aria-busy='true']::before {
-  opacity: 0.55;
-}
-.task-check:focus-visible {
-  outline-offset: -2px;
 }
 .preview-empty {
   display: flex;
