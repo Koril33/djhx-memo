@@ -1,6 +1,6 @@
 # Android 客户端
 
-> **0.3.0 存储目标，待实施：** [正式规范](../spec/client-storage.md)采用 `site.djhx.memo`，内部目录分层、JSON 偏好与 profiles、SAF 输出和备份恢复；新 ID 不覆盖旧 ID，先保全实际数据。[实施计划](../docs/client-storage-implementation.md)规定验收。本页 `app.djhx.memo`、SharedPreferences 和 instrumentation 命令仍对应现有代码，待实施后同步更新，不表示新身份已生效。
+本分支采用 `site.djhx.memo`。调试包使用 `site.djhx.memo.debug`，与正式包及旧版分别安装。应用通过 Android Context API 解析 `filesDir/data`、`filesDir/config`、`noBackupFilesDir/state` 和 `cacheDir`。安装前先保全旧包中的笔记和附件。目录、空间登记、SAF 输出及备份恢复的关口见[存储实施计划](../docs/client-storage-implementation.md)。
 
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
@@ -12,7 +12,7 @@
 
 0.1.4 已公开发布，其三端验证、原发布签名和协议 2 部署记录见[发布验证](../docs/releases/0.1.4-validation.md)。
 
-0.1.3 加入共享离线代码高亮，保留 0.1.2 控件与滚动修正，基于 0.1.0 core，v1 尚未发布。Kotlin + Jetpack Compose 原生客户端，通过 UniFFI 调用共享 Rust core。最低系统设为 Android 10（API 29），APK 同时包含 arm64-v8a 与 x86_64；实际验证设备见下方记录。发布应用 ID 为 `app.djhx.memo`，调试为 `app.djhx.memo.debug`，两者数据隔离。应用数据与加密凭据在 Android 私有目录；卸载或清除数据前请先导出。
+Kotlin + Jetpack Compose 原生客户端，通过 UniFFI 调用共享 Rust core。最低系统设为 Android 10（API 29），APK 同时包含 arm64-v8a 与 x86_64。Kotlin 源码命名空间沿用 `app.djhx.memo`，安装与权限以应用 ID 为准。应用数据与加密凭据保存在 Android 私有空间，卸载或清除数据前请先导出。
 
 ## 构建
 
@@ -58,7 +58,7 @@ cd android
 ./gradlew connectedDebugAndroidTest
 ```
 
-Windows 的 Gradle 命令相应改为 `.\gradlew.bat`。`connectedDebugAndroidTest` 会管理并卸载测试应用；如需保留现有 debug 数据，先构建 `assembleDebug assembleDebugAndroidTest`，使用 `adb install -r` 安装两个 APK，再运行 `adb shell am instrument -w -r app.djhx.memo.debug.test/androidx.test.runner.AndroidJUnitRunner`。这一路径需检查逐项 instrumentation 状态与汇总，不能只看 adb 进程退出码。release 测试始终覆盖安装，不卸载或清数据。
+Windows 的 Gradle 命令相应改为 `.\gradlew.bat`。`connectedDebugAndroidTest` 会管理并卸载测试应用；如需保留现有 debug 数据，先构建 `assembleDebug assembleDebugAndroidTest`，使用 `adb install -r` 安装两个 APK，再运行 `adb shell am instrument -w -r site.djhx.memo.debug.test/androidx.test.runner.AndroidJUnitRunner`。这一路径需检查逐项 instrumentation 状态与汇总，不能只看 adb 进程退出码。release 测试始终覆盖安装，不卸载或清数据。
 
 仪器测试除独立验证桥接 UI 协调的故障注入案例外，实际调用 JNI 和 SQLite，验证中文/emoji、重开持久性、搜索、任务源码勾选、回收站、ZIP、Keystore、持续输入保存、旋转与组合输入 span。服务端联调测试默认跳过；通过环境变量 `DJHX_ANDROID_TEST_SERVER_URL` 和 `DJHX_ANDROID_TEST_INVITE_CODE` 注入隔离测试实例地址及单次邀请码才运行（Gradle 将其传为 `serverUrl` / `inviteCode` instrumentation 参数）。不得将变量内容提交到仓库或打印到日志。邀请码只用于临时 fixture，不使用真实账号。模拟器访问开发机使用 `http://10.0.2.2:<port>`，此功能仅在 debug 构建允许。
 
@@ -76,7 +76,7 @@ Windows 的 Gradle 命令相应改为 `.\gradlew.bat`。`connectedDebugAndroidTe
 
 应用名与界面品牌统一为 **DJHX Memo**；debug 启动器名称为 **DJHX Memo Debug**。包名、签名、私有数据路径和 Keystore 身份保持不变，可用同一发布签名覆盖升级。图标母版和衍生步骤见[品牌设计](../docs/brand-guidelines.md)，不能单独手改某个 Android 尺寸。
 
-设置按显示、空间、设备、数据分组；显示页提供语言（跟随系统／简体中文／English）、外观（跟随系统／浅色／深色）和显示时区（上海／UTC／跟随系统）。默认语言与外观跟随系统，中文系统使用简体中文，其余语言回退英文；默认时区为 `Asia/Shanghai`。偏好使用应用私有 SharedPreferences，只影响本机展示，重启有效。语言与明暗切换通过 Compose 重组更新现有原生编辑器，保留正文、选区和输入法组合 span；系统配置导致 Activity 重建时，ViewModel 保留编辑缓冲。日期均按独立选择的 locale 与 ZoneId 格式化，协议、存储、排序和导出仍保持原来的 UTC 语义。
+设置按显示、空间、设备、数据分组；显示页提供语言（跟随系统／简体中文／English）、外观（跟随系统／浅色／深色）和显示时区（上海／UTC／跟随系统）。默认语言与外观跟随系统，中文系统使用简体中文，其余语言回退英文；默认时区为 `Asia/Shanghai`。显示偏好写入 `filesDir/config/preferences.json`，重启有效。语言与明暗切换通过 Compose 重组更新现有原生编辑器，保留正文、选区和输入法组合 span；系统配置导致 Activity 重建时，ViewModel 保留编辑缓冲。日期均按独立选择的 locale 与 ZoneId 格式化，协议、存储、排序和导出仍保持原来的 UTC 语义。
 
 操作图标由 [统一图标源](../assets/ui-icons/UPSTREAM.json) 生成，按 24dp 图形、48dp 触控区域显示，提供本地化可访问名称和长按提示。不要手改 `ic_ui_*.xml`；许可证随包位于 `assets/licenses/lucide.txt`。应用 Logo 与操作图标分别维护，配色与布局约定见 [界面设计](../docs/ui-design.md)。
 
@@ -90,7 +90,7 @@ UI、网络恢复触发及 WorkManager 共享应用单例 core；后台仅尽力
 
 ## 隔离验证包
 
-在 Windows 会话中先按上述步骤生成 JNI，再执行 `gradlew.bat assembleDebug assembleDebugAndroidTest -PisolatedValidation`。该可选属性将 debug 应用标识设为 `app.djhx.memo.validation014`，测试包为 `app.djhx.memo.validation014.test`，不打开普通 debug/release 数据目录。正式包及默认 debug 身份不变。
+在 Windows 会话中先按上述步骤生成 JNI，再执行 `gradlew.bat assembleDebug assembleDebugAndroidTest -PisolatedValidation`。该可选属性将 debug 应用标识设为 `site.djhx.memo.validation014`，测试包为 `site.djhx.memo.validation014.test`，使用独立的 Android 私有空间。
 
 从根目录可用 `DJHX_ANDROID_TEST_SERIAL` 指定 Android Emulator 的 adb serial，再执行开发说明中的 Go 显式文件集测试。`TestPermanentDeletionAndroidHTTP` 启动隔离 Go HTTP 实例，通过模拟器的 `10.0.2.2` 映射运行永久删除 JNI 联调；不会使用生产邀请码或账号。此自动入口仅支持 Android Emulator，物理设备需另配网络。
 

@@ -166,6 +166,7 @@
     <string name="save_blank">Empty draft</string>
     <string name="save_success">Saved locally</string>
     <string name="save_failed">Save failed · Your text is still in the editor</string>
+    <string name="preferences_storage_failed">Could not save preferences</string>
     <string name="save_new">Saved as a new note</string>
     <string name="login_success">Signed in</string>
     <string name="login_import_available">Signed in. Local notes have not been uploaded. You can explicitly copy them in account settings; import is optional.</string>

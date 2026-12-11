@@ -48,8 +48,8 @@ ${StrLoc}
 !define BRAND_EN "DJHX MEMO"
 !define BRAND_ZH "阳墨随记"
 ; END GENERATED BRAND
-; The 0.1.0 candidate shipped under this installation identity. Display names may change.
-!define INSTALLIDENTITY "简记"
+; Install registration follows the bundle identity across display languages.
+!define INSTALLIDENTITY "{{bundle_id}}"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -205,33 +205,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 
-; Find a previous WiX installation and set $R6 to its uninstall registry key, or to "" if none.
-;
-; A WiX installer stores the installation info in registry
-; using a UUID and so we have to loop through all keys under
-; `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
-; and check if `DisplayName` and `Publisher` keys match ${PRODUCTNAME} and ${MANUFACTURER}
-;
-; This has a potential issue that there maybe another installation that matches
-; our ${PRODUCTNAME} and ${MANUFACTURER} but wasn't installed by our WiX installer,
-; however, this should be fine since the user will have to confirm the uninstallation
-; and they can chose to abort it if doesn't make sense.
+; Keep the reinstall page on the NSIS registration for this bundle identity.
 Function FindWixInstall
+  ; There is no cross-identity MSI migration.
   StrCpy $R6 ""
-  StrCpy $0 0
-  wix_loop:
-    EnumRegKey $1 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" $0
-    StrCmp $1 "" wix_loop_done ; Exit loop if there is no more keys to loop on
-    IntOp $0 $0 + 1
-    ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "DisplayName"
-    ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "Publisher"
-    StrCmp "$R0$R1" "${PRODUCTNAME}${MANUFACTURER}" 0 wix_loop
-    ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "UninstallString"
-    ${StrCase} $R1 $R0 "L"
-    ${StrLoc} $R0 $R1 "msiexec" ">"
-    StrCmp $R0 0 0 wix_loop_done
-    StrCpy $R6 "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1"
-  wix_loop_done:
 FunctionEnd
 
 Function PageReinstall
@@ -467,43 +444,6 @@ FunctionEnd
 
 ; Uninstaller Pages
 ; 1. Confirm uninstall page
-Var DeleteAppDataCheckbox
-Var DeleteAppDataCheckboxState
-!define /ifndef WS_EX_LAYOUTRTL         0x00400000
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-Function un.ConfirmShow ; Add add a `Delete app data` check box
-  ; $1 inner dialog HWND
-  ; $2 window DPI
-  ; $3 style
-  ; $4 x
-  ; $5 y
-  ; $6 width
-  ; $7 height
-  FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
-  System::Call "user32::GetDpiForWindow(p r1) i .r2"
-  ${If} $(^RTL) = 1
-    StrCpy $3 "${__NSD_CheckBox_EXSTYLE} | ${WS_EX_LAYOUTRTL}"
-    IntOp $4 50 * $2
-  ${Else}
-    StrCpy $3 "${__NSD_CheckBox_EXSTYLE}"
-    IntOp $4 0 * $2
-  ${EndIf}
-  IntOp $5 100 * $2
-  IntOp $6 400 * $2
-  IntOp $7 25 * $2
-  IntOp $4 $4 / 96
-  IntOp $5 $5 / 96
-  IntOp $6 $6 / 96
-  IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
-  Pop $DeleteAppDataCheckbox
-  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
-  SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
-FunctionEnd
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
-Function un.ConfirmLeave
-  SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
-FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
@@ -525,6 +465,8 @@ LangString MemoBrandName ${LANG_SIMPCHINESE} "${BRAND_ZH}"
 LangString MemoBrandName ${LANG_ENGLISH} "${BRAND_EN}"
 LangString installDirConflict ${LANG_SIMPCHINESE} "检测到已有安装：$\r$\n$ExistingInstallDir$\r$\n$\r$\n你指定的新目录不会生效。安装将继续在现有目录升级，不会移动安装或创建第二个安装。$\r$\n$\r$\n确定继续吗？"
 LangString installDirConflict ${LANG_ENGLISH} "An existing installation was found at:$\r$\n$ExistingInstallDir$\r$\n$\r$\nThe new directory you specified will not be used. The existing installation will be upgraded in place; it will not be moved and no second installation will be created.$\r$\n$\r$\nContinue?"
+LangString installDirOccupied ${LANG_SIMPCHINESE} "所选目录已有未登记到此应用身份的程序。请选择其他目录。"
+LangString installDirOccupied ${LANG_ENGLISH} "The selected folder contains a program registered under a different identity or no identity. Choose another folder."
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
   !include "{{this}}"
@@ -584,8 +526,7 @@ Function .onInit
       ${EndIf}
       StrCpy $INSTDIR $ExistingInstallDir
     ${Else}
-      ; New installation: honor an explicit /D, otherwise use the resolved
-      ; installer language as the default directory.
+      ; New installation: honor an explicit /D or use the bundle identity directory.
       ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
         !if "${INSTALLMODE}" == "perMachine"
           ${If} ${RunningX64}
@@ -600,13 +541,7 @@ Function .onInit
             StrCpy $INSTDIR "$PROGRAMFILES\${INSTALLIDENTITY}"
           ${EndIf}
         !else if "${INSTALLMODE}" == "currentUser"
-          ; The resolved installer language ($LANGUAGE) decides the default folder;
-          ; the in-app language is never read here.
-          ${If} $LANGUAGE == ${LANG_SIMPCHINESE}
-            StrCpy $INSTDIR "$LOCALAPPDATA\阳墨随记"
-          ${Else}
-            StrCpy $INSTDIR "$LOCALAPPDATA\djhxmemo"
-          ${EndIf}
+          StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${INSTALLIDENTITY}"
         !endif
       ${EndIf}
     ${EndIf}
@@ -748,6 +683,17 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
+  ${If} $ExistingInstallDir == ""
+    ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\uninstall.exe"
+      ; A first install cannot replace a program outside its registration.
+      ${IfNot} ${Silent}
+        MessageBox MB_ICONSTOP|MB_OK "$(installDirOccupied)"
+      ${EndIf}
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+  ${EndIf}
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Copy main executable
@@ -809,9 +755,6 @@ Section Install
   ReadRegStr $PreviousBrandFolder SHCTX "${UNINSTKEY}" "ShortcutFolder"
   ${If} $PreviousBrandName == ""
     StrCpy $PreviousBrandName "DJHX Memo"
-  ${EndIf}
-  ${If} $PreviousBrandFolder == ""
-    StrCpy $PreviousBrandFolder "DJHX Memo"
   ${EndIf}
 
   ; Registry information for add/remove programs
@@ -1034,30 +977,15 @@ Section Uninstall
 
   ${EndIf}
 
-  ; Removes the Autostart entry for ${PRODUCTNAME} from the HKCU Run key if it exists.
-  ; This ensures the program does not launch automatically after uninstallation if it exists.
-  ; If it doesn't exist, it does nothing.
-  ; We do this when not updating (to preserve the registry value on updates)
+  ; Remove only the autostart entry for this identity on a complete uninstall.
   ${If} $UpdateMode <> 1
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${INSTALLIDENTITY}"
   ${EndIf}
 
-  ; Delete app data if the checkbox is selected
-  ; and if not updating
-  ${If} $DeleteAppDataCheckboxState = 1
-  ${AndIf} $UpdateMode <> 1
-    ; Clear the install location $INSTDIR from registry
+  ; User storage belongs to the application, not to the installation directory.
+  ${If} $UpdateMode <> 1
     DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty SHCTX "${MANUKEY}"
-
-    ; Clear the install language from registry
-    DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
-    DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
-    DeleteRegKey /ifempty HKCU "${MANUKEY}"
-
-    SetShellVarContext current
-    RmDir /r "$APPDATA\${BUNDLEID}"
-    RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

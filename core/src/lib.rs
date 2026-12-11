@@ -9,13 +9,19 @@ mod highlight;
 mod list_actions;
 mod markdown_export;
 mod model;
+mod native_preferences;
 mod purge;
 mod search;
 mod share;
+mod storage_paths;
 mod sync;
 mod update_barrier;
 mod update_catalog;
 pub use markdown_export::markdown_export_filename;
+pub use native_preferences::{NativePreferences, PresentationPreferences};
+pub use storage_paths::{
+    APPLICATION_ID, StoragePaths, prepare_storage, private_directory, valid_app_id,
+};
 pub use update_catalog::{
     AndroidRelease, Release, UpdateService, validate_published_asset, validate_published_catalog,
 };

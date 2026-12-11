@@ -33,8 +33,6 @@
   import {
     DEFAULT_SERVER_URL,
     defaultPreferences,
-    loadPreferences,
-    savePreferences,
     resolveLanguage,
     resolveTheme,
     formatTime,
@@ -52,20 +50,19 @@
     ShareTarget,
   } from './lib/types';
 
-  let preferences: Preferences = (() => {
-    try {
-      return loadPreferences(localStorage);
-    } catch {
-      return { ...defaultPreferences };
-    }
-  })();
-  let listVisible = (() => {
-    try {
-      return localStorage.getItem('djhx-memo.note-list.v1') !== 'hidden';
-    } catch {
-      return true;
-    }
-  })();
+  type NativePresentation = {
+    language: Preferences['language'];
+    theme: Preferences['theme'];
+    time_zone: Preferences['timeZone'];
+    markdown_lint_enabled: boolean;
+    split_scroll_sync: boolean;
+    editor_mode: Preferences['editorMode'];
+    outline_visible: boolean;
+    note_list_visible: boolean;
+  };
+  let preferences: Preferences = { ...defaultPreferences };
+  let listVisible = true;
+  let presentationWrites = Promise.resolve();
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
   let shareTarget: ShareTarget | null = null;
   $: if (
@@ -90,11 +87,7 @@
   function setListVisible(visible: boolean): void {
     listVisible = visible;
     closeMenus();
-    try {
-      localStorage.setItem('djhx-memo.note-list.v1', visible ? 'visible' : 'hidden');
-    } catch {
-      /* Presentation stays usable without storage. */
-    }
+    persistPresentation();
   }
   async function confirmPurge(): Promise<void> {
     const target = purgeConfirmation;
@@ -151,8 +144,37 @@
   function updatePreferences(): void {
     preferences = { ...preferences };
     if (preferences.theme === 'system') void refreshSystemAppearance();
+    persistPresentation();
+  }
+  function persistPresentation(): void {
+    const display: NativePresentation = {
+      language: preferences.language,
+      theme: preferences.theme,
+      time_zone: preferences.timeZone,
+      markdown_lint_enabled: preferences.markdownLintEnabled,
+      split_scroll_sync: preferences.splitScrollSync,
+      editor_mode: preferences.editorMode,
+      outline_visible: preferences.outlineVisible,
+      note_list_visible: listVisible,
+    };
+    presentationWrites = presentationWrites
+      .then(() => native<void>('write_presentation', { display }))
+      .catch(() => { failure = new LocalizedError('preferencesFailed'); });
+  }
+  async function readNativePresentation(): Promise<void> {
     try {
-      savePreferences(localStorage, preferences);
+      const display = await native<NativePresentation>('read_presentation');
+      preferences = {
+        language: display.language,
+        theme: display.theme,
+        timeZone: display.time_zone,
+        markdownLintEnabled: display.markdown_lint_enabled,
+        splitScrollSync: display.split_scroll_sync,
+        editorMode: display.editor_mode,
+        outlineVisible: display.outline_visible,
+      };
+      listVisible = display.note_list_visible;
+      mode = preferences.editorMode;
     } catch {
       failure = new LocalizedError('preferencesFailed');
     }
@@ -1768,6 +1790,7 @@
         await native('frontend_ready');
         runtime = await native<RuntimeInfo>('runtime_info');
         await refreshState(true);
+        await readNativePresentation();
         foreground();
         poll = setInterval(() => {
           if (polling || busy || lifecyclePending) return;

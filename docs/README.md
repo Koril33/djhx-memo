@@ -4,10 +4,11 @@
 
 ## 入口
 
-- 0.3.0 开发准备（待实施）：[发行范围与编辑器契约](../spec/client-0.3.0.md)、[开发与验收计划](client-0.3.0-development.md)。
+- 0.3.0 开发：[发行范围与编辑器契约](../spec/client-0.3.0.md)、[开发与验收计划](client-0.3.0-development.md)。
 
 - 存储专项：[存储规范](../spec/client-storage.md)、[分阶段实施计划](client-storage-implementation.md)、[ADR-0030](adr/0030-client-storage.md)、[设计交叉评审与修订复核](reviews/client-storage-0.3.0-review.md)。
 - S0 契约与评审：[格式/预算](../spec/client-storage-s0.md)、[原生接口](../spec/client-storage-api.md)、[独立复核](reviews/client-storage-s0-review.md)。
+- S1 应用身份与默认目录：[实现评审与验证](reviews/client-storage-s1-review.md)。
 
 - 使用：[quick-start](quick-start.md)　安装、离线使用与接入自有服务器。
 - 0.2.9 候选：[首次云同步修复与发布验证](releases/0.2.9-validation.md)。

@@ -9,7 +9,7 @@ android {
     compileSdk = 36
     ndkVersion = "30.0.16248370"
     defaultConfig {
-        applicationId = "app.djhx.memo"
+        applicationId = "site.djhx.memo"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 29
         targetSdk = 36

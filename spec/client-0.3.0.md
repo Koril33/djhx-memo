@@ -1,6 +1,6 @@
 # 0.3.0 客户端变更契约
 
-状态：开发前定稿范围，功能待实施、待验收。源码版本见[统一来源](../config/release.json)，开发关口见[实施计划](../docs/client-0.3.0-development.md)。
+开发进度与目标包验收关口见[实施计划](../docs/client-0.3.0-development.md)，源码版本见[统一来源](../config/release.json)。
 
 ## 1. 发行范围
 

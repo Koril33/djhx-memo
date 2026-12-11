@@ -42,7 +42,8 @@ def check(folder, tag, commit, version, code, build_tools):
     package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", apk_info, re.M)
     abi = re.search(r'^native-code: (.*)$', apk_info, re.M)
     abis = re.findall(r"'([^']+)'", abi[1]) if abi else []
-    if not certs or not package or package.groups() != ('app.djhx.memo', code, version) or not {'x86_64', 'arm64-v8a'} <= set(abis):
+    application_id = 'site.djhx.memo' if tuple(map(int, version.split('.'))) >= (0, 3, 0) else 'app.djhx.memo'
+    if not certs or not package or package.groups() != (application_id, code, version) or not {'x86_64', 'arm64-v8a'} <= set(abis):
         raise ValueError(f'Android identity mismatch: {apk.name}')
     deb = folder / f'djhx-memo-{version}-linux-amd64.deb'
     members = run('tar.exe', '-tf', str(deb)).decode().splitlines()

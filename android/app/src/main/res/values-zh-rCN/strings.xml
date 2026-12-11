@@ -166,6 +166,7 @@
     <string name="save_blank">空白草稿</string>
     <string name="save_success">已保存到本机</string>
     <string name="save_failed">保存失败 · 内容仍保留在编辑器</string>
+    <string name="preferences_storage_failed">无法保存偏好</string>
     <string name="save_new">已保存为新笔记</string>
     <string name="login_success">登录成功</string>
     <string name="login_import_available">登录成功。本机笔记尚未上传，可在账号设置明确选择复制导入；默认暂不导入。</string>

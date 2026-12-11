@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn fixed_mirror_maps_only_the_canonical_signed_asset_identity() {
     let (trust, bytes, _) = super::tests::fixture();
-    let (catalog, _, _) = decode(&bytes, &trust, super::tests::now()).unwrap();
+    let (catalog, _, _) = decode(&bytes, &trust, super::tests::now(), "app.djhx.memo").unwrap();
     let mut release = catalog.targets["windows-x86_64-nsis"].clone();
     let file = format!("djhx-memo-{}-windows-x64-setup.exe", release.version);
     release.url = format!(

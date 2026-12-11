@@ -295,22 +295,18 @@ mod operation_tests {
 
     #[test]
     fn snapshots_expose_background_work_independently_of_phase() {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "memo-update-snapshot-{}-{stamp}",
-            std::process::id()
-        ));
+        let root = tempfile::tempdir().unwrap();
+        let child = |name: &str| root.path().join(name).to_str().unwrap().to_owned();
+        let paths = djhx_memo_core::StoragePaths {
+            data: child("data"),
+            config: child("config"),
+            state: child("state"),
+            cache: child("cache"),
+        };
+        let id = djhx_memo_core::APPLICATION_ID.to_owned();
+        djhx_memo_core::prepare_storage(paths.clone(), id.clone()).unwrap();
         let updates = Updates {
-            service: UpdateService::new(
-                root.to_string_lossy().into(),
-                "windows-x86_64-nsis".into(),
-                "0.1.8".into(),
-                0,
-                "app.djhx.memo".into(),
-            ),
+            service: UpdateService::new(paths, "windows-x86_64-nsis".into(), "0.1.8".into(), 0, id),
             installing: AtomicBool::new(false),
             operation: OperationGate::default(),
         };
@@ -322,9 +318,6 @@ mod operation_tests {
         assert_eq!(read()["operation_pending"], false);
         updates.installing.store(true, Ordering::Release);
         assert_eq!(read()["operation_pending"], true);
-        if root.exists() {
-            std::fs::remove_dir_all(root).unwrap();
-        }
     }
 
     #[test]

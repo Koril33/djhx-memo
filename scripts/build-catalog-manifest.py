@@ -18,7 +18,7 @@ import urllib.request
 # Stable release certificate SHA-256 (JKS), lowercase hex. See docs/releases/0.1.10-validation.md.
 ANDROID_CERTIFICATE_SHA256 = "ec8a88aa7aad47d51fa07ffddb4a17bb69c4aad71ee3c0dd4b3ad0eb4f5cdcdb"
 # application_id is fixed by android/app/build.gradle.kts.
-APPLICATION_ID = "app.djhx.memo"
+APPLICATION_ID = "site.djhx.memo"
 
 
 def read_gradle(root: Path):

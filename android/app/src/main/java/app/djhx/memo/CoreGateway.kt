@@ -33,7 +33,7 @@ class CoreGateway(context: Context) : CoreBridge {
     private val appContext = context.applicationContext
     private val core by lazy {
         MemoApp(
-            appContext.filesDir.resolve("memo").absolutePath,
+            ((appContext as? MemoApplication)?.storagePaths ?: openNativeStorage(appContext)).data,
             KeystoreCredentials(appContext),
             BuildConfig.DEBUG,
         ).also { app ->

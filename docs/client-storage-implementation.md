@@ -2,7 +2,7 @@
 
 ## 1. 目标与本次交付
 
-行为唯一来源为[客户端存储规范](../spec/client-storage.md)，设计取舍见[ADR-0030](adr/0030-client-storage.md)。维护者已接受 `site.djhx.memo`、profiles 保留 JSON、三端目录分层与用户控制方向。**本次只交付文档；设计文档已完成独立交叉评审、修订及复核，见[评审记录](reviews/client-storage-0.3.0-review.md)。S0 文档契约已细化，见[格式/预算](../spec/client-storage-s0.md)、[接口](../spec/client-storage-api.md)、[Schema/样例](../spec/schemas/client-storage-v1.schema.json)、[ADR-0031](adr/0031-storage-contract-dependencies.md)及[S0 独立复核](reviews/client-storage-s0-review.md)。S1–S7 均未实施，后续实现的独立安全评审和设备验收仍待完成。**
+行为唯一来源为[客户端存储规范](../spec/client-storage.md)，设计取舍见[ADR-0030](adr/0030-client-storage.md)。维护者已接受 `site.djhx.memo`、profiles 保留 JSON、三端目录分层与用户控制方向。设计见[交叉评审](reviews/client-storage-0.3.0-review.md)，S0 见[格式/预算](../spec/client-storage-s0.md)、[接口](../spec/client-storage-api.md)、[Schema/样例](../spec/schemas/client-storage-v1.schema.json)、[ADR-0031](adr/0031-storage-contract-dependencies.md)及[独立复核](reviews/client-storage-s0-review.md)。S1 已接入默认路径和新身份，测试范围及剩余制品关口见[S1 记录](reviews/client-storage-s1-review.md)。
 
 本专项归入 **0.3.0**。同版编辑器专项及最终候选的联合关口见[开发与验收计划](client-0.3.0-development.md)。源码版本见[统一来源](../config/release.json)。发行准备时按[统一版本流程](client-release.md)更新唯一来源及副本，Android code 从当时来源选严格递增值。
 
@@ -25,7 +25,7 @@
 
 ## 4. 现有实现与改造清单
 
-下表为本次只读调查基线，不是 0.3.0 已实现情况。文件路径均相对仓库。
+下表记录 S1 实施前的调查基线与改造目标。文件路径均相对仓库。
 
 | 模块 | 现状 | 后续改造 |
 |---|---|---|
@@ -38,7 +38,7 @@
 
 ## 5. 分阶段实施与关口
 
-S0 仅完成文档与声明式校验，S1–S7 待开始，完成项必须附对应提交、实际命令和证据；不能用本表替代验证记录。
+S0 完成文档与声明式校验，S1 实现与实际验证见评审记录。S2–S7 按下表推进，每项附对应提交、实际命令与证据。
 
 | 阶段 | 工作与依赖 | 完成关口 |
 |---|---|---|
@@ -51,7 +51,7 @@ S0 仅完成文档与声明式校验，S1–S7 待开始，完成项必须附对
 | S6 定期备份与清理 | 按数据集绑定任务/范围/目标 ledger、SAF 持久授权与能力、频率/保留/容量策略、系统延迟与秘密可用性；分类清理和更新透明化 | 切换不重绑任务或轮换其他数据集备份，最后完整成功副本保留，失联/撤权不改存，加密不降级，秘密清除分组 |
 | S7 发行前验收 | 三端功能/性能矩阵、真实数据保全和人工导入复核、当前使用文档与工具一致性、0.3.0 版本准备 | 记录来源提交/制品、独立评审、必要测试；维护者再决定签名安装、公开和生产部署 |
 
-推荐按 S0→S1→S2→S3/S4→S5→S6→S7 交付，每阶段采用对应正式接口契约。S3/S4 可在接口固定后分别推进。S4 验收归档生成和验证，S5 依赖 S4，三端端到端恢复在 S5/S7 验收。本计划当前处于开发前准备。
+推荐按 S0→S1→S2→S3/S4→S5→S6→S7 交付，每阶段采用对应正式接口契约。S3/S4 可在接口固定后分别推进。S4 验收归档生成和验证，S5 依赖 S4，三端端到端恢复在 S5/S7 验收。
 
 ## 6. 接口与依赖边界
 
@@ -85,7 +85,7 @@ S0 仅完成文档与声明式校验，S1–S7 待开始，完成项必须附对
 
 ## 8. 发布与文档收尾
 
-- 本轮文档入口统一标记目标/未实施；模块 README 中现有 `app.djhx.memo` 和 localStorage 命令作为实现事实保留，并链接新目标，避免先改命令导致不可运行。
+- 模块 README 已更新 S1 的运行时身份、路径和测试命令。历史安装包和测试记录保留产生时的身份。
 - 实施完成后按真实代码更新模块命令、开发环境、发行/品牌/备份操作入口及用户说明，再记录三端制品与身份；历史记录不全局替换。
-- 0.3.0 版本准备只用 `python scripts/manage-version.py set VERSION --android-code CODE`，交付前 `check`。当前文档批次仅运行只读 `check`，不声称来源版本已升至 0.3.0。
+- 0.3.0 版本准备只用 `python scripts/manage-version.py set VERSION --android-code CODE`，交付前运行 `check`。S1 执行只读 `check`，使用开发分支当前版本元数据。
 - 本次设计交叉评审及修正复核写入[评审记录](reviews/client-storage-0.3.0-review.md)，不替代实现评审。后续同步/迁移/鉴权及加密独立评审结果另入 `docs/reviews/`，不建立虚构的“已评审”记录。安装/发布/部署按[生产发行流程](production-release.md)另行授权和执行，不由本计划启动。

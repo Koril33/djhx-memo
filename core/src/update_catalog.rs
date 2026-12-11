@@ -1,4 +1,9 @@
 //! Anonymous, signed application distribution. Never shares account HTTP state.
+use crate::native_preferences;
+use crate::storage_paths::{
+    APPLICATION_ID, Context, ReplayAnchor, StoragePaths, file_exists, private_directory, read_json,
+    write_json,
+};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use chrono::{DateTime, Utc};
 use minisign_verify::{PublicKey, Signature};
@@ -143,6 +148,65 @@ struct Saved {
     deferred: String,
     attempted: Option<String>,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OrdinaryState {
+    document_type: String,
+    format_version: u32,
+    context_id: uuid::Uuid,
+    revision: String,
+    accepted_sequence: String,
+    accepted_digest: Option<String>,
+    last_checked_at: Option<String>,
+    deferred_version: Option<String>,
+    attempted_version: Option<String>,
+    installer: Option<()>,
+}
+
+impl OrdinaryState {
+    fn load(path: &Path, context: &Context) -> Result<Self> {
+        let value: Self = read_json(path).map_err(|_| "UPDATE_STORAGE")?;
+        let valid_date = value.last_checked_at.as_deref().is_none_or(|s| {
+            DateTime::parse_from_rfc3339(s).is_ok_and(|time| {
+                time.with_timezone(&Utc)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    == s
+            })
+        });
+        if value.document_type != "update_state"
+            || value.format_version != 1
+            || value.context_id != context.context_id
+            || value.installer.is_some()
+            || decimal(&value.revision).is_none()
+            || decimal(&value.accepted_sequence).is_none()
+            || !valid_date
+            || value
+                .deferred_version
+                .iter()
+                .chain(value.attempted_version.iter())
+                .any(|s| s.len() > 80 || Version::parse(s).is_err())
+            || match &value.accepted_digest {
+                Some(s) => {
+                    value.accepted_sequence == "0"
+                        || s.len() != 64
+                        || !s
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                }
+                None => value.accepted_sequence != "0",
+            }
+        {
+            return Err("UPDATE_STORAGE");
+        }
+        Ok(value)
+    }
+}
+
+fn decimal(s: &str) -> Option<u64> {
+    let n: u64 = s.parse().ok()?;
+    (n.to_string() == s).then_some(n)
+}
 fn enabled() -> bool {
     true
 }
@@ -166,6 +230,14 @@ enum DownloadSource {
     #[default]
     Memo,
     Github,
+}
+impl DownloadSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Memo => "memo",
+            Self::Github => "github",
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -197,6 +269,9 @@ fn load_source(root: &Path) -> (DownloadSource, Option<&'static str>) {
 #[derive(uniffi::Object)]
 pub struct UpdateService {
     root: PathBuf,
+    config_root: PathBuf,
+    state_root: PathBuf,
+    bootstrap: Option<(PathBuf, Context)>,
     target: String,
     version: String,
     version_code: u64,
@@ -213,15 +288,22 @@ impl UpdateService {
     /// Opens updater state; corrupt state disables updates without affecting notes.
     #[uniffi::constructor]
     pub fn new(
-        root: String,
+        paths: StoragePaths,
         target: String,
         version: String,
         version_code: u64,
         application_id: String,
     ) -> Arc<Self> {
         let trust = serde_json::from_str(TRUST).expect("embedded update trust must be valid");
-        Arc::new(Self::open(
-            PathBuf::from(root),
+        let context = paths.read_context(&application_id);
+        let initialized = context.is_ok();
+        let bootstrap = context.ok().map(|c| (paths.bootstrap(), c));
+        Arc::new(Self::open_paths(
+            Path::new(&paths.cache).join("updates"),
+            paths.config.into(),
+            paths.state.into(),
+            bootstrap,
+            initialized,
             target,
             version,
             version_code,
@@ -337,25 +419,19 @@ impl UpdateService {
                 s.source_error = Some("UPDATE_BUSY");
             } else {
                 let result = {
-                    let temporary = self
-                        .root
-                        .join(format!("transport-{}.tmp", uuid::Uuid::new_v4()));
-                    let result = (|| {
-                        let bytes = serde_json::to_vec(&TransportPreferences {
-                            version: 1,
-                            source: selected,
+                    if self.bootstrap.is_some() {
+                        native_preferences::change_updates(&self.config_root, |prefs| {
+                            prefs.set_source(selected.as_str());
                         })
-                        .map_err(|_| "UPDATE_SOURCE")?;
-                        let mut file = private_file(&temporary)?;
-                        file.write_all(&bytes)
-                            .and_then(|_| file.sync_all())
-                            .map_err(|_| "UPDATE_SOURCE")?;
-                        drop(file);
-                        fs::rename(&temporary, self.root.join("transport-preferences.json"))
-                            .map_err(|_| "UPDATE_SOURCE")
-                    })();
-                    let _ = fs::remove_file(temporary);
-                    result
+                    } else {
+                        write_json(
+                            &self.config_root.join("transport-preferences.json"),
+                            &TransportPreferences {
+                                version: 1,
+                                source: selected,
+                            },
+                        )
+                    }
                 };
                 if result.is_ok() {
                     s.source = selected;
@@ -401,7 +477,16 @@ impl UpdateService {
             let old = s.saved.clone();
             s.saved.auto_check = auto_check;
             s.saved.download_policy = download_policy;
-            if self.persist(&s.saved).is_err() {
+            let persisted = if self.bootstrap.is_some() {
+                native_preferences::change_updates(&self.config_root, |prefs| {
+                    prefs.auto_check = auto_check;
+                    prefs.download_policy.clone_from(&s.saved.download_policy);
+                })
+                .map_err(|_| "UPDATE_STORAGE")
+            } else {
+                self.persist(&s.saved)
+            };
+            if persisted.is_err() {
                 s.saved = old;
                 s.error = Some("UPDATE_STORAGE");
             }
@@ -474,9 +559,9 @@ impl UpdateService {
 pub fn validate_published_catalog(envelope: &[u8]) -> std::result::Result<String, String> {
     let trust: Trust = serde_json::from_str(TRUST).map_err(|_| "UPDATE_CATALOG")?;
     let (catalog, _, sequence) =
-        decode(envelope, &trust, Utc::now().timestamp()).map_err(str::to_owned)?;
+        decode(envelope, &trust, Utc::now().timestamp(), APPLICATION_ID).map_err(str::to_owned)?;
     for (target, release) in &catalog.targets {
-        validate_release(release, target, "app.djhx.memo", &trust).map_err(str::to_owned)?;
+        validate_release(release, target, APPLICATION_ID, &trust).map_err(str::to_owned)?;
     }
     Ok(sequence.to_string())
 }
@@ -490,9 +575,9 @@ pub fn validate_published_asset(
 ) -> std::result::Result<(), String> {
     let trust: Trust = serde_json::from_str(TRUST).map_err(|_| "UPDATE_CATALOG")?;
     let (catalog, _, _) =
-        decode(envelope, &trust, Utc::now().timestamp()).map_err(str::to_owned)?;
+        decode(envelope, &trust, Utc::now().timestamp(), APPLICATION_ID).map_err(str::to_owned)?;
     let release = catalog.targets.get(target).ok_or("UPDATE_UNAVAILABLE")?;
-    validate_release(release, target, "app.djhx.memo", &trust).map_err(str::to_owned)?;
+    validate_release(release, target, APPLICATION_ID, &trust).map_err(str::to_owned)?;
     let mut file = File::open(path).map_err(|_| "UPDATE_STORAGE")?;
     copy_verified(
         &mut file,
@@ -506,6 +591,7 @@ pub fn validate_published_asset(
 }
 
 impl UpdateService {
+    #[cfg(test)]
     fn open(
         root: PathBuf,
         target: String,
@@ -514,23 +600,101 @@ impl UpdateService {
         application_id: String,
         trust: Trust,
     ) -> Self {
-        let saved_path = root.join("state.json");
+        Self::open_paths(
+            root.clone(),
+            root.clone(),
+            root,
+            None,
+            true,
+            target,
+            version,
+            version_code,
+            application_id,
+            trust,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "single platform adapter construction boundary"
+    )]
+    fn open_paths(
+        root: PathBuf,
+        config_root: PathBuf,
+        state_root: PathBuf,
+        bootstrap: Option<(PathBuf, Context)>,
+        initialized: bool,
+        target: String,
+        version: String,
+        version_code: u64,
+        application_id: String,
+        trust: Trust,
+    ) -> Self {
         let loaded: Result<Saved> = (|| {
-            fs::create_dir_all(&root).map_err(|_| "UPDATE_STORAGE")?;
-            clean_staging(&root)?;
-            if saved_path.exists() {
-                serde_json::from_slice(&fs::read(saved_path).map_err(|_| "UPDATE_STORAGE")?)
-                    .map_err(|_| "UPDATE_STORAGE")
-            } else {
-                Ok(Saved {
-                    auto_check: true,
-                    download_policy: default_download(),
-                    ..Saved::default()
-                })
+            if !initialized {
+                return Err("UPDATE_STORAGE");
             }
+            if bootstrap.is_some() {
+                private_directory(&root).map_err(|_| "UPDATE_STORAGE")?;
+            } else {
+                fs::create_dir_all(&root).map_err(|_| "UPDATE_STORAGE")?;
+            }
+            clean_staging(&root)?;
+            let saved_path = state_root.join(if bootstrap.is_some() {
+                "update-state.json"
+            } else {
+                "state.json"
+            });
+            let mut saved = Saved {
+                auto_check: true,
+                download_policy: default_download(),
+                ..Saved::default()
+            };
+            if let Some((directory, context)) = &bootstrap {
+                let prefs =
+                    native_preferences::updates(&config_root).map_err(|_| "UPDATE_STORAGE")?;
+                saved.auto_check = prefs.auto_check;
+                saved.download_policy = prefs.download_policy;
+                if file_exists(&saved_path).map_err(|_| "UPDATE_STORAGE")? {
+                    let state = OrdinaryState::load(&saved_path, context)?;
+                    saved.sequence = decimal(&state.accepted_sequence).ok_or("UPDATE_STORAGE")?;
+                    saved.digest = state.accepted_digest.unwrap_or_default();
+                    saved.last_checked = state
+                        .last_checked_at
+                        .as_deref()
+                        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                        .map_or(0, |t| t.timestamp());
+                    saved.deferred = state.deferred_version.unwrap_or_default();
+                    saved.attempted = state.attempted_version;
+                }
+                let anchor: ReplayAnchor = read_json(&directory.join("replay-anchor.json"))
+                    .map_err(|_| "UPDATE_STORAGE")?;
+                let sequence = anchor.sequence(context).map_err(|_| "UPDATE_STORAGE")?;
+                let digest = anchor.digest.unwrap_or_default();
+                if saved.sequence > sequence || saved.sequence == sequence && saved.digest != digest
+                {
+                    return Err("UPDATE_STORAGE");
+                }
+                saved.sequence = sequence;
+                saved.digest = digest;
+            } else if file_exists(&saved_path).map_err(|_| "UPDATE_STORAGE")? {
+                saved = read_json(&saved_path).map_err(|_| "UPDATE_STORAGE")?;
+            }
+            Ok(saved)
         })();
         let error = loaded.as_ref().err().copied();
-        let (source, source_error) = load_source(&root);
+        let (source, source_error) = if bootstrap.is_some() {
+            match native_preferences::updates(&config_root)
+                .as_ref()
+                .map(|p| p.source.as_str())
+            {
+                Ok("memo") => (DownloadSource::Memo, None),
+                Ok("github") => (DownloadSource::Github, None),
+                _ => (DownloadSource::Memo, Some("UPDATE_SOURCE")),
+            }
+        } else {
+            load_source(&config_root)
+        };
         let mut saved = loaded.unwrap_or_default();
         let phase = if error.is_some() {
             "failed"
@@ -542,6 +706,9 @@ impl UpdateService {
         };
         Self {
             root,
+            config_root,
+            state_root,
+            bootstrap,
             target,
             version,
             version_code,
@@ -574,19 +741,37 @@ impl UpdateService {
         self.root.join("package.bin")
     }
     fn persist(&self, saved: &Saved) -> Result<()> {
-        let path = self
-            .root
-            .join(format!("state-{}.tmp", uuid::Uuid::new_v4()));
-        let bytes = serde_json::to_vec(saved).map_err(|_| "UPDATE_STORAGE")?;
-        let result = (|| {
-            let mut file = private_file(&path)?;
-            file.write_all(&bytes).map_err(|_| "UPDATE_STORAGE")?;
-            file.sync_all().map_err(|_| "UPDATE_STORAGE")?;
-            drop(file);
-            fs::rename(&path, self.root.join("state.json")).map_err(|_| "UPDATE_STORAGE")
-        })();
-        let _ = fs::remove_file(path);
-        result
+        let Some((_, context)) = &self.bootstrap else {
+            return write_json(&self.state_root.join("state.json"), saved)
+                .map_err(|_| "UPDATE_STORAGE");
+        };
+        let path = self.state_root.join("update-state.json");
+        let revision = if file_exists(&path).map_err(|_| "UPDATE_STORAGE")? {
+            let old = OrdinaryState::load(&path, context)?;
+            decimal(&old.revision)
+                .and_then(|n| n.checked_add(1))
+                .ok_or("UPDATE_STORAGE")?
+        } else {
+            1
+        };
+        let next = OrdinaryState {
+            document_type: "update_state".into(),
+            format_version: 1,
+            context_id: context.context_id,
+            revision: revision.to_string(),
+            accepted_sequence: saved.sequence.to_string(),
+            accepted_digest: (saved.sequence > 0).then(|| saved.digest.clone()),
+            last_checked_at: (saved.last_checked != 0)
+                .then(|| {
+                    DateTime::from_timestamp(saved.last_checked, 0)
+                        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                })
+                .flatten(),
+            deferred_version: (!saved.deferred.is_empty()).then(|| saved.deferred.clone()),
+            attempted_version: saved.attempted.clone(),
+            installer: None,
+        };
+        write_json(&path, &next).map_err(|_| "UPDATE_STORAGE")
     }
     fn fail(&self, code: &'static str) {
         if let Ok(mut s) = self.state.lock() {
@@ -667,7 +852,8 @@ impl UpdateService {
             .take(MAX_FEED + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "UPDATE_NETWORK")?;
-        let (catalog, digest, sequence) = decode(&bytes, &self.trust, Utc::now().timestamp())?;
+        let (catalog, digest, sequence) =
+            decode(&bytes, &self.trust, Utc::now().timestamp(), APPLICATION_ID)?;
         let mut s = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
         if s.error == Some("UPDATE_STORAGE") {
             return Err("UPDATE_STORAGE");
@@ -692,6 +878,15 @@ impl UpdateService {
                     .is_none_or(|a| a.version_code > self.version_code)
         });
         let old = s.saved.clone();
+        if let Some((directory, context)) = &self.bootstrap {
+            ReplayAnchor::advance(
+                &directory.join("replay-anchor.json"),
+                context,
+                sequence,
+                &digest,
+            )
+            .map_err(|_| "UPDATE_STORAGE")?;
+        }
         s.saved.sequence = sequence;
         s.saved.digest = digest;
         s.saved.last_checked = Utc::now().timestamp();
@@ -890,7 +1085,12 @@ fn public_key(encoded: &str) -> Result<PublicKey> {
     PublicKey::decode(std::str::from_utf8(&bytes).map_err(|_| "UPDATE_SIGNATURE")?)
         .map_err(|_| "UPDATE_SIGNATURE")
 }
-fn decode(bytes: &[u8], trust: &Trust, now: i64) -> Result<(Catalog, String, u64)> {
+fn decode(
+    bytes: &[u8],
+    trust: &Trust,
+    now: i64,
+    application_id: &str,
+) -> Result<(Catalog, String, u64)> {
     if bytes.len() as u64 > MAX_FEED {
         return Err("UPDATE_CATALOG");
     }
@@ -915,7 +1115,7 @@ fn decode(bytes: &[u8], trust: &Trust, now: i64) -> Result<(Catalog, String, u64
         .parse::<u64>()
         .map_err(|_| "UPDATE_CATALOG")?;
     if catalog.schema_version != 1
-        || catalog.application_id != "app.djhx.memo"
+        || catalog.application_id != application_id
         || catalog.channel != "stable"
         || sequence == 0
         || sequence.to_string() != catalog.sequence

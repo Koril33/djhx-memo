@@ -2,8 +2,8 @@
 
 ## 1. 状态与适用范围
 
-- 目标发行：**0.3.0**；状态：维护者已接受设计方向，设计文档已完成[独立交叉评审及修订复核](../docs/reviews/client-storage-0.3.0-review.md)；**待实施、待实现独立评审、待三端验收**。
-- 本文定义待实施的存储行为。存储阶段见[实施计划](../docs/client-storage-implementation.md)，同版功能范围见[0.3.0 客户端契约](client-0.3.0.md)，源码版本见[统一来源](../config/release.json)。
+- 目标发行 **0.3.0**。设计已完成[独立交叉评审及修订复核](../docs/reviews/client-storage-0.3.0-review.md)。S1 已接入应用身份和原生默认根，制品和后续阶段的验收状态见[S1 记录](../docs/reviews/client-storage-s1-review.md)和[实施计划](../docs/client-storage-implementation.md)。
+- 本文定义目标存储行为。同版功能范围见[0.3.0 客户端契约](client-0.3.0.md)，源码版本见[统一来源](../config/release.json)。
 - 覆盖 Windows、Linux、Android 原生客户端及共享 core。Web 保持浏览器存储边界，服务端保持部署者配置的数据库、附件和成套备份；不能把客户端备份称为全账号云端或服务端备份。Apple 继续暂缓。
 - 本文定义存储行为；笔记、账号隔离、删除、冻结操作和服务器权威状态仍遵循[数据模型](data-model.md)、[同步协议](sync-protocol.md)、[鉴权](auth.md)与[附件生命周期](attachment-lifecycle.md)。
 
@@ -72,6 +72,8 @@ XDG 相对路径无效，按该项默认值解析并在目录页说明；系统�
 | 备份与用户输出 | SAF 选择的文件/目录 URI，不把 URI 强转成普通文件路径 |
 
 Android 主用户正式包的数据根通常是 `/data/user/0/site.djhx.memo/files/data/`，仅用于解释，不是实现常量。三端均使用最小用户权限；Unix 私有目录 `0700`、敏感数据文件 `0600`，Windows 使用当前用户私有 ACL。自定义位置也必须核验权限，不为整棵用户目录粗暴修改权限。
+
+S1 在默认状态根建立固定 `bootstrap/`，在默认数据根写入带相同 `context_id` 的 `.default-root.json`，并在打开笔记前核对这两个位置。已有上下文而数据根或归属记录缺失时停止打开。Android 的新安全上下文在独立包沙箱首次启动时初始化，已有数据根或引导记录残留时拒绝重新初始化。桌面在找不到上下文时先询问是否创建，并说明原更新基线的连续性无法确认。后续注册数据集的格式与定位操作见第 5、7 节。
 
 ## 5. 数据集布局与 JSON 登记表
 
