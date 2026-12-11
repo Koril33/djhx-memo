@@ -4,13 +4,15 @@
 - 基于 `93b0f18` 的 0.1.4 开发代码；公开 Release 与当前实现能力仍以[发布记录](client-release.md)为准。
 - 产品要求只在[更新提案规范](../spec/automatic-updates.md)定义；本文说明实现边界、发布方法与工程顺序。研究依据见[17 项调研](research/rust-gui-auto-update-survey.md)。
 
+Linux DEB 应用内更新另有[待实施规范](../spec/linux-deb-updates.md)和[实施计划](linux-deb-updates-implementation.md)。以下保留原阶段的设计背景。
+
 ## 1. 推荐选择
 
 | 目标 | 推荐方案 | 增量与主要约束 |
 |---|---|---|
 | Windows | 官方 `tauri-plugin-updater` + 现有 NSIS | 增加更新签名与原生协调器，保留 currentUser/历史安装兼容 |
 | Linux 自动更新渠道 | 新增 AppImage + 同一 Tauri updater | 在 Linux 构建机打包并验收；需要运行依赖、可写路径与桌面集成验证 |
-| Linux DEB | 保留系统安装渠道 | 先做发现与下载指引；真正自动安装需另外建设签名 APT 仓库 |
+| Linux DEB | 保留系统安装渠道 | 现有版本提供浏览器下载；[本地包应用内安装方案](linux-deb-updates-implementation.md)待实施 |
 | Android | Compose UI + Rust 发行验证 + 原生 `PackageInstaller` | GitHub APK，同包名/同签名；用户授权和系统确认 |
 | 元数据 | 官网静态签名目录 | 无账号 API、无常驻发布服务；构建/测试自动化见 [ADR-0017](adr/0017-github-actions-ci.md) |
 | 安装包 | GitHub 版本化 Release 资产 | 保持现有分发；断网可手动下载/验证，不使用随机第三方代理 |
@@ -131,7 +133,7 @@ Authenticode 可作为独立后续改进，能改善系统发行身份但不能�
 
 先在 Linux 构建机验证 WebKitGTK/GTK/AppIndicator、glibc、FUSE/免 FUSE 运行指引，以及 Wayland/X11、托盘、桌面快捷方式和重启。AppImage 并不等于没有系统运行条件。被外部 AppImage 管理器接管时应选择单一更新责任，避免竞争。
 
-既有 DEB 先保留发现/下载/系统安装指引，UI 明示“通过系统安装”。如果后续要求 **DEB 也自动安装**，推荐静态签名 APT 仓库 + 系统软件更新器；需要额外发布 Packages/Release/InRelease、仓库签名钥、一次性信任设置和源维护。当前 GitHub DEB 下载链接不会自动变成 APT 更新源。
+既有 DEB 保留浏览器下载及系统安装指引。应用内检查、下载、校验并经系统授权安装本地 DEB 的后续工作见[专项计划](linux-deb-updates-implementation.md)。若未来提供由系统常规升级流程发现的渠道，再建设签名 APT 仓库并维护 Packages/Release/InRelease、仓库签名钥和项目软件源。
 
 从 DEB 改用 AppImage 是用户主动迁移：确认相同 app identifier/数据目录和单实例锁，停止旧版，保留数据，核对桌面入口；卸载旧 DEB 由用户确认，不自动删数据。实现验收前不宣称无缝迁移。
 
