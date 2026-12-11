@@ -1,6 +1,6 @@
 # 0.2.15 Linux 切换笔记后光标绘制异常调查
 
-日期：2026-12-10。状态：用户现象及触发条件已确认，源码路径已定位，隔离 Ubuntu 原生验证尚未复现截图中的绘制错位，根因未定。仅调研，归入 0.3.0 问题跟踪，不修改功能代码或版本；TODO 另见[调查](todo-preview-0.2.15.md)。
+日期：2026-12-10 至 2026-12-11。状态：维护者在 Ubuntu 虚拟机复现；同一虚拟机的隔离 v0.2.15 客户端也已通过鼠标切换复现，实测输入落点正确。绘制根因未定。归入 0.3.0 问题跟踪；TODO 另见[调查](todo-preview-0.2.15.md)。
 
 ## 1. 用户现象与分类
 
@@ -17,7 +17,7 @@
 
 [CodeMirror 官方参考](https://codemirror.net/docs/ref/#view.drawSelection)说明 drawSelection 隐藏原生 selection/caret，改由覆盖元素绘制，也会增加布局成本；[选区说明](https://codemirror.net/examples/selection/)区分逻辑 anchor/head 与可见呈现。这支持把逻辑选区、DOM Range、视觉 caret 分开观测，不能据此直接宣称启用 drawSelection 已修复本项目。
 
-## 3. 实际原生验证
+## 3. 12 月 10 日原生验证
 
 使用专用 Ubuntu 24.04 VM，GNOME/Wayland，WebKitGTK `2.52.6-0ubuntu0.24.04.2`。VM 原安装包为 0.2.11，未用它代替复现。取得[官方 v0.2.15 Linux 包](https://github.com/Koril33/djhx-memo/releases/tag/v0.2.15)，校验后仅解包到本轮专属目录，不安装/覆盖系统包。
 
@@ -37,9 +37,21 @@
 
 原始本机证据位于忽略目录 `.local/s0-todo-research/`；VM 专属目录保存 switch-results.json/insertion-results.json，宿主保存初始/切换/聚焦截图。未取得 CodeMirror state 与 DOM Selection 的同帧三方测量，没有对截图像素、缩放或 p95 作定量断言。
 
-## 4. 结论与下一步
+## 4. 12 月 11 日鼠标复现与输入对照
 
-目前能确认：维护者报告的是 v0.2.15 切换笔记后的视觉异常，实际输入仍正确；程序依赖 WebKitGTK 原生 caret，切换安装 EditorState、滚动恢复及焦点状态是最值得观测的路径。**根因及有效修复尚未确认**，Ubuntu 本轮验证只覆盖一组运行时和可访问激活方式，不能替代维护者的桌面/显示后端/缩放/鼠标切换环境。
+维护者在同一台 Ubuntu 虚拟机的已安装客户端复现，截图显示第一行上方同时出现两条竖线。通过系统包管理器确认已安装版本为 0.2.15，WebKitGTK 仍为 `2.52.6-0ubuntu0.24.04.2`。VirtualBox 标题中的旧快照名不用于判断运行版本。
+
+在同一个 GNOME/Wayland 会话中，使用前一轮解包的官方 0.2.15、独立 XDG 目录和专用会话总线并行运行隔离实例。用 VirtualBox 窗口把真实鼠标事件送入来宾，步骤和结果如下：
+
+1. 在合成笔记 A 的第 3 行点击正文，再点击列表中的 B。一条光标状竖线出现在 B 第 1 行上方。AT-SPI 显示此时编辑器未聚焦。
+2. 点击列表切回 A，竖线留在同一屏幕位置。再点击 A 第 5 行，来宾屏幕截图同时显示正文上方两条竖线及第 5 行的正常光标。
+3. AT-SPI 显示编辑器已聚焦，插入偏移为 57。输入单个合成标记 `Z`，偏移变为 58，唯一正文差异为第 5 行 `A first line` → `A firstZ line`。
+
+合成数据截图保存在本机忽略目录 `.local/s0-todo-research/`（`linux-mouse-repro-20261211.png`、`linux-mouse-double-caret-20261211.png`）。来宾截图也包含残影。上一轮 AT-SPI 激活列表没有覆盖真实鼠标触发的焦点变化和重绘时序。
+
+## 5. 结论与下一步
+
+在本次复现中，残影跨笔记留在同一屏幕位置，正文中还能出现独立的正常光标，实际输入与选区一致。结合源码，优先检查 WebKitGTK 原生光标在编辑器失焦、`setState` 和滚动测量前后的绘制与清理。具体故障点及有效修复仍未确定。
 
 下一步按环境对齐后，以当前包与此前导航改动做只读/隔离对照：记录 CodeMirror selection.main、DOM Selection/Range 矩形、coordsAtPos、document.activeElement、滚动偏移和实际 caret 截图；分别覆盖编辑器保持焦点/列表夺焦、鼠标/键盘切换、A→B→A、长文档/换行/缩放、Wayland/X11、中文组合及窗口部分离屏。
 
