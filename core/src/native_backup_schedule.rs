@@ -291,6 +291,7 @@ mod tests {
 
     #[test]
     fn publishes_through_approved_directory_and_only_then_updates_schedule() {
+        let _test = crate::native_backup::lock_native_backup_tests();
         let root = tempfile::tempdir().unwrap();
         let defaults = fixture_paths(root.path());
         let id = crate::APPLICATION_ID.to_owned();
