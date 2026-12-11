@@ -60,6 +60,7 @@ pub(crate) async fn import_preferences(
     let store = store.inner().clone();
     let updates = updates.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _access = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         let Some(chosen) = app
             .dialog()
             .file()
@@ -190,8 +191,10 @@ pub(crate) fn read_presentation(
 #[tauri::command]
 pub(crate) fn write_presentation(
     store: tauri::State<'_, Arc<NativePreferences>>,
+    updates: tauri::State<'_, Arc<super::update::Updates>>,
     display: PresentationPreferences,
 ) -> Result<(), &'static str> {
+    let _access = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
     store
         .set_presentation(display)
         .map_err(|_| "PREFERENCES_STORAGE")
@@ -447,7 +450,7 @@ pub(crate) async fn change_storage_directory(
     let handle = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let updates = handle.state::<Arc<super::update::Updates>>();
-        let _guard = updates.operation.enter().ok_or("STORAGE_BUSY")?;
+        let relocation = updates.operation.begin_relocation().ok_or("STORAGE_BUSY")?;
         if updates.installing.load(Ordering::Acquire) {
             return Err("STORAGE_BUSY");
         }
@@ -471,12 +474,14 @@ pub(crate) async fn change_storage_directory(
         {
             return Ok(false);
         }
-        core.change_storage_directory(&defaults, &identity, &expected_revision, plan, cfg!(debug_assertions))
-            .map(|()| true)
-            .map_err(ChangeError::code)
+        let result = core.change_storage_directory(&defaults, &identity, &expected_revision, plan, cfg!(debug_assertions));
+        if matches!(result, Ok(()) | Err(ChangeError::RecoveryRequired)) {
+            relocation.require_restart();
+        }
+        result.map(|()| true).map_err(ChangeError::code)
     })
     .await
-    .map_err(|_| "STORAGE_RECOVERY_REQUIRED")?;
+    .unwrap_or(Err("STORAGE_RECOVERY_REQUIRED"));
     if outcome == Ok(true) || outcome == Err("STORAGE_RECOVERY_REQUIRED") {
         if outcome.is_err() {
             app.dialog()

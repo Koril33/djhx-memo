@@ -23,7 +23,8 @@
     retired_sources: number;
   }
 
-  type Change = 'move_data' | 'open_data' | 'new_data' | 'move_config' | 'move_state' | 'move_cache';
+  type Change =
+    'move_data' | 'open_data' | 'new_data' | 'move_config' | 'move_state' | 'move_cache';
 
   const labels: Record<string, [string, string]> = {
     title: ['Storage overview', '存储总览'],
@@ -67,18 +68,39 @@
     move_state: ['Move device state', '迁移设备状态目录'],
     move_cache: ['Change cache folder', '修改缓存目录'],
     inspect: ['Inspect local registry', '检查本机登记'],
-    storageUnavailable: ['Storage locations are unavailable. Inspect the registry before making changes.', '无法读取存储定位。请先检查本机登记。'],
+    storageUnavailable: [
+      'Storage locations are unavailable. Inspect the registry before making changes.',
+      '无法读取存储定位。请先检查本机登记。',
+    ],
     untrusted: [
       'This directory is unregistered or retired. Use backup and restore to recover a separate copy.',
       '此目录未登记或已退役。请通过备份恢复访问独立副本。',
     ],
-    expired: ['The confirmation expired. Select the directory again.', '确认已过期，请重新选择目录。'],
-    changed: ['The location selection changed. Refresh and select the directory again.', '位置选择已变化，请刷新后重新选择。'],
-    unsafe: ['Select a local directory on a supported filesystem, outside the app’s existing roots.', '请选择现有应用目录之外、位于受支持本机文件系统上的目录。'],
-    targetExists: ['The destination already exists. Choose a new folder.', '目标已存在，请重新选择。'],
+    expired: [
+      'The confirmation expired. Select the directory again.',
+      '确认已过期，请重新选择目录。',
+    ],
+    changed: [
+      'The location selection changed. Refresh and select the directory again.',
+      '位置选择已变化，请刷新后重新选择。',
+    ],
+    unsafe: [
+      'Select a local directory on a supported filesystem, outside the app’s existing roots.',
+      '请选择现有应用目录之外、位于受支持本机文件系统上的目录。',
+    ],
+    targetExists: [
+      'The destination already exists. Choose a new folder.',
+      '目标已存在，请重新选择。',
+    ],
     full: ['The destination has insufficient free space.', '目标位置的可用空间不足。'],
-    busy: ['Storage is busy. Try again after the current operation finishes.', '存储正忙，请在当前操作完成后重试。'],
-    recovery: ['The location needs recovery. Preserve both folders.', '目录切换需要恢复，请保全两侧目录。'],
+    busy: [
+      'Storage is busy. Try again after the current operation finishes.',
+      '存储正忙，请在当前操作完成后重试。',
+    ],
+    recovery: [
+      'The location needs recovery. Preserve both folders.',
+      '目录切换需要恢复，请保全两侧目录。',
+    ],
     failure: ['The storage operation could not finish.', '存储操作未完成。'],
   };
 
@@ -101,7 +123,8 @@
   let feedback = '';
   let error = false;
   $: chinese = language.startsWith('zh');
-  const translator = (translated: boolean) => (key: string) => labels[key]?.[translated ? 1 : 0] ?? key;
+  const translator = (translated: boolean) => (key: string) =>
+    labels[key]?.[translated ? 1 : 0] ?? key;
   $: t = translator(chinese);
 
   async function run(action: () => Promise<void>): Promise<void> {
@@ -136,8 +159,15 @@
 
   function formattedBytes(value: number): string {
     const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-    const index = value > 0 ? Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1) : 0;
-    return new Intl.NumberFormat(chinese ? 'zh-CN' : 'en', { maximumFractionDigits: 1 }).format(value / (1024 ** index)) + ' ' + units[index];
+    const index =
+      value > 0 ? Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1) : 0;
+    return (
+      new Intl.NumberFormat(chinese ? 'zh-CN' : 'en', { maximumFractionDigits: 1 }).format(
+        value / 1024 ** index,
+      ) +
+      ' ' +
+      units[index]
+    );
   }
 
   onMount(() => void refresh());
@@ -163,14 +193,22 @@
               · {row.bytes === null ? t('unavailable') : formattedBytes(row.bytes)}
             </span>
             <div class="storage-actions">
-              <button disabled={busy || !row.readable} on:click={() => void run(async () => {
-                await native('open_storage_directory', { category: row.category });
-              })}>{t('open')}</button>
-              <button disabled={busy} on:click={() => void run(async () => {
-                if (!row.path) return;
-                await navigator.clipboard.writeText(row.path);
-                feedback = 'copied';
-              })}>{t('copy')}</button>
+              <button
+                disabled={busy || !row.readable}
+                on:click={() =>
+                  void run(async () => {
+                    await native('open_storage_directory', { category: row.category });
+                  })}>{t('open')}</button
+              >
+              <button
+                disabled={busy}
+                on:click={() =>
+                  void run(async () => {
+                    if (!row.path) return;
+                    await navigator.clipboard.writeText(row.path);
+                    feedback = 'copied';
+                  })}>{t('copy')}</button
+              >
             </div>
           {/if}
         </li>
@@ -193,11 +231,24 @@
       </details>
     {/if}
     <div class="storage-actions">
-      <button disabled={busy} on:click={() => void run(async () => {
-        if (await native<boolean>('export_storage_manifest', { includePaths })) feedback = 'reportSaved';
-      })}>{t('report')}</button>
-      <label><input type="checkbox" bind:checked={includePaths} disabled={busy} /> {t('paths')}</label>
-      <button disabled={busy} on:click={() => void run(async () => { await native('inspect_native_storage'); })}>
+      <button
+        disabled={busy}
+        on:click={() =>
+          void run(async () => {
+            if (await native<boolean>('export_storage_manifest', { includePaths }))
+              feedback = 'reportSaved';
+          })}>{t('report')}</button
+      >
+      <label
+        ><input type="checkbox" bind:checked={includePaths} disabled={busy} /> {t('paths')}</label
+      >
+      <button
+        disabled={busy}
+        on:click={() =>
+          void run(async () => {
+            await native('inspect_native_storage');
+          })}
+      >
         {t('inspect')}
       </button>
     </div>
@@ -206,13 +257,47 @@
 </section>
 
 <style>
-  .storage { display: grid; gap: 0.75rem; }
-  .storage-heading, .storage-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
-  .storage-heading { justify-content: space-between; }
-  h3 { margin: 0; }
-  .storage-list { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
-  li { display: grid; gap: 0.25rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; }
-  li span { font-size: 0.85rem; }
-  code { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-  button { border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); padding: 0.3rem 0.5rem; }
+  .storage {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .storage-heading,
+  .storage-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .storage-heading {
+    justify-content: space-between;
+  }
+  h3 {
+    margin: 0;
+  }
+  .storage-list {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.75rem;
+  }
+  li span {
+    font-size: 0.85rem;
+  }
+  code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  button {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 6px);
+    padding: 0.3rem 0.5rem;
+  }
 </style>

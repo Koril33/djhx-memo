@@ -42,7 +42,9 @@
     changeDirectory = !job;
     intervalHours = job?.interval_hours ?? 24;
     retainSuccessful = job?.retain_successful ?? 7;
-    capacityMiB = job?.capacity_bytes ? Number(BigInt(job.capacity_bytes) / BigInt(MiB)) : undefined;
+    capacityMiB = job?.capacity_bytes
+      ? Number(BigInt(job.capacity_bytes) / BigInt(MiB))
+      : undefined;
     editing = true;
     failure = '';
   }
@@ -87,7 +89,15 @@
   }
 
   async function remove(job: Job): Promise<void> {
-    if (working || !window.confirm(zh ? '停止这个备份计划？现有归档会保留。' : 'Remove this schedule and keep its existing archives?')) return;
+    if (
+      working ||
+      !window.confirm(
+        zh
+          ? '停止这个备份计划？现有归档会保留。'
+          : 'Remove this schedule and keep its existing archives?',
+      )
+    )
+      return;
     working = true;
     failure = '';
     try {
@@ -103,13 +113,20 @@
 
   function errorMessage(code: string): string {
     if (code.includes('BUSY')) return zh ? '存储任务正在运行。' : 'A storage operation is running.';
-    if (code.includes('SECRET')) return zh ? '请重新提供备份口令。' : 'Enter the backup passphrase again.';
+    if (code.includes('SECRET'))
+      return zh ? '请重新提供备份口令。' : 'Enter the backup passphrase again.';
     if (code.includes('PERMISSION') || code.includes('TARGET'))
-      return zh ? '目标或系统凭据服务不可用。' : 'The destination or system credential service is unavailable.';
+      return zh
+        ? '目标或系统凭据服务不可用。'
+        : 'The destination or system credential service is unavailable.';
     if (code.includes('SPACE') || code.includes('LIMIT'))
-      return zh ? '空间不足或达到了设定上限。' : 'Available space or a configured limit was reached.';
+      return zh
+        ? '空间不足或达到了设定上限。'
+        : 'Available space or a configured limit was reached.';
     if (code.includes('UNKNOWN'))
-      return zh ? '上一次输出待核验，已暂停新备份。' : 'The previous output needs verification before new backups can start.';
+      return zh
+        ? '上一次输出待核验，已暂停新备份。'
+        : 'The previous output needs verification before new backups can start.';
     return zh ? '定期备份操作失败。' : 'The scheduled backup operation failed.';
   }
 
@@ -125,7 +142,9 @@
 <section class="backup-schedule" aria-label={zh ? '定期备份' : 'Scheduled backups'}>
   <h3>{zh ? '定期备份' : 'Scheduled backups'}</h3>
   <p class="help-text">
-    {zh ? '应用运行时检查是否到期。当前版本保留所有已验证归档。' : 'The app checks the schedule while running. Verified archives are retained.'}
+    {zh
+      ? '应用运行时检查是否到期。当前版本保留所有已验证归档。'
+      : 'The app checks the schedule while running. Verified archives are retained.'}
   </p>
   {#if failure}<p class="inline-error" role="alert">{errorMessage(failure)}</p>{/if}
   {#each status?.jobs ?? [] as job (job.task_id)}
@@ -133,8 +152,16 @@
       <strong>{job.target.path}</strong>
       <span>
         {job.dataset_id !== status?.dataset_id
-          ? (zh ? '等待激活此数据集' : 'Waiting for this dataset')
-          : job.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '已关闭' : 'Disabled')}
+          ? zh
+            ? '等待激活此数据集'
+            : 'Waiting for this dataset'
+          : job.enabled
+            ? zh
+              ? '已启用'
+              : 'Enabled'
+            : zh
+              ? '已关闭'
+              : 'Disabled'}
       </span>
       <span>{zh ? '上次成功' : 'Last success'} · {stamp(job.last_success_at)}</span>
       <span>{zh ? '下次到期' : 'Next due'} · {stamp(job.next_due_at)}</span>
@@ -153,10 +180,22 @@
   {/each}
   {#if editing}
     <form on:submit|preventDefault={() => void save()}>
-      <label><input type="checkbox" bind:checked={enabled} />{zh ? '启用定期备份' : 'Enable this schedule'}</label>
-      <label><input type="checkbox" bind:checked={encrypted} />{zh ? '使用 age 口令加密' : 'Encrypt with an age passphrase'}</label>
+      <label
+        ><input type="checkbox" bind:checked={enabled} />{zh
+          ? '启用定期备份'
+          : 'Enable this schedule'}</label
+      >
+      <label
+        ><input type="checkbox" bind:checked={encrypted} />{zh
+          ? '使用 age 口令加密'
+          : 'Encrypt with an age passphrase'}</label
+      >
       {#if selected}
-        <label><input type="checkbox" bind:checked={changeDirectory} />{zh ? '重新选择目标目录' : 'Choose another destination folder'}</label>
+        <label
+          ><input type="checkbox" bind:checked={changeDirectory} />{zh
+            ? '重新选择目标目录'
+            : 'Choose another destination folder'}</label
+        >
       {/if}
       <label>
         {zh ? '间隔（小时）' : 'Interval (hours)'}
@@ -172,9 +211,20 @@
       </label>
       <div class="schedule-actions">
         <button type="submit" class="primary-button" disabled={working}>
-          {changeDirectory ? (zh ? '选择目录并保存' : 'Choose folder and save') : (zh ? '保存计划' : 'Save schedule')}
+          {changeDirectory
+            ? zh
+              ? '选择目录并保存'
+              : 'Choose folder and save'
+            : zh
+              ? '保存计划'
+              : 'Save schedule'}
         </button>
-        <button type="button" class="secondary-button" disabled={working} on:click={() => (editing = false)}>
+        <button
+          type="button"
+          class="secondary-button"
+          disabled={working}
+          on:click={() => (editing = false)}
+        >
           {zh ? '取消编辑' : 'Cancel'}
         </button>
       </div>

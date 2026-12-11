@@ -29,20 +29,21 @@ impl MemoApp {
     ) -> Result<BackupManifest> {
         check_cancel(canceled)?;
         let parent = destination.parent().ok_or(BackupError::Path)?;
+        let filename = destination.file_name().ok_or(BackupError::Path)?;
         if !destination.is_absolute()
             || destination
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
-            || destination.file_name().is_none()
         {
             return Err(BackupError::Path);
         }
-        // Never place a new backup in an active dataset or the transaction area.
+        // Native settings validate the external target. Internal output may use private staging.
         let parent = parent.canonicalize()?;
         if parent.starts_with(&self.inner.root.canonicalize()?) {
             return Err(BackupError::Path);
         }
-        if fs::symlink_metadata(destination).is_ok() {
+        let destination = parent.join(filename);
+        if fs::symlink_metadata(&destination).is_ok() {
             return Err(BackupError::Exists);
         }
         ensure_space(staging_root, 0)?;

@@ -1,7 +1,14 @@
-use super::{Backend, storage::BootstrapPaths};
+use super::{
+    Backend,
+    storage::{BootstrapPaths, trusted},
+    update::Updates,
+};
 use djhx_memo_core::{
-    BackupCancellation, NativePreferences, RestoreDestination, StoragePaths, backup::BackupError,
-    private_directory, storage_locations::locations_revision, verify_native_backup,
+    BackupCancellation, NativePreferences, RestoreDestination, StoragePaths,
+    backup::BackupError,
+    private_directory,
+    storage_locations::{external_backup_directory, locations_revision},
+    verify_native_backup,
 };
 use serde::Deserialize;
 use std::{
@@ -34,7 +41,7 @@ impl Drop for Running {
 
 #[tauri::command]
 pub(crate) fn cancel_dataset_backup(window: WebviewWindow) -> Result<bool, &'static str> {
-    if window.label() != "main" {
+    if !trusted(&window) {
         return Err("STORAGE_PATH_UNSAFE");
     }
     let running = RUNNING.lock().map_err(|_| "STORAGE_BUSY")?;
@@ -80,7 +87,7 @@ pub(crate) async fn write_dataset_backup(
     window: WebviewWindow,
     options: BackupSelection,
 ) -> Reply<String> {
-    if window.label() != "main" {
+    if !trusted(&window) {
         return Err("STORAGE_PATH_UNSAFE");
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -99,12 +106,22 @@ pub(crate) async fn write_dataset_backup(
         else {
             return Ok(None);
         };
-        let destination = target
-            .into_path()
-            .map_err(|_| "STORAGE_PATH_UNSAFE")?
-            .into_os_string()
-            .into_string()
-            .map_err(|_| "STORAGE_PATH_UNSAFE")?;
+        let updates = window.state::<Arc<Updates>>();
+        let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
+        let destination = target.into_path().map_err(|_| "STORAGE_PATH_UNSAFE")?;
+        let name = destination.file_name().ok_or("STORAGE_PATH_UNSAFE")?;
+        let parent = destination.parent().ok_or("STORAGE_PATH_UNSAFE")?;
+        let defaults = window.state::<BootstrapPaths>();
+        let destination = external_backup_directory(
+            &defaults.0,
+            &window.app_handle().config().identifier,
+            parent,
+        )
+        .map_err(|_| "STORAGE_PATH_UNSAFE")?
+        .join(name)
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "STORAGE_PATH_UNSAFE")?;
         let passphrase = if options.encrypted {
             let Some(value) = password::prompt(&window, choose_language(&window), true)? else {
                 return Ok(None);
@@ -147,7 +164,7 @@ pub(crate) async fn check_dataset_backup(
     window: WebviewWindow,
     options: RestoreSelection,
 ) -> Reply<String> {
-    if window.label() != "main" {
+    if !trusted(&window) {
         return Err("STORAGE_PATH_UNSAFE");
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -197,6 +214,8 @@ pub(crate) async fn check_dataset_backup(
         if !confirm(&window, &summary) {
             return Ok(None);
         }
+        let updates = app.state::<Arc<Updates>>();
+        let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         let preferences = if options.preferences {
             verified.preferences_document().map_err(BackupError::code)?
         } else {
@@ -213,7 +232,7 @@ pub(crate) async fn check_dataset_backup(
             cancel,
         );
         let import_failed = restored.is_ok() && preferences.is_some_and(|bytes| {
-            app.state::<Arc<super::update::Updates>>().service.import_preferences(bytes).is_err()
+            updates.service.import_preferences(bytes).is_err()
         });
         if import_failed {
             let message = if chinese {

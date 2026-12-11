@@ -777,7 +777,7 @@ fn same_directory(path: &str, target: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|resolved| resolved == target)
 }
 
-fn guard_target(defaults: &StoragePaths, locations: &Locations, target: &Path) -> io::Result<()> {
+fn registered_roots(defaults: &StoragePaths, locations: &Locations) -> io::Result<Vec<PathBuf>> {
     let bootstrap = defaults.bootstrap().canonicalize()?;
     let mut roots = vec![bootstrap];
     for location in [
@@ -799,6 +799,37 @@ fn guard_target(defaults: &StoragePaths, locations: &Locations, target: &Path) -
             );
         }
     }
+    Ok(roots)
+}
+
+/// Returns the canonical destination directory after checking that backup
+/// output will be outside every live or retired root and the fixed bootstrap.
+/// An unavailable or invalid bootstrap fails closed before granting access.
+pub fn external_backup_directory(
+    defaults: &StoragePaths,
+    application_id: &str,
+    directory: &Path,
+) -> io::Result<PathBuf> {
+    let context = defaults.read_context(application_id)?;
+    let locations = defaults.read_locations(&context)?;
+    let resolved = directory.canonicalize()?;
+    let mut protected = registered_roots(defaults, &locations)?;
+    for root in [
+        &defaults.data,
+        &defaults.config,
+        &defaults.state,
+        &defaults.cache,
+    ] {
+        protected.push(fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root)));
+    }
+    if !resolved.is_dir() || protected.iter().any(|root| resolved.starts_with(root)) {
+        return Err(invalid());
+    }
+    Ok(resolved)
+}
+
+fn guard_target(defaults: &StoragePaths, locations: &Locations, target: &Path) -> io::Result<()> {
+    let roots = registered_roots(defaults, locations)?;
     let resolved = match fs::canonicalize(target) {
         Ok(path) => path,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -1084,6 +1115,17 @@ mod tests {
         assert_eq!(entry.location_generation, "2");
         assert_eq!(entry.active_location.value(), destination.to_str().unwrap());
         assert!(entry.retired_locations == vec![original.data.clone()]);
+        for protected in [
+            paths.bootstrap(),
+            PathBuf::from(&paths.data),
+            destination.clone(),
+        ] {
+            assert!(external_backup_directory(&paths, APPLICATION_ID, &protected).is_err());
+        }
+        assert_eq!(
+            external_backup_directory(&paths, APPLICATION_ID, temp.path()).unwrap(),
+            temp.path().canonicalize().unwrap()
+        );
         let old: crate::dataset::Storage =
             read_json(&Path::new(&paths.data).join("storage.json")).unwrap();
         assert_eq!(old.lifecycle, "retired");
@@ -1159,6 +1201,7 @@ mod tests {
         let restored = opened(&paths);
         assert_eq!(restored.inner.dataset.id(), original);
         assert_eq!(restored.inner.dataset.local_id, original_local);
+        assert!(external_backup_directory(&paths, APPLICATION_ID, &target).is_err());
     }
 
     #[test]

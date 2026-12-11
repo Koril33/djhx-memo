@@ -178,7 +178,12 @@
     try {
       const result = await runSourceChange(
         () => native('update_invoke', { action: 'cancel' }),
-        () => native<string>('update_invoke', { action: 'source', downloadSource: source, customBaseUrl }),
+        () =>
+          native<string>('update_invoke', {
+            action: 'source',
+            downloadSource: source,
+            customBaseUrl,
+          }),
       );
       if (result !== undefined) status = JSON.parse(result);
     } catch {
@@ -253,17 +258,29 @@
         {zh ? '本包下载来源：' : 'This package was downloaded from: '}{status.downloaded_from ===
         'memo'
           ? 'memo.djhx.site'
-          : status.downloaded_from === 'github' ? 'GitHub' : status.custom_base_url}
+          : status.downloaded_from === 'github'
+            ? 'GitHub'
+            : status.custom_base_url}
       </p>{/if}
     {#if !managed || status?.browser_mirror_supported}
       {#if mirrorOpen}
         <form on:submit|preventDefault={() => changeSource('custom', mirrorBase.trim())}>
           <label class="update-preference">
             <span>{zh ? 'HTTPS 镜像基址' : 'HTTPS mirror base URL'}</span>
-            <input type="url" maxlength="2048" placeholder="https://mirror.example/releases/" bind:value={mirrorBase} required />
+            <input
+              type="url"
+              maxlength="2048"
+              placeholder="https://mirror.example/releases/"
+              bind:value={mirrorBase}
+              required
+            />
           </label>
-          <button class="text-button" type="submit" disabled={busy}>{zh ? '保存镜像' : 'Save mirror'}</button>
-          <button class="text-button" type="button" on:click={() => (mirrorOpen = false)}>{zh ? '收起' : 'Close'}</button>
+          <button class="text-button" type="submit" disabled={busy}
+            >{zh ? '保存镜像' : 'Save mirror'}</button
+          >
+          <button class="text-button" type="button" on:click={() => (mirrorOpen = false)}
+            >{zh ? '收起' : 'Close'}</button
+          >
         </form>
       {:else}
         <button
@@ -272,8 +289,8 @@
           on:click={() => {
             mirrorBase = status?.custom_base_url ?? '';
             mirrorOpen = true;
-          }}
-        >{zh ? '设置 HTTPS 下载镜像' : 'Set HTTPS download mirror'}</button>
+          }}>{zh ? '设置 HTTPS 下载镜像' : 'Set HTTPS download mirror'}</button
+        >
       {/if}
     {/if}
     {#if status?.source_error}<p class="update-error" role="alert">
@@ -286,9 +303,19 @@
   {#if status}
     <div class="update-card update-locations">
       <p>{zh ? '签名目录' : 'Signed catalog'} · {status.catalog_url ?? '—'}</p>
-      <p class="update-muted">{status.catalog_verified ? (zh ? '目录已核验' : 'Catalog verified') : (zh ? '目录尚未核验' : 'Catalog not verified')}</p>
+      <p class="update-muted">
+        {status.catalog_verified
+          ? zh
+            ? '目录已核验'
+            : 'Catalog verified'
+          : zh
+            ? '目录尚未核验'
+            : 'Catalog not verified'}
+      </p>
       <p>{zh ? '所选包地址' : 'Selected package URL'} · {status.selected_package_url ?? '—'}</p>
-      {#if status.observed_package_url}<p>{zh ? '实际下载地址' : 'Observed download URL'} · {status.observed_package_url}</p>{/if}
+      {#if status.observed_package_url}<p>
+          {zh ? '实际下载地址' : 'Observed download URL'} · {status.observed_package_url}
+        </p>{/if}
       {#if !managed}
         {#if status.package_verified}
           <button class="text-button" disabled={busy} on:click={exportPackage}>
@@ -300,7 +327,15 @@
         <button class="text-button" disabled={busy} on:click={() => action('clear_cache')}>
           {zh ? '清理安装包缓存' : 'Clear package cache'}
         </button>
-        <p class="update-muted">{status.package_verified ? (zh ? '安装包已核验' : 'Package verified') : (zh ? '安装包尚未核验' : 'Package not verified')}</p>
+        <p class="update-muted">
+          {status.package_verified
+            ? zh
+              ? '安装包已核验'
+              : 'Package verified'
+            : zh
+              ? '安装包尚未核验'
+              : 'Package not verified'}
+        </p>
       {/if}
     </div>
   {/if}
@@ -331,7 +366,9 @@
             ? '此架构暂无 DEB，请查看下载页。'
             : 'No DEB is available for this architecture. Visit the download page.'}
         </p>{/if}
-      <button class="primary-button" on:click={() => action('download_page')}
+      <button
+        class="primary-button"
+        on:click={() => action('download_page')}
         disabled={!!status && !status.selected_package_url}
         >{zh ? '下载最新 DEB（在浏览器中打开）' : 'Download latest DEB (opens browser)'}</button
       >

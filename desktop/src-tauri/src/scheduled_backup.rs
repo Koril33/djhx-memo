@@ -1,9 +1,10 @@
 //! Desktop task controls and scheduler using independently held native grants.
 
-use crate::{Backend, storage::BootstrapPaths, storage_backup::password};
+use crate::{Backend, storage::BootstrapPaths, storage_backup::password, update::Updates};
 use djhx_memo_core::{
     BackupCancellation, NativeBackupSchedule, NativeScheduledDirectory, ScheduledAuthority,
     StoragePaths, backup_jobs::native_directory_identity, private_directory,
+    storage_locations::external_backup_directory,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,25 +100,10 @@ fn scope(schedule: &NativeBackupSchedule, task_id: &str) -> Result<(String, Stri
 }
 
 fn authorized_path(window: &WebviewWindow, path: &Path) -> Result<DirectoryGrant> {
-    let path = path
-        .canonicalize()
-        .map_err(|_| "STORAGE_TARGET_UNAVAILABLE")?;
-    let effective = window.state::<StoragePaths>();
     let defaults = window.state::<BootstrapPaths>();
-    for root in [
-        &effective.data,
-        &effective.config,
-        &effective.state,
-        &effective.cache,
-        &defaults.0.state,
-    ] {
-        let protected = Path::new(root)
-            .canonicalize()
+    let path =
+        external_backup_directory(&defaults.0, &window.app_handle().config().identifier, path)
             .map_err(|_| "STORAGE_PATH_UNSAFE")?;
-        if path.starts_with(&protected) {
-            return Err("STORAGE_PATH_UNSAFE");
-        }
-    }
     let identity = native_directory_identity(&path).map_err(|error| error.code())?;
     let path = path
         .into_os_string()
@@ -180,6 +166,8 @@ fn choose(window: &WebviewWindow) -> Result<Option<DirectoryGrant>> {
 
 fn set(window: &WebviewWindow, options: Settings) -> Result<bool> {
     let _operation = OPERATION.try_lock().map_err(|_| "STORAGE_BUSY")?;
+    let updates = window.state::<Arc<Updates>>();
+    let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
     let schedule = open(window)?;
     if !(1..=720).contains(&options.interval_hours)
         || !(1..=365).contains(&options.retain_successful)
@@ -325,6 +313,8 @@ fn next(schedule: &NativeBackupSchedule) -> Result<Option<(String, Value)>> {
 
 fn execute(window: &WebviewWindow) -> Result<Option<String>> {
     let _operation = OPERATION.try_lock().map_err(|_| "STORAGE_BUSY")?;
+    let updates = window.state::<Arc<Updates>>();
+    let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
     let schedule = open(window)?;
     let Some((id, job)) = next(&schedule)? else {
         return Ok(None);
@@ -426,6 +416,8 @@ pub(crate) async fn configure_backup_schedule(
 pub(crate) async fn delete_backup_schedule(window: WebviewWindow, task_id: String) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = OPERATION.try_lock().map_err(|_| "STORAGE_BUSY")?;
+        let updates = window.state::<Arc<Updates>>();
+        let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         if !valid_uuid(&task_id) {
             return Err("STORAGE_FORMAT_INVALID");
         }

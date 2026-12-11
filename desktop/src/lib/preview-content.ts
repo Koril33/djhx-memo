@@ -47,7 +47,9 @@ export function previewContent(article: HTMLElement, initial: PreviewContent) {
           changed.structure.replace(attachmentUrl, ' data-renewed-grant');
       if (sameDocument && (analyzed.structure === changed.structure || grantRenewal)) {
         const template = article.ownerDocument.createElement('template');
-        for (const button of article.querySelectorAll<HTMLButtonElement>('button[data-task-line]')) {
+        for (const button of article.querySelectorAll<HTMLButtonElement>(
+          'button[data-task-line]',
+        )) {
           const line = button.dataset.taskLine!;
           const html = changed.controls.get(line);
           if (!html || html === analyzed.controls.get(line)) continue;
@@ -58,7 +60,8 @@ export function previewContent(article: HTMLElement, initial: PreviewContent) {
             const value = rendered.getAttribute(attribute)!;
             if (button.getAttribute(attribute) !== value) button.setAttribute(attribute, value);
           }
-          if (rendered.innerHTML !== button.innerHTML) button.replaceChildren(...rendered.childNodes);
+          if (rendered.innerHTML !== button.innerHTML)
+            button.replaceChildren(...rendered.childNodes);
         }
         if (grantRenewal && analyzed.structure !== changed.structure) {
           const urls = [...changed.structure.matchAll(attachmentUrl)];
@@ -79,8 +82,9 @@ export function previewContent(article: HTMLElement, initial: PreviewContent) {
         images.update(next.markup, true);
         if (sameDocument && scroll && top !== undefined) scroll.scrollTop = top;
         if (focusedTask) {
-          const replacement = [...article.querySelectorAll<HTMLButtonElement>('button[data-task-line]')]
-            .find((button) => button.dataset.taskLine === focusedTask);
+          const replacement = [
+            ...article.querySelectorAll<HTMLButtonElement>('button[data-task-line]'),
+          ].find((button) => button.dataset.taskLine === focusedTask);
           replacement?.focus({ preventScroll: true });
         }
       }

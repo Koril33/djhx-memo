@@ -65,7 +65,9 @@ describe('restricted Markdown preview', () => {
   it('keeps task-only updates structurally identical including sibling code blocks', () => {
     const source = '~~~md\n- [ ] code\n~~~\n\n- [ ] **label**\n- [x] sibling';
     const before = taskMarkup(renderMarkdown(source, true, 'before'));
-    const after = taskMarkup(renderMarkdown(source.replace('- [ ] **label', '- [x] **label'), true, 'after'));
+    const after = taskMarkup(
+      renderMarkdown(source.replace('- [ ] **label', '- [x] **label'), true, 'after'),
+    );
     expect([...before.controls.keys()]).toEqual(['4', '5']);
     expect(after.structure).toBe(before.structure);
     expect(after.controls.get('4')).toContain('aria-checked="true"');

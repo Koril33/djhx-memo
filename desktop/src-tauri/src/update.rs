@@ -4,7 +4,7 @@ use serde_json::Value;
 use serde_json::json;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tauri::{Manager, State};
 
@@ -14,30 +14,77 @@ pub(crate) struct Updates {
     pub operation: OperationGate,
 }
 
-/// One gate covers both the scheduler and UI; a phase is not a command receipt.
+const UPDATE_OPERATION: usize = 1;
+const RELOCATION: usize = 2;
+const RESTART_REQUIRED: usize = 4;
+// Multiples of this value count callers that can coexist with an update transfer.
+const ROOT_ACCESS: usize = 8;
+
 #[derive(Default)]
-pub(crate) struct OperationGate(AtomicBool);
-pub(crate) struct OperationGuard<'a>(&'a AtomicBool);
+pub(crate) struct OperationGate(AtomicUsize);
+pub(crate) struct OperationGuard<'a> {
+    state: &'a AtomicUsize,
+    lease: usize,
+}
 impl OperationGate {
     pub fn enter(&self) -> Option<OperationGuard<'_>> {
+        self.acquire(
+            UPDATE_OPERATION,
+            UPDATE_OPERATION | RELOCATION | RESTART_REQUIRED,
+        )
+    }
+
+    /// Protects a preference or cache operation without blocking source changes
+    /// that must cancel and wait for an ongoing update transfer.
+    pub(crate) fn use_roots(&self) -> Option<OperationGuard<'_>> {
+        self.acquire(ROOT_ACCESS, RELOCATION | RESTART_REQUIRED)
+    }
+
+    pub(crate) fn begin_relocation(&self) -> Option<OperationGuard<'_>> {
+        self.acquire(RELOCATION, usize::MAX)
+    }
+
+    fn acquire(&self, lease: usize, blocked: usize) -> Option<OperationGuard<'_>> {
         self.0
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                if state & blocked != 0 {
+                    None
+                } else {
+                    state.checked_add(lease)
+                }
+            })
             .ok()
-            .map(|_| OperationGuard(&self.0))
+            .map(|_| OperationGuard {
+                state: &self.0,
+                lease,
+            })
+    }
+
+    fn is_busy(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+}
+impl OperationGuard<'_> {
+    /// A committed or uncertain relocation leaves this process attached to stale roots.
+    pub(crate) fn require_restart(&self) {
+        debug_assert_eq!(self.lease, RELOCATION);
+        self.state.fetch_or(RESTART_REQUIRED, Ordering::Release);
     }
 }
 impl Drop for OperationGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        if self.lease == RELOCATION && std::thread::panicking() {
+            self.require_restart();
+        }
+        self.state.fetch_sub(self.lease, Ordering::Release);
     }
 }
 impl Updates {
     pub fn snapshot(&self) -> String {
         let mut snapshot: Value = serde_json::from_str(&self.service.snapshot())
             .unwrap_or_else(|_| serde_json::json!({"phase":"failed","error":"UPDATE_STORAGE"}));
-        snapshot["operation_pending"] = (self.operation.0.load(Ordering::Acquire)
-            || self.installing.load(Ordering::Acquire))
-        .into();
+        snapshot["operation_pending"] =
+            (self.operation.is_busy() || self.installing.load(Ordering::Acquire)).into();
         snapshot.to_string()
     }
 }
@@ -114,8 +161,19 @@ pub(crate) async fn update_invoke(
             state.service.cancel();
             return state.snapshot();
         }
+        let root_access = if matches!(action.as_str(), "clear_cache" | "source") {
+            let Some(access) = state.operation.use_roots() else {
+                let mut value: Value = serde_json::from_str(&state.snapshot()).unwrap_or_default();
+                value["error"] = "UPDATE_BUSY".into();
+                return value.to_string();
+            };
+            Some(access)
+        } else {
+            None
+        };
         if action == "clear_cache" {
             let status = state.service.clear_package_cache();
+            drop(root_access);
             if status != "OK" {
                 let mut value: Value = serde_json::from_str(&state.snapshot()).unwrap_or_default();
                 value["error"] = Value::String(status);
@@ -383,15 +441,48 @@ mod operation_tests {
             finished.recv().unwrap();
         });
         receiving.recv().unwrap();
-        assert!(gate.0.load(Ordering::Acquire));
+        assert!(gate.is_busy());
         assert!(
             gate.enter().is_none(),
             "manual commands cannot overtake a scheduler task"
         );
         finish.send(()).unwrap();
         worker.join().unwrap();
-        assert!(!gate.0.load(Ordering::Acquire));
+        assert!(!gate.is_busy());
         assert!(gate.enter().is_some());
+    }
+
+    #[test]
+    fn source_changes_can_cancel_transfers_but_keep_relocation_out() {
+        let gate = OperationGate::default();
+        let transfer = gate.enter().unwrap();
+        let source_change = gate
+            .use_roots()
+            .expect("source changes can cancel a transfer");
+        let presentation = gate.use_roots().unwrap();
+        assert!(gate.begin_relocation().is_none());
+        drop(transfer);
+        assert!(gate.begin_relocation().is_none());
+        drop(source_change);
+        assert!(gate.begin_relocation().is_none());
+        drop(presentation);
+        assert!(gate.begin_relocation().is_some());
+    }
+
+    #[test]
+    fn relocation_blocks_writes_until_cancel_or_process_restart() {
+        let gate = OperationGate::default();
+        let relocation = gate.begin_relocation().unwrap();
+        assert!(gate.use_roots().is_none());
+        assert!(gate.enter().is_none());
+        drop(relocation);
+        assert!(gate.use_roots().is_some());
+        let relocation = gate.begin_relocation().unwrap();
+        relocation.require_restart();
+        drop(relocation);
+        assert!(gate.use_roots().is_none());
+        assert!(gate.enter().is_none());
+        assert!(gate.begin_relocation().is_none());
     }
 
     #[test]

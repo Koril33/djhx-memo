@@ -845,8 +845,8 @@ export const messages = {
   },
   copySpaceHelp: {
     'zh-CN':
-      '复制到当前账号时生成新笔记 ID，来源始终保留。相同保存代次重复操作不会产生重复副本；后续编辑的来源不会自动联动。',
-    en: 'Copying to this account creates new note IDs and keeps the originals. Repeating the same saved generation creates no duplicates. Later edits to the source are independent.',
+      '复制会生成新的笔记 ID，保留原笔记，并在同步时将副本上传到下方账号。重复复制同一保存代次不会生成重复笔记。以后对原笔记的修改不会影响副本。',
+    en: 'Copying creates new note IDs and keeps the originals. Sync uploads the copies to the account shown below. Copying the same saved revision again creates no duplicates. Later edits to the originals leave the copies unchanged.',
   },
   sourceSpace: {
     'zh-CN': '来源空间',
@@ -857,8 +857,8 @@ export const messages = {
     en: 'Target: {name} · {server}',
   },
   copyToAccount: {
-    'zh-CN': '明确复制到此账号',
-    en: 'Copy to this account',
+    'zh-CN': '复制并同步到此账号',
+    en: 'Copy and sync to this account',
   },
   noteCountSuffix: {
     'zh-CN': '（{count} 条）',
