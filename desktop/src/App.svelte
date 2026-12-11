@@ -14,7 +14,8 @@
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
   import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
-  import { attachmentViewport, type ImageNode } from './lib/attachment-preview';
+  import type { ImageNode } from './lib/attachment-preview';
+  import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
   import { NoteNavigation } from './lib/note-navigation';
   import { renderMarkdown } from './lib/markdown';
@@ -22,7 +23,7 @@
   import { locateHeadings, type Heading } from './lib/headings';
   import type { CodeHighlights } from './lib/code-highlights';
   import { isLargeNote } from './lib/note-size';
-  import { PreviewState, taskSnapshotMatches } from './lib/preview-state';
+  import { PreviewState, taskSnapshotMatches, toggledTask, type PreviewSnapshot } from './lib/preview-state';
   import {
     createTranslator,
     LocalizedError,
@@ -566,7 +567,7 @@
 
   type ImageInsertResult = { note: Note; may_shift_color: boolean };
   type ImageReceipt = { committed: boolean; note?: Note | null; may_shift_color?: boolean };
-  let imageFrame: { key: string; nodes: ImageNode[] } | null = null;
+  let imageFrame: { key: string; nodes: ImageNode[]; carriedFrom?: string } | null = null;
   let imageFrameKey = '';
   let imageSerial = 0;
   let imageInFlight = false;
@@ -576,10 +577,12 @@
     profileId: string | undefined,
     noteId: string | undefined,
     generation: string | undefined,
+    carryFrom: string | undefined,
   ) {
     if (imageFrameKey === key) return;
     imageFrameKey = key;
-    imageFrame = null;
+    const carried = carryFrom && imageFrame?.key === carryFrom ? imageFrame.nodes : null;
+    imageFrame = carried ? { key, nodes: carried, carriedFrom: carryFrom } : null;
     const clearing = ++imageSerial;
     // Invalidate the resource namespace even if the next preparation fails.
     await native('prepare_local_images', { serial: clearing, requestJson: null }).catch(() => {});
@@ -599,9 +602,10 @@
           expected_generation: generation,
         }),
       });
-      if (key === imageFrameKey) imageFrame = { key, nodes };
+      if (key === imageFrameKey) imageFrame = { key, nodes, carriedFrom: carried ? carryFrom : undefined };
     } catch {
-      // Stale, missing, or unavailable resources leave the safe placeholders.
+      // Stale grants must not survive a failed refresh.
+      if (key === imageFrameKey) imageFrame = null;
     }
   }
 
@@ -620,10 +624,34 @@
     editor.content.includes('![')
       ? `${previewSnapshot.version}:${state.profile.id}:${editor.note.generation}:${state.attachments?.revision ?? '0'}`
       : '';
-  $: void updateImageFrame(imageKey, state?.profile.id, editor.note?.id, editor.note?.generation);
+  $: preserveImageFrame =
+    activeTaskLayout?.attachmentRevision === state?.attachments?.revision
+      ? activeTaskLayout?.imageKey
+      : undefined;
+  $: void updateImageFrame(imageKey, state?.profile.id, editor.note?.id, editor.note?.generation, preserveImageFrame);
   $: outline = locateHeadings(previewSnapshot.source);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
+  let taskLayout: {
+    profileId: string;
+    documentKey: number;
+    noteId: string;
+    generation: string;
+    source: string;
+    before: string;
+    scrollVersion: string;
+    attachmentRevision: string | undefined;
+    imageKey: string;
+  } | null = null;
+  $: activeTaskLayout =
+    taskLayout?.documentKey === documentKey &&
+    taskLayout.profileId === state?.profile.id &&
+    taskLayout.noteId === editor.note?.id &&
+    taskLayout.generation === editor.note?.generation &&
+    taskLayout.source === editor.content
+      ? taskLayout
+      : null;
+  $: scrollVersion = activeTaskLayout?.scrollVersion ?? previewSnapshot.version;
   let highlighted: { source: string; result: CodeHighlights } | undefined;
   $: highlightSource = previewSnapshot.source.replace(/\r\n?/g, '\n');
   $: scheduleHighlight(highlightSource);
@@ -640,7 +668,9 @@
           previewSnapshot.version,
           language,
           codeHighlights,
-          imageFrame?.key === imageKey ? imageFrame.nodes : [],
+          imageFrame && (imageFrame.key === imageKey || imageFrame.key === preserveImageFrame)
+            ? imageFrame.nodes
+            : [],
         );
 
   function scheduleHighlight(source: string): void {
@@ -1180,8 +1210,44 @@
     await refreshState(true);
     notify(deleted ? 'movedToTrash' : 'restored');
   }
+  const pendingTasks = new Map<string, { snapshot: PreviewSnapshot; inputRevision: number }>();
+  let editorDisposed = false;
+
+  function taskContext() {
+    return {
+      source: editor.content,
+      profileId: state?.profile.id ?? '',
+      documentKey,
+      noteId: editor.note?.id ?? null,
+    };
+  }
+
+  function taskBlocked(): boolean {
+    return (
+      !state ||
+      busy ||
+      readOnly ||
+      lifecyclePending ||
+      noteNavigating ||
+      transitioning ||
+      activeMismatch ||
+      editorDisposed ||
+      !canWriteTaskNote()
+    );
+  }
+
+  function canWriteTaskNote(): boolean {
+    return (
+      !state?.profile.read_only &&
+      !editor.note?.deleted &&
+      editor.note?.purge_state !== 'purged' &&
+      editor.note?.purge_state !== 'pending'
+    );
+  }
+
   async function handlePreview(event: MouseEvent): Promise<void> {
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
     const link = target.closest<HTMLAnchorElement>('a[href]');
     if (link) {
       event.preventDefault();
@@ -1191,35 +1257,108 @@
       return;
     }
     const task = target.closest<HTMLButtonElement>('button[data-task-line]');
-    if (!task || readOnly) return;
+    if (!task || taskBlocked()) return;
     event.preventDefault();
+    if (editor.composing || sourceView?.compositionStarted) {
+      notify('finishComposition');
+      return;
+    }
     const line = Number(task.dataset.taskLine);
+    const checked = task.getAttribute('aria-checked');
+    if (checked !== 'true' && checked !== 'false') return;
     const snapshot = previewSnapshot;
-    const buttonVersion = task.dataset.previewVersion;
-    await run(async () => {
-      await editor.flush();
-      if (!editor.note) return;
-      if (
-        !taskSnapshotMatches(snapshot, buttonVersion, {
-          source: editor.content,
-          profileId: state!.profile.id,
-          documentKey,
-          noteId: editor.note.id,
-        })
-      ) {
-        notify('previewChanged');
-        return;
-      }
-      const result = await call<Note>({
-        action: 'toggle_task',
-        profile_id: state!.profile.id,
-        id: editor.note.id,
-        expected_generation: editor.note.generation,
-        line,
+    if (!taskSnapshotMatches(snapshot, task.dataset.previewVersion, taskContext())) {
+      notify('previewChanged');
+      return;
+    }
+    const key = `${snapshot.documentKey}:${line}`;
+    if (pendingTasks.has(key)) return;
+    const job = { snapshot, inputRevision: editor.inputRevision };
+    pendingTasks.set(key, job);
+    task.setAttribute('aria-busy', 'true');
+    task.setAttribute('aria-disabled', 'true');
+    const ownsDocument = () =>
+      !editorDisposed && documentKey === snapshot.documentKey && state?.profile.id === snapshot.profileId;
+    const matches = () =>
+      ownsDocument() &&
+      job.inputRevision === editor.inputRevision &&
+      !editor.composing &&
+      !sourceView?.compositionStarted &&
+      taskSnapshotMatches(job.snapshot, job.snapshot.version, taskContext());
+    try {
+      await editor.runPreviewTask(async (flushEdits) => {
+        if (taskBlocked()) return;
+        if (!matches()) throw new LocalizedError('previewChanged');
+        await flushEdits();
+        if (taskBlocked()) return;
+        const saved = editor.note;
+        const before = taskContext();
+        const expected = toggledTask(before.source, line, checked === 'true');
+        if (!matches() || !saved || saved.content !== before.source || expected === null)
+          throw new LocalizedError('previewChanged');
+
+        const result = await call<Note>({
+          action: 'toggle_task',
+          profile_id: before.profileId,
+          id: saved.id,
+          expected_generation: saved.generation,
+          line,
+        });
+        if (!ownsDocument() || !canWriteTaskNote() || activeMismatch) return;
+        if (job.inputRevision !== editor.inputRevision || editor.composing || sourceView?.compositionStarted)
+          return;
+        if (result.id !== saved.id || result.content !== expected || result.deleted)
+          throw new LocalizedError('previewChanged');
+        // A poll may have adopted this exact receipt first. Never replace
+        // newer content, even if the last input arrived via another device.
+        if (editor.note?.generation === saved.generation && matches()) {
+          // An ASCII task marker has the same size in both states and is
+          // outside fenced code. Reuse the measured layout and existing syntax
+          // spans while the normal background decorations catch up.
+          taskLayout = {
+            profileId: before.profileId,
+            documentKey,
+            noteId: result.id,
+            generation: result.generation,
+            source: result.content,
+            before: before.source,
+            scrollVersion,
+            attachmentRevision: state?.attachments?.revision,
+            imageKey,
+          };
+          if (highlighted?.source === before.source.replace(/\r\n?/g, '\n'))
+            highlighted = { ...highlighted, source: result.content.replace(/\r\n?/g, '\n') };
+          editor.acceptRemote(result);
+        } else if (
+          editor.note?.id !== result.id ||
+          editor.note.generation !== result.generation ||
+          editor.content !== result.content
+        ) {
+          throw new LocalizedError('previewChanged');
+        }
+
+        // A different task clicked while this write was in flight may use the
+        // new generation only when this verified marker is the sole change.
+        for (const queued of pendingTasks.values()) {
+          if (
+            queued !== job &&
+            queued.inputRevision === job.inputRevision &&
+            taskSnapshotMatches(queued.snapshot, queued.snapshot.version, before)
+          ) {
+            queued.snapshot = { ...queued.snapshot, source: result.content, noteId: result.id };
+          }
+        }
       });
-      editor.acceptRemote(result);
-      await refreshState(true);
-    });
+      if (ownsDocument() && !busy && !lifecyclePending && !noteNavigating && !transitioning)
+        await refreshNotes();
+    } catch (error) {
+      if (ownsDocument() && !busy && !lifecyclePending && !noteNavigating && !transitioning)
+        failure = error;
+    } finally {
+      pendingTasks.delete(key);
+      task.removeAttribute('aria-busy');
+      task.removeAttribute('aria-disabled');
+    }
   }
   async function exportNotes(): Promise<void> {
     await editor.flush();
@@ -1843,6 +1982,7 @@
     return cleanup;
   });
   onDestroy(() => {
+    editorDisposed = true;
     noteNavigation.cancel();
     ++highlightRequest;
     clearTimeout(highlightTimer);
@@ -2502,7 +2642,7 @@
           use:splitScroll={{
             enabled: effectiveMode === 'split' && preferences.splitScrollSync,
             view: sourceView,
-            version: previewSnapshot.version,
+            version: scrollVersion,
           }}
         >
           <div
@@ -2513,6 +2653,8 @@
             {#key state?.profile.id}<Editor
                 documentId={`${state?.profile.id}:${editor.note?.id ?? 'draft'}`}
                 documentGeneration={editor.note?.generation ?? 'draft'}
+                drawEditorSelection={!!runtime?.linux}
+                taskBefore={activeTaskLayout?.before}
                 cacheable={!!editor.note &&
                   !editor.note.deleted &&
                   editor.note.purge_state !== 'purged'}
@@ -2552,18 +2694,25 @@
             class:concealed={effectiveMode === 'source'}
             aria-hidden={effectiveMode === 'source'}
           >
-            <article
-              class="markdown"
-              use:previewEvents
-              use:attachmentViewport={preview}
-              role="document"
-              aria-label={t('safePreview')}
-            >
-              {#if editor.content}{@html preview}{:else}<div class="preview-empty">
-                  <Icon name="file-text" size={24} />
-                  <h2>{t('emptyNoteTitle')}</h2>
-                </div>{/if}
-            </article>
+            {#if editor.content}
+              <article
+                class="markdown"
+                use:previewEvents
+                use:previewContent={{
+                  markup: preview,
+                  documentKey,
+                  imageKey,
+                  carriedFrom: imageFrame?.carriedFrom,
+                }}
+                role="document"
+                aria-label={t('safePreview')}
+              ></article>
+            {:else}
+              <div class="markdown preview-empty" role="document" aria-label={t('safePreview')}>
+                <Icon name="file-text" size={24} />
+                <h2>{t('emptyNoteTitle')}</h2>
+              </div>
+            {/if}
           </div>
         </div>
       </div>{/if}

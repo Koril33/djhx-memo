@@ -640,11 +640,18 @@ svg {
 .markdown li {
   margin: 8px 0;
 }
-.markdown li.task-list-item,
-.markdown li:has(> .task-check),
-.markdown li:has(> .task-static) {
+.markdown li.task-list-item {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 6px;
   list-style: none;
-  margin-left: -24px;
+  margin-inline-start: -24px;
+}
+.markdown .task-content > :first-child {
+  margin-block-start: 0;
+}
+.markdown .task-content > :last-child {
+  margin-block-end: 0;
 }
 .markdown hr {
   border: 0;
@@ -710,19 +717,19 @@ svg {
   color: var(--muted);
   text-decoration: underline dotted;
 }
-/* Keep a 20px check inside a 36px target, with no font/emoji dependency. */
+/* Center the 20px mark in the first line independently of the SVG
+   or the amount of text in the item. */
 .task-check,
 .task-static {
-  display: inline-grid;
+  display: grid;
   place-items: center;
   width: 36px;
-  height: 36px;
-  min-height: 36px;
-  padding: 8px;
+  height: 1lh;
+  min-height: 0;
+  line-height: inherit;
+  padding: 0;
   border: 0;
   border-radius: 6px;
-  margin: -4px 4px -4px -8px;
-  vertical-align: -12px;
   position: relative;
 }
 .task-check::before,
@@ -733,7 +740,8 @@ svg {
   height: 20px;
   border: 1px solid var(--muted);
   border-radius: 4px;
-  inset: 8px;
+  inset: 0;
+  margin: auto;
 }
 .task-check.checked::before,
 .task-static.checked::before {
@@ -750,8 +758,11 @@ svg {
   height: 16px;
   position: relative;
 }
+.task-check[aria-busy='true']::before {
+  opacity: 0.55;
+}
 .task-check:focus-visible {
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .preview-empty {
   display: flex;

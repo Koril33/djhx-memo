@@ -12,6 +12,8 @@ export class EditorSession {
   inputLocked = false;
   error: unknown = null;
   generationConflict = false;
+  inputRevision = 0;
+  private tasks: Promise<void> | null = null;
   private requestId = crypto.randomUUID();
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private deadline: ReturnType<typeof setTimeout> | undefined;
@@ -74,6 +76,7 @@ export class EditorSession {
       this.changed();
       return;
     }
+    this.inputRevision++;
     this.content = content.replace(/\r\n?/g, '\n');
     this.changed();
     if (this.debounce) clearTimeout(this.debounce);
@@ -89,6 +92,7 @@ export class EditorSession {
     if (active === this.composing) return;
     this.composing = active;
     if (active) {
+      this.inputRevision++;
       this.compositionWait = new Promise((resolve) => {
         this.endComposition = resolve;
       });
@@ -130,9 +134,27 @@ export class EditorSession {
     this.changed();
   }
 
+  /** Queue preview writes without setting the whole editor read-only. Regular
+   * flushes (including navigation and lifecycle) also wait for these writes.
+   * Each operation flushes the input buffer without waiting for its own slot.
+   */
+  runPreviewTask(work: (flushEdits: () => Promise<void>) => Promise<void>): Promise<void> {
+    const result = (this.tasks ?? Promise.resolve()).then(() => work(() => this.flushEdits()));
+    const tail = result.catch(() => {});
+    this.tasks = tail;
+    void tail.then(() => {
+      if (this.tasks === tail) this.tasks = null;
+    });
+    return result;
+  }
+
   flush(): Promise<void> {
+    return this.tasks ? this.tasks.then(() => this.flush()) : this.flushEdits();
+  }
+
+  private flushEdits(): Promise<void> {
     this.clearTimers();
-    if (this.compositionWait) return this.compositionWait.then(() => this.flush());
+    if (this.compositionWait) return this.compositionWait.then(() => this.flushEdits());
     if (this.flight) return this.flight;
     this.flight = this.drain().finally(() => {
       this.flight = null;

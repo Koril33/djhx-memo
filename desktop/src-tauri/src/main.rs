@@ -155,6 +155,7 @@ fn set_presentation(
 struct RuntimeInfo {
     tray_available: bool,
     debug_http: bool,
+    linux: bool,
     version: &'static str,
 }
 #[tauri::command]
@@ -162,6 +163,7 @@ fn runtime_info(state: State<'_, Backend>) -> RuntimeInfo {
     RuntimeInfo {
         tray_available: state.tray_available,
         debug_http: cfg!(debug_assertions),
+        linux: cfg!(target_os = "linux"),
         version: env!("CARGO_PKG_VERSION"),
     }
 }

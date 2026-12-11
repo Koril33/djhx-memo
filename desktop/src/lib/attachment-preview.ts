@@ -167,8 +167,16 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
   }
   reset();
   return {
-    update(nextMarkup: string) {
-      if (markup !== nextMarkup) {
+    renewGrants() {
+      // A verified marker-only save retains the displayed pixels and geometry,
+      // but all new image requests must use grants for the new saved revision.
+      if (loading?.parentElement) remove(loading.parentElement);
+      for (const target of failed) target.classList.remove('attachment-failed');
+      failed.clear();
+      next();
+    },
+    update(nextMarkup: string, replaced = false) {
+      if (replaced || markup !== nextMarkup) {
         markup = nextMarkup;
         reset();
       }
