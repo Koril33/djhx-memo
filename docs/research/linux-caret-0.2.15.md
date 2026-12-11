@@ -1,6 +1,6 @@
 # 0.2.15 Linux 切换笔记后光标绘制异常调查
 
-日期：2026-12-10 至 2026-12-11。状态：维护者在 Ubuntu 虚拟机复现；同一虚拟机的隔离 v0.2.15 客户端也已通过鼠标切换复现，实测输入落点正确。绘制根因未定。归入 0.3.0 问题跟踪；TODO 另见[调查](todo-preview-0.2.15.md)。
+日期：2026-12-10 至 2026-12-11。状态：已在 Ubuntu 隔离客户端和独立 WebKitGTK/CodeMirror 实验复现。证据指向失焦后更新编辑内容时的原生光标绘制，CodeMirror 绘制方案已通过最小对照，待正式客户端实施和验收。归入 0.3.0 问题跟踪；TODO 另见[调查](todo-preview-0.2.15.md)。
 
 ## 1. 用户现象与分类
 
@@ -49,10 +49,27 @@
 
 合成数据截图保存在本机忽略目录 `.local/s0-todo-research/`（`linux-mouse-repro-20261211.png`、`linux-mouse-double-caret-20261211.png`）。来宾截图也包含残影。上一轮 AT-SPI 激活列表没有覆盖真实鼠标触发的焦点变化和重绘时序。
 
-## 5. 结论与下一步
+## 5. 代码路径与最小对照
 
-在本次复现中，残影跨笔记留在同一屏幕位置，正文中还能出现独立的正常光标，实际输入与选区一致。结合源码，优先检查 WebKitGTK 原生光标在编辑器失焦、`setState` 和滚动测量前后的绘制与清理。具体故障点及有效修复仍未确定。
+桌面 [App.svelte](../../desktop/src/App.svelte) 的列表卡片是普通按钮。鼠标按下时 WebKitGTK 将焦点从 CodeMirror 的 `contenteditable` 移到按钮，点击处理随后通过导航队列载入笔记。[Editor.svelte](../../desktop/src/Editor.svelte) 保留 EditorView，切换文档状态，继续由 WebKitGTK 绘制 `.cm-content` 的原生插入光标。
 
-下一步按环境对齐后，以当前包与此前导航改动做只读/隔离对照：记录 CodeMirror selection.main、DOM Selection/Range 矩形、coordsAtPos、document.activeElement、滚动偏移和实际 caret 截图；分别覆盖编辑器保持焦点/列表夺焦、鼠标/键盘切换、A→B→A、长文档/换行/缩放、Wayland/X11、中文组合及窗口部分离屏。
+在同一 VM 单独运行 GTK 3 窗口，加载 WebKitGTK 2.52.6 和项目同锁的 CodeMirror view 6.43.15。页面只有两个合成文档、普通列表按钮、带相同 padding 的编辑器，不加载 Memo 后端。用鼠标从第 3 行切到 B，记录焦点、选区、`coordsAtPos` 和可见残影。
 
-可在仓库外原型对照“保留 native caret 并按正确时机恢复/测量”与“drawSelection 渲染 caret”。两者都须证明实际输入/选区/撤销不变、不抢焦点、不重新引入切换闪动，并检验 IME/辅助功能/布局成本。禁止以每次重建 EditorView、强制 focus、重置 selection 或轮询刷新光标作为未经验证的正式补丁。
+| 变体 | 观察 |
+|---|---|
+| 原生光标，按钮失焦后 `setState` 和滚动恢复 | 复现。切换后第 2 帧焦点在 B 按钮，逻辑选区偏移为 0，对应正文首行 y=84–104；残影位于编辑区顶部留白，没有 `.cm-cursor` 元素 |
+| 省略滚动恢复 | 仍复现 |
+| 用普通 `dispatch` 替换正文和选区，保留原生光标 | 仍复现，`setState` 并非必要条件 |
+| 只把焦点移到按钮，保持原文档 | 在该次对照中无残影 |
+| 普通单文本节点 `contenteditable`，失焦后替换 `textContent` | 在该次对照中无残影，不能把现象推广到所有原生编辑元素 |
+| 保留 `setState` 和滚动恢复，启用 `drawSelection()` | A→B→A 未见残影，按钮保留焦点。CSS 原生光标为透明，返回 A 后逻辑选区恢复到原偏移 194 |
+
+应用能定位到的故障是：失焦后 CodeMirror 更新编辑 DOM，WebKitGTK 的原生光标绘制在编辑区留下残影。真实插入点仍由正确的选区决定。实验未定位 WebKitGTK 内部产生错误矩形或遗漏清除的具体函数。[WebKit 历史问题 #119520](https://bugs.webkit.org/show_bug.cgi?id=119520) 有类似的原生光标遗留机制，但该问题早已关闭，不能当成这次运行时的同一缺陷。实验脚本位于本机忽略目录 `.local/caret-lab/`，来宾日志位于专属目录 `~/.local/state/djhx-caret-lab-20261211/`。
+
+## 6. 修复方案与验收
+
+先在 Linux 原生桌面启用 CodeMirror 的 [drawSelection()](https://codemirror.net/docs/ref/#view.drawSelection)。`Editor.svelte` 被桌面和 Web 共用，由桌面 `App.svelte` 传入显式开关，默认关闭。创建每份 `EditorState` 时按开关安装扩展，复用既有的选区主题，并给 `.cm-cursor` 设置主题色。该扩展通过 CodeMirror 绘制可见选区与光标，浏览器的选区及输入法仍用于真实编辑。
+
+保留目前的每篇文档状态、撤销历史、滚动快照、导航及输入法守卫。把 `setState` 改成正文替换事务仍会复现，还需要另行保障撤销不会串笔记。强制聚焦或重置选区会改变实际操作，无法解释或处理已复现的失焦残影。
+
+正式补丁先在 Ubuntu 原生客户端复跑真实鼠标点击和键盘切换、A→B→A、点击外部失焦再回到正文、长文档滚动及分屏。并检查英文输入、中文组合输入候选窗、跨行选区、暗色主题、撤销隔离，以及 Windows/Web 默认分支。长文档要比较额外布局开销，随后补 X11 与不同缩放比例。现有对照只验证独立实验中的绘制绕行，正式客户端补丁及上述完整矩阵待验证。
