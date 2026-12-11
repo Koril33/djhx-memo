@@ -333,10 +333,21 @@ class Controller:
         tree = self.tree(state)
         catalog = tree / "updates/stable/current.json"
         args = [self.c["validator"], catalog]
-        for target, suffix in [("windows-x86_64-nsis", "windows-x64-setup.exe"), ("android-universal-apk", "android.apk")]:
-            args += ["--asset", target, tree / "assets" / f"djhx-memo-{state['manifest']['version']}-{suffix}"]
+        version = state["manifest"]["version"]
+        targets = {"windows-x86_64-nsis": "windows-x64-setup.exe", "android-universal-apk": "android.apk"}
+        # A recovery job can still consume the frozen catalog of an older reviewed tag.
+        if tuple(map(int, version.split("."))) >= (0, 3, 2):
+            targets["linux-x86_64-deb"] = "linux-amd64.deb"
+        for target, suffix in targets.items():
+            args += ["--asset", target, tree / "assets" / f"djhx-memo-{version}-{suffix}"]
         run(args)
         payload = loads(base64.b64decode(loads(catalog.read_bytes())["payload_base64"]))
+        require(set(payload["targets"]) == set(targets), "CATALOG_TARGET_MISMATCH")
+        if "linux-x86_64-deb" in targets:
+            # A release promotes all three active candidates. An independent,
+            # higher-sequence withdrawal can still retain its signed asset metadata.
+            current = {f"{target}@{version}" for target in targets}
+            require(current.isdisjoint(payload.get("withdrawn", [])), "CATALOG_TARGET_WITHDRAWN")
         require(int(payload["sequence"]) == state["sequence"], "SEQUENCE_MISMATCH")
         for value in payload["targets"].values():
             require(value["commit"] == state["manifest"]["commit"] and value["version"] == state["manifest"]["version"], "CATALOG_IDENTITY_MISMATCH")

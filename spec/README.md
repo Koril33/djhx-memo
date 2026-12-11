@@ -4,7 +4,7 @@
 
 | 文档 | 定义内容 |
 |---|---|
-| [client-0.3.2.md](client-0.3.2.md) | 0.3.2 已定范围，待实施：Linux DEB 应用内更新、桌面新建草稿进入编辑并聚焦、Linux 选区高亮 |
+| [client-0.3.2.md](client-0.3.2.md) | 0.3.2 发行范围：Linux DEB 应用内更新、桌面新建草稿进入编辑并聚焦、Linux 选区高亮 |
 | [client-0.3.0.md](client-0.3.0.md) | 0.3.0 发行范围：原生客户端存储、桌面任务对齐与勾选、Linux 光标绘制 |
 | [client-storage.md](client-storage.md) | 0.3.0 存储规范：site.djhx.memo、JSON profiles、三端分层目录、访问/迁移/备份恢复及 v1 前兼容边界 |
 | [client-storage-s0.md](client-storage-s0.md) / [client-storage-api.md](client-storage-api.md) | S0 契约：JSON Schema/样例、ZIP64/age、提交/恢复、资源上限与原生接口 |
@@ -31,7 +31,7 @@
 | [client-0.1.8.md](client-0.1.8.md) | 0.1.8操作语义、账号入口、状态与更新排版、官网直链 |
 | [client-0.1.6.md](client-0.1.6.md) | 0.1.6 本轮实现契约：多选、左滑、撤销、单个 Markdown 文件导入 |
 | [automatic-updates.md](automatic-updates.md) | Windows/Android 自动更新、安装屏障和签名目录 |
-| [linux-deb-updates.md](linux-deb-updates.md) | **待实施**：Linux DEB 应用内检查、下载校验、系统授权与回退 |
+| [linux-deb-updates.md](linux-deb-updates.md) | Linux DEB 应用内检查、下载校验、系统授权与回退 |
 | [permanent-deletion.md](permanent-deletion.md) | 0.1.4 单条彻底删除、协议 2、Windows 托盘与桌面列表折叠 |
 | [product-v1.md](product-v1.md) | 三端范围、编辑、账号、本机导入、托盘和产品验收 |
 | [sync-protocol.md](sync-protocol.md) | 版本校验、冲突、重试、分页、恢复代次和客户端状态机 |
@@ -51,7 +51,7 @@ v0.1 规划中关于冲突策略、Web 范围、共享前端的旧表述已由�
 ## 尚未启用的提案
 
 - [账号笔记分享](share.md)：只读链接、服务端授权生命周期、三端管理及验收契约，默认关闭，待独立评审和试点。
-- Linux 已发布 DEB 保持浏览器下载与系统手动安装。[应用内更新契约](linux-deb-updates.md)待实施，AppImage、跨协议/schema 更新和信任根桥接继续暂缓。
+- Linux 0.3.1 及更早 DEB 使用浏览器和系统手动安装。0.3.2 候选遵循[应用内更新契约](linux-deb-updates.md)，AppImage、跨协议/schema 更新和信任根桥接继续暂缓。
 
 0.1.6 的行为扩展以 [下一版本规范](client-0.1.6.md) 为准，已在0.1.6实现，实际检查见发布记录。独立 Web 的后续范围见 [Web 首版契约](web-client.md)。
 

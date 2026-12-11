@@ -4,7 +4,7 @@
 - 基于 `93b0f18` 的 0.1.4 开发代码；公开 Release 与当前实现能力仍以[发布记录](client-release.md)为准。
 - 产品要求只在[更新提案规范](../spec/automatic-updates.md)定义；本文说明实现边界、发布方法与工程顺序。研究依据见[17 项调研](research/rust-gui-auto-update-survey.md)。
 
-Linux DEB 应用内更新另有[待实施规范](../spec/linux-deb-updates.md)和[实施计划](linux-deb-updates-implementation.md)。以下保留原阶段的设计背景。
+Linux DEB 应用内更新另有[专项规范](../spec/linux-deb-updates.md)和[实施计划](linux-deb-updates-implementation.md)。以下保留原阶段的设计背景。
 
 ## 1. 推荐选择
 
@@ -12,7 +12,7 @@ Linux DEB 应用内更新另有[待实施规范](../spec/linux-deb-updates.md)�
 |---|---|---|
 | Windows | 官方 `tauri-plugin-updater` + 现有 NSIS | 增加更新签名与原生协调器，保留 currentUser/历史安装兼容 |
 | Linux 自动更新渠道 | 新增 AppImage + 同一 Tauri updater | 在 Linux 构建机打包并验收；需要运行依赖、可写路径与桌面集成验证 |
-| Linux DEB | 保留系统安装渠道 | 现有版本提供浏览器下载；[本地包应用内安装方案](linux-deb-updates-implementation.md)待实施 |
+| Linux DEB | 保留系统安装渠道 | 现有版本提供浏览器下载；0.3.2 候选按[专项计划](linux-deb-updates-implementation.md)验收 |
 | Android | Compose UI + Rust 发行验证 + 原生 `PackageInstaller` | GitHub APK，同包名/同签名；用户授权和系统确认 |
 | 元数据 | 官网静态签名目录 | 无账号 API、无常驻发布服务；构建/测试自动化见 [ADR-0017](adr/0017-github-actions-ci.md) |
 | 安装包 | GitHub 版本化 Release 资产 | 保持现有分发；断网可手动下载/验证，不使用随机第三方代理 |

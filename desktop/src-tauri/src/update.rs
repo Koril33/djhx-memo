@@ -8,6 +8,24 @@ use std::sync::{
 };
 use tauri::{Manager, State};
 
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+
+pub(crate) fn target(id: &str) -> &'static str {
+    if cfg!(all(windows, target_arch = "x86_64")) && id == djhx_memo_core::APPLICATION_ID {
+        return "windows-x86_64-nsis";
+    }
+    #[cfg(target_os = "linux")]
+    if linux::supported(id) {
+        return "linux-x86_64-deb";
+    }
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "linux-browser-deb"
+    } else {
+        "system-managed"
+    }
+}
+
 pub(crate) struct Updates {
     pub service: Arc<UpdateService>,
     pub installing: AtomicBool,
@@ -102,9 +120,19 @@ pub(crate) async fn export_verified_update(
         if state.installing.load(Ordering::Acquire) {
             return Err("UPDATE_BUSY".into());
         }
-        let Some(path) =
-            super::choose_export_path(window.app_handle(), "djhx-memo-update.exe", "exe")
-                .map_err(|_| "UPDATE_STORAGE".to_string())?
+        let _guard = state.operation.enter().ok_or("UPDATE_BUSY")?;
+        let (filename, extension) = if cfg!(target_os = "linux") {
+            let snapshot: Value =
+                serde_json::from_str(&state.service.snapshot()).map_err(|_| "UPDATE_STORAGE")?;
+            let version = snapshot["candidate"]["version"]
+                .as_str()
+                .ok_or("UPDATE_UNAVAILABLE")?;
+            (format!("djhx-memo-{version}-linux-amd64.deb"), "deb")
+        } else {
+            ("djhx-memo-update.exe".to_owned(), "exe")
+        };
+        let Some(path) = super::choose_export_path(window.app_handle(), &filename, extension)
+            .map_err(|_| "UPDATE_STORAGE".to_string())?
         else {
             return Ok(false);
         };
@@ -228,8 +256,15 @@ pub(crate) async fn install_update(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: State<'_, Arc<Updates>>,
+    version: String,
+    sha256: String,
 ) -> Result<(), String> {
-    if window.label() != "main" || !cfg!(windows) {
+    if window.label() != "main"
+        || !matches!(
+            target(&app.config().identifier),
+            "windows-x86_64-nsis" | "linux-x86_64-deb"
+        )
+    {
         return Err("UPDATE_UNSUPPORTED".into());
     }
     if state.installing.swap(true, Ordering::AcqRel) {
@@ -241,8 +276,8 @@ pub(crate) async fn install_update(
     };
     let service = state.service.clone();
     let core = app.state::<super::Backend>().core.clone();
+    #[cfg(not(target_os = "linux"))]
     let reset_service = service.clone();
-    let reset_core = core.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let result: Value =
             serde_json::from_str(&service.prepare_install()).map_err(|_| "UPDATE_STORAGE")?;
@@ -252,14 +287,36 @@ pub(crate) async fn install_update(
                 .unwrap_or("UPDATE_INSTALL")
                 .to_string());
         }
-        core.pause_for_update()
-            .map_err(|_| "UPDATE_SAVE".to_string())?;
-        install(&app, &result["data"])
+        let prepared = &result["data"];
+        // An automatic check may have replaced the card the user actually confirmed.
+        if prepared["release"]["version"].as_str() != Some(version.as_str())
+            || prepared["release"]["sha256"].as_str() != Some(sha256.as_str())
+        {
+            #[cfg(target_os = "linux")]
+            linux::restore_ready(&service, prepared);
+            return Err("UPDATE_CHANGED".to_owned());
+        }
+        if core.pause_for_update().is_err() {
+            #[cfg(target_os = "linux")]
+            linux::restore_ready(&service, prepared);
+            return Err("UPDATE_SAVE".to_string());
+        }
+        let installed = install(&app, prepared);
+        if installed.is_err() {
+            core.resume_after_update();
+            #[cfg(target_os = "linux")]
+            linux::restore_ready(&service, prepared);
+        }
+        installed
     })
     .await
     .unwrap_or_else(|_| Err("UPDATE_INSTALL".into()));
-    // On Windows successful handoff exits the process. All returned paths must unlock editing.
-    reset_core.resume_after_update();
+    // Native restart/recovery keeps all work paused until the old process exits.
+    #[cfg(target_os = "linux")]
+    if result.is_ok() {
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
     reset_service.installation_failed();
     state.installing.store(false, Ordering::Release);
     result
@@ -346,7 +403,9 @@ fn check_installer_version(path: &str, expected: &str) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+use linux::install;
+#[cfg(not(any(windows, target_os = "linux")))]
 fn install(_: &tauri::AppHandle, _: &Value) -> Result<(), String> {
     Err("UPDATE_UNSUPPORTED".into())
 }

@@ -1,9 +1,25 @@
 {
   "productName": "djhx-memo",
+  "build": {
+    "beforeBuildCommand": "npm run build && sh scripts/build-deb-helper.sh"
+  },
   "bundle": {
     "createUpdaterArtifacts": false,
     "linux": {
       "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libayatana-appindicator3-1",
+          "libglib2.0-bin",
+          "pkexec",
+          "apt",
+          "acl"
+        ],
+        "files": {
+          "/usr/libexec/djhx-memo/install-deb": "linux/target/install-deb",
+          "/usr/libexec/djhx-memo/check-apt-plan": "linux/target/check-apt-plan",
+          "/usr/share/polkit-1/actions/site.djhx.memo.install-deb.policy": "linux/site.djhx.memo.install-deb.policy"
+        },
         "recommends": ["gnome-keyring"],
         "section": "utils",
         "desktopTemplate": "linux/djhx-memo.desktop.hbs"

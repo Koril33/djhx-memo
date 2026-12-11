@@ -62,7 +62,7 @@ server URL 按数据模型规范化后比较，不依赖 username；正式持久
 
 ### 3.3 更新安装状态
 
-UpdateState 的 accepted_sequence/digest 只是 anchor 的副本。installer 只登记本应用已验证包及原生创建的会话；Android session/versionCode、兼容安装 URI、回调 UUID 与缓存相对路径均核验归属，Windows 的 Android 字段为空。callback_ids 最多 128，已消费回调移除；外部 JSON 不能授权安装或任意 URI。未知结果先查询系统会话/包状态，不重复提交安装。终态解除缓存引用后才可清理；Linux installer 必须为空，仍仅有浏览器下载入口。
+UpdateState 的 accepted_sequence/digest 只是 anchor 的副本。installer 只登记本应用已验证包及原生创建的会话；Android session/versionCode、兼容安装 URI、回调 UUID 与缓存相对路径均核验归属，Windows 的 Android 字段为空。callback_ids 最多 128，已消费回调移除；外部 JSON 不能授权安装或任意 URI。未知结果先查询系统会话/包状态，不重复提交安装。终态解除缓存引用后才可清理；Linux 的通用 installer 字段仍为空。支持 DEB 更新的原生进程将本次 UUID、原版本、目标版本与 SHA-256 单独写入固定的 `bootstrap/linux-deb-attempt.json`，在加载笔记前结合系统事务与实际 dpkg 状态恢复。该回执随设备保留，排除于迁移和数据备份。root 安装器独立保存防回放锚与提交状态，详见 [DEB 契约](linux-deb-updates.md)。
 
 ## 4. ZIP/ZIP64 归档 1
 

@@ -16,11 +16,13 @@
   import StorageOverview from './StorageOverview.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
+  import { installAfterSave } from './lib/update-commands';
   import { call, native, errorText, coreErrorText, decodeCore, InvokeError } from './lib/bridge';
   import type { ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
   import { NoteNavigation } from './lib/note-navigation';
+  import { DraftFocus } from './lib/draft-focus';
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
   import { locateHeadings, type Heading } from './lib/headings';
@@ -477,6 +479,7 @@
   function setEditorMode(next: 'source' | 'preview' | 'split', persist: boolean): void {
     mode = next;
     if (persist) {
+      draftFocus.cancel();
       preferences.editorMode = next;
       updatePreferences();
     }
@@ -862,6 +865,7 @@
 
   async function run(work: () => Promise<void>): Promise<void> {
     if (busy || lifecyclePending) return;
+    draftFocus.cancel();
     noteNavigation.cancel();
     busy = true;
     failure = null;
@@ -1009,20 +1013,89 @@
   async function selectNote(note: Note): Promise<void> {
     if (busy || lifecyclePending || transitioning || activeMismatch || !state || imageInFlight)
       return;
+    draftFocus.cancel();
     if (editor.note?.id === note.id && !noteNavigating) return;
     await noteNavigation.open({ profile: state.profile.id, id: note.id, document: documentKey });
   }
-  async function newNote(): Promise<void> {
-    if (state?.sync.bootstrap) return;
-    clearListActions();
-    if (state?.profile.read_only) throw new LocalizedError('recoveryReadOnlyError');
-    await editor.open(null);
-    enterDraft();
-    documentKey++;
-    trash = false;
-    query = '';
-    await refreshNotes();
-    notice = null;
+  const draftFocus = new DraftFocus(
+    () => document.visibilityState === 'visible' && document.hasFocus(),
+  );
+  let draftFocusOrigin: Element | null = null;
+  function canCreateDraft(): boolean {
+    return (
+      !!state &&
+      !booting &&
+      !state.sync.bootstrap &&
+      !state.profile.read_only &&
+      !activeMismatch &&
+      !transitioning &&
+      !busy &&
+      !lifecyclePending &&
+      !editor.inputLocked &&
+      !imageInFlight &&
+      !editorDisposed &&
+      modalDepth === 0 &&
+      !globalSearchOpen &&
+      !shareTarget
+    );
+  }
+  async function newNote(activation?: number): Promise<void> {
+    if (!canCreateDraft()) return;
+    noteNavigation.cancel();
+    const request = draftFocus.begin(activation);
+    draftFocusOrigin = document.activeElement;
+    const original = documentKey;
+    const profile = state!.profile.id;
+    const sameSpace = () => canCreateDraft() && state?.profile.id === profile;
+    if (activation !== undefined) {
+      // Let the restored WebView2 settle before focusing it (IME positioning).
+      // A newer user action cancels the request before any native focus move.
+      setTimeout(async () => {
+        if (!request.current() || !sameSpace()) return;
+        if (await native<boolean>('activate_draft_window', { activation }).catch(() => false)) {
+          draftFocus.activated(activation);
+        }
+      }, 80);
+    }
+    try {
+      if (
+        !(await editor.open(
+          null,
+          () => request.current() && sameSpace() && documentKey === original,
+        ))
+      )
+        return;
+      clearListActions();
+      enterDraft();
+      const draft = ++documentKey;
+      setEditorMode('source', false);
+      trash = false;
+      query = '';
+      notice = null;
+      failure = null;
+      // A slow list read must never block the first keystroke.
+      void refreshNotes().catch((error) => {
+        if (state?.profile.id === profile && documentKey === draft) failure = error;
+      });
+      await tick();
+      request.rendered(() => {
+        if (
+          sameSpace() &&
+          documentKey === draft &&
+          !editor.note &&
+          !editor.content &&
+          mode === 'source' &&
+          sourceView &&
+          !sourceView.state.readOnly
+        )
+          sourceView.focus();
+      });
+    } catch (error) {
+      if (request.current()) {
+        draftFocus.cancel();
+        failure = error;
+      }
+    }
   }
   async function changeSection(deleted: boolean): Promise<void> {
     setListVisible(true);
@@ -1650,16 +1723,19 @@
     revoking = null;
     revokeError = null;
   }
-  async function installUpdate(): Promise<void> {
+  async function installUpdate(version: string, sha256: string): Promise<void> {
     if (busy || lifecyclePending) throw new Error('UPDATE_BUSY');
     busy = true;
     noteNavigation.cancel();
     lifecyclePending = true;
+    let exiting = false;
     try {
-      await editor.finishLifecycle(() => native('install_update'));
+      await installAfterSave(editor, () => native('install_update', { version, sha256 }));
+      // The Linux native dialog now owns the final restart or repair decision.
+      exiting = !!runtime?.linux;
     } finally {
-      busy = false;
-      lifecyclePending = false;
+      busy = exiting;
+      lifecyclePending = exiting;
     }
   }
   async function forgetDevice(device: Device): Promise<void> {
@@ -1724,6 +1800,7 @@
     }, 120);
   }
   function foreground(): void {
+    draftFocus.deliver();
     if (lifecyclePending) return;
     void call({
       action: 'foreground',
@@ -1749,6 +1826,7 @@
     };
   }
   function modal(node: HTMLElement, close: () => void) {
+    draftFocus.cancel();
     modalDepth++;
     const previous = document.activeElement as HTMLElement | null;
     const focusable = () =>
@@ -1843,10 +1921,19 @@
     )
       return;
     reanchoring = true;
+    const key = documentKey;
     view.contentDOM.blur();
     setTimeout(() => {
-      view.focus();
+      if (
+        sourceView === view &&
+        documentKey === key &&
+        modalDepth === 0 &&
+        document.hasFocus() &&
+        document.activeElement === document.body
+      )
+        view.focus();
       reanchoring = false;
+      editorFocused = sourceView?.hasFocus ?? false;
     }, 50);
   }
   function jumpToHeading(heading: Heading): void {
@@ -1988,6 +2075,7 @@
         unlisteners.push(
           await listen<{ id: number }>('memo-lifecycle', async (event) => {
             if (lifecyclePending) return;
+            draftFocus.cancel();
             noteNavigation.cancel();
             lifecyclePending = true;
             try {
@@ -2003,8 +2091,8 @@
           }),
         );
         unlisteners.push(
-          await listen('memo-new', () => {
-            void run(newNote);
+          await listen<number>('memo-new', ({ payload }) => {
+            void newNote(payload);
           }),
         );
         unlisteners.push(
@@ -2041,6 +2129,7 @@
     return cleanup;
   });
   onDestroy(() => {
+    draftFocus.cancel();
     editorDisposed = true;
     noteNavigation.cancel();
     ++highlightRequest;
@@ -2055,6 +2144,7 @@
 
 <svelte:window
   on:pointerdown={(event) => {
+    draftFocus.cancel();
     helpPointerOrigin = event.target instanceof Element && !!event.target.closest('[data-help]');
     closeMenus(event.target instanceof Node ? event.target : undefined);
   }}
@@ -2080,15 +2170,21 @@
       event.target instanceof HTMLElement &&
       event.target !== document.body &&
       event.target !== document.documentElement
-    )
+    ) {
+      if (event.target !== draftFocusOrigin) draftFocus.cancel();
       closeMenus(event.target);
+    }
   }}
-  on:blur={blur}
+  on:blur={() => {
+    draftFocus.cancel();
+    blur();
+  }}
   on:focus={foreground}
   on:online={() => {
     void call({ action: 'sync' }).catch(() => {});
   }}
   on:keydown={(event) => {
+    if (event.key === 'Tab' || event.key === 'Escape') draftFocus.cancel();
     // Guard 1: an inner handler (editor keymap, find panel, modal) already consumed the key.
     if (event.defaultPrevented) return;
     // Guard 2: never intercept during IME composition.
@@ -2098,8 +2194,9 @@
     if (event.ctrlKey && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === 'n') {
+        if (editor.composing || sourceView?.compositionStarted) return;
         event.preventDefault();
-        if (!modalOpen) void run(newNote);
+        if (!modalOpen && !event.repeat) void newNote();
         return;
       }
       if (key === 's') {
@@ -2138,8 +2235,10 @@
 />
 <svelte:document
   on:visibilitychange={() => {
-    if (document.visibilityState === 'hidden') blur();
-    else foreground();
+    if (document.visibilityState === 'hidden') {
+      draftFocus.cancel();
+      blur();
+    } else foreground();
   }}
 />
 
@@ -2150,7 +2249,7 @@
       aria-label={t('newNote')}
       title={t('newNote') + ' · Ctrl N'}
       disabled={busy || booting || !!state?.profile.read_only || activeMismatch || !!bootstrapInfo}
-      on:click={() => run(newNote)}><Icon name="plus" size={24} /></button
+      on:click={() => newNote()}><Icon name="plus" size={24} /></button
     >
     <div class="rail-group">
       <button
@@ -2649,7 +2748,7 @@
                 : busy || lifecyclePending
                   ? t('processing')
                   : t('newNote')}
-              on:click={() => run(newNote)}
+              on:click={() => newNote()}
             >
               <Icon name="plus" size={20} /><span class="welcome-action-label">{t('newNote')}</span
               ><kbd>Ctrl+N</kbd>
@@ -2711,7 +2810,7 @@
             aria-hidden={effectiveMode === 'preview'}
           >
             {#key state?.profile.id}<Editor
-                documentId={`${state?.profile.id}:${editor.note?.id ?? 'draft'}`}
+                documentId={`${state?.profile.id}:${editor.note?.id ?? `draft:${documentKey}`}`}
                 documentGeneration={editor.note?.generation ?? 'draft'}
                 drawEditorSelection={!!runtime?.linux}
                 taskBefore={activeTaskLayout?.before}

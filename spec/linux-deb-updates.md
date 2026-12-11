@@ -1,6 +1,6 @@
 # Linux DEB 应用内更新契约
 
-状态：设计待实施，尚未编码、安装验收或发布。目标发行已确定为 [0.3.2](client-0.3.2.md)，版本准备沿用[统一发行规则](release-versioning.md)。本文补充[更新通用契约](automatic-updates.md)。现有 Linux 客户端继续按[浏览器下载契约](client-0.2.2.md#5-linux-最新-deb)运行。
+状态：候选实现进入验收。目标发行已确定为 [0.3.2](client-0.3.2.md)，版本准备沿用[统一发行规则](release-versioning.md)。本文补充[更新通用契约](automatic-updates.md)。0.3.1 及此前的 Linux 客户端按[浏览器下载契约](client-0.2.2.md#5-linux-最新-deb)运行。
 
 ## 1. 适用范围与用户操作
 
@@ -37,4 +37,4 @@
 
 手动终端路径适用于已另存并验证的正式 DEB。在文件所在目录运行 `sudo apt install --no-remove ./djhx-memo-<version>-linux-amd64.deb`（将 `<version>` 换为实际版本），选择安装并由系统授权。此路径也适用于首次安装支持应用内更新的 DEB。[Debian 本地包安装](https://www.debian.org/doc/manuals/debian-handbook/sect.apt-get.html#sect.apt-install)
 
-发布者撤回应推广更高序号及撤回项。已安装问题版本按更高版本修复。Linux 目标推广顺序、两版实机验收及平台回归见[实施计划](../docs/linux-deb-updates-implementation.md)。
+正式发行的冻结与推广必须同时核验 Windows、Android 和 Linux DEB 的目标和对应制品。三项均须可用，目录可以保留历史版本的撤回记录。发布者另行撤回时推广更高序号及撤回项。已安装问题版本按更高版本修复。Linux 目标推广顺序、两版实机验收及平台回归见[实施计划](../docs/linux-deb-updates-implementation.md)。

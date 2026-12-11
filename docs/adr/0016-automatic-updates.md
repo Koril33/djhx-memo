@@ -5,7 +5,7 @@
 - 范围：桌面安装渠道、Android 安装、共享发行验证、手工发布。
 - 依据：[调研](../research/rust-gui-auto-update-survey.md)、[设计](../automatic-update-design.md)、[产品提案](../../spec/automatic-updates.md)。
 
-Linux DEB 后续安装适配见 [ADR-0033](0033-linux-deb-in-app-updates.md)，待实施。
+Linux DEB 安装适配见 [ADR-0033](0033-linux-deb-in-app-updates.md)。
 
 ## 背景与选择
 

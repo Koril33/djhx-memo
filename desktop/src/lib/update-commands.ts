@@ -1,4 +1,22 @@
 import { get, writable } from 'svelte/store';
+import type { EditorSession } from './editor-session';
+
+/** Distinguish local save failures from native authorization or installer errors. */
+export async function installAfterSave(
+  editor: Pick<EditorSession, 'finishLifecycle'>,
+  install: () => Promise<unknown>,
+): Promise<void> {
+  let handedOff = false;
+  try {
+    await editor.finishLifecycle(() => {
+      handedOff = true;
+      return install();
+    });
+  } catch (error) {
+    if (!handedOff) throw new Error('UPDATE_SAVE', { cause: error });
+    throw error;
+  }
+}
 
 // Native work outlives a settings tab. Keep its receipt barrier across component remounts.
 export const updateCommandPending = writable(false);

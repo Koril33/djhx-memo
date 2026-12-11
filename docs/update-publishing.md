@@ -6,7 +6,7 @@
 
 > 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。
 
-0.1.5 已接入客户端和本地发行工具。原开发轮未部署目录或发布 Release；2026-11-13 的实际整合、三端包与部署状态以[发布记录](releases/0.1.5-validation.md)为准。产品规则见 [spec](../spec/automatic-updates.md)，实测与限制见 [验证记录](client-updates-0.1.5-validation.md)。Linux 更新安装仍交后续主机实现；当前工具只推广 Windows / Android。
+0.1.5 已接入客户端和本地发行工具。原开发轮未部署目录或发布 Release；2026-11-13 的实际整合、三端包与部署状态以[发布记录](releases/0.1.5-validation.md)为准。产品规则见 [spec](../spec/automatic-updates.md)，实测与限制见 [验证记录](client-updates-0.1.5-validation.md)。该阶段工具仅推广 Windows 和 Android。自 0.3.2 起，正式冻结的目录还必须包含 `linux-x86_64-deb`，签名服务与生产控制器均校验同一份 DEB。[DEB 发布顺序](linux-deb-updates-implementation.md#22-发布顺序)
 
 ## 1. 用户入口与首次升级
 
@@ -86,7 +86,7 @@ Android 加入目标 `android-universal-apk`：`version/commit/notes/file/url` �
 
 1. 从审核后的同一提交/tag 由 GitHub Actions 构建三端未签名产物（见 [CI/CD 计划](ci-cd-plan.md)），维护者在本机签名并验证三端中本次已就绪的资产。推送分支不等于完成评审。
 2. 上传并公开 GitHub Release 资产与 `.sig`/校验值，确认最终版本化 URL 能匿名下载。不能先推广尚不可下载的包，也不覆盖旧资产。
-3. 使用真实完整 commit、证书摘要和最终 URL 生成目录。只加入已就绪目标；后补平台时保留其他有效条目，增加序号。当前工具拒绝尚未实现的 Linux 目标。
+3. 使用真实完整 commit、证书摘要和最终 URL 生成目录。只加入已就绪目标；后补平台时保留其他有效条目，增加序号。0.3.2 起整份正式目录须同时验证 Windows、Android 和 Linux DEB。审核前的旧标签按其原始制品和目标恢复。
 4. 将版本化目录复制到官网静态 `/updates/stable/`，最后原子替换 `current.json`，使用短缓存 TTL。该路径不经过账号 API；签名信封与资产均无需登录。
 5. 用隔离 U1 客户端执行 U1→U2 真实下载/更新，核对最新输入、离线 outbox 和所有空间。每个平台独立记录，不以“有附件”或“验证签名”代替安装验收。
 6. 定期检查目录有效期；即使没有新版本，也需复核并用更高序号重新签发。过期只暂停更新，不影响本机记笔记。

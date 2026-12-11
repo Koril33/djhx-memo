@@ -1,6 +1,6 @@
 # Linux DEB 应用内更新实施计划
 
-目标发行：[0.3.2](../spec/client-0.3.2.md)。设计待实施。本轮交付[规范](../spec/linux-deb-updates.md)、方案对比和计划。尚未运行安装、认证、权限或设备验收，也未准备新发行版本。
+目标发行：[0.3.2](../spec/client-0.3.2.md)。候选按[规范](../spec/linux-deb-updates.md)接入。下列矩阵用于验收，执行进展见[验证记录](releases/0.3.2-validation.md)。
 
 ## 1. 安装方案对比
 

@@ -4,7 +4,7 @@
 
 ## 入口
 
-- 0.3.2 计划：[三项发行契约](../spec/client-0.3.2.md) · [实施顺序与验收矩阵](client-0.3.2-development.md) · [独立评审](reviews/client-0.3.2-scope-review.md)。
+- 0.3.2：[三项发行契约](../spec/client-0.3.2.md) · [实施顺序与验收矩阵](client-0.3.2-development.md) · [范围评审](reviews/client-0.3.2-scope-review.md) · [实施交叉评审](reviews/client-0.3.2-implementation.md) · [候选验证](releases/0.3.2-validation.md)。
 
 - 0.3.0 开发：[发行范围与编辑器契约](../spec/client-0.3.0.md)、[开发与验收计划](client-0.3.0-development.md)。
 
@@ -24,7 +24,7 @@
 - 版本治理验证：[脚本、CI 与构建记录](release-versioning-validation.md)。
 - 自动生产发行：[操作入口](production-release.md)、[完整契约](../spec/automated-release-deployment.md)与[前期可行性验证](release-automation-feasibility.md)。
 - 自动化实施：[脚本、GitHub、服务器隔离与安装记录](release-automation-validation.md)。
-- Linux DEB 应用内更新（待实施）：[产品契约](../spec/linux-deb-updates.md) · [方案对比与实施计划](linux-deb-updates-implementation.md)。
+- Linux DEB 应用内更新：[产品契约](../spec/linux-deb-updates.md) · [方案对比与实施计划](linux-deb-updates-implementation.md)。
 - CI/CD：[ci-cd-plan](ci-cd-plan.md)　GitHub Actions（决策见 [ADR-0017](adr/0017-github-actions-ci.md)）。
 - 品牌：[brand-guidelines](brand-guidelines.md)　母版与尺寸；[brand-change-workflow](brand-change-workflow.md)　变更流程。
 - 合规：[licensing](licensing.md)　[安全政策](../SECURITY.md)　[开源准备](open-source-readiness.md)　[AI 开发指南](ai-development.md)。

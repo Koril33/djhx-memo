@@ -41,8 +41,10 @@ pub use storage_inventory::{NativeStorageOverview, native_storage_overview, stor
 pub use storage_paths::{
     APPLICATION_ID, StoragePaths, prepare_storage, private_directory, valid_app_id,
 };
+pub use update_catalog::linux_deb::{verify_linux_deb_catalog, verify_linux_deb_identity};
 pub use update_catalog::{
-    AndroidRelease, Release, UpdateService, validate_published_asset, validate_published_catalog,
+    AndroidRelease, MAX_CATALOG_BYTES, Release, UpdateService, validate_published_asset,
+    validate_published_catalog,
 };
 
 use base64::Engine as _;

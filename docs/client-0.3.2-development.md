@@ -1,8 +1,8 @@
 # 0.3.2 开发与验收计划
 
-状态：范围已定，功能和下列验收均待执行。行为以[发行契约](../spec/client-0.3.2.md)和[DEB 更新契约](../spec/linux-deb-updates.md)为准。
+状态：候选实现与验收进行中。实际结果见[验证记录](releases/0.3.2-validation.md)。行为以[发行契约](../spec/client-0.3.2.md)和[DEB 更新契约](../spec/linux-deb-updates.md)为准。
 
-本次文档交叉评审的发现和修订见[评审记录](reviews/client-0.3.2-scope-review.md)。
+发行范围与验收标准的修订见[规范评审](reviews/client-0.3.2-scope-review.md)。代码评审发现、修正及复核见[实施交叉评审](reviews/client-0.3.2-implementation.md)。
 
 ## 1. 实施顺序
 

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/libexec/djhx-memo/install-deb --check-apt-plan
