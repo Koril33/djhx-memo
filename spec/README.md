@@ -10,6 +10,7 @@
 | [release-versioning.md](release-versioning.md) | 统一发行来源、递增、开发构建、tag 和版本检查 |
 | [automated-release-deployment.md](automated-release-deployment.md) | 自动发行、Go/Web受限部署、备份/租约/推广顺序；设施及隔离验证见[实施记录](../docs/release-automation-validation.md)，首次正式发行按实际结果验收 |
 | [client-0.2.14.md](client-0.2.14.md) | 首次同步、设备记录删除、桌面切换稳定性；0.2.14仅准备Release draft，实际制品见发行记录 |
+| [cli-client.md](cli-client.md) | **待实施**：mxm 首版范围、平台、数据隔离、写入与同步、归档及更新契约 |
 | [web-client.md](web-client.md) / [web-openapi.yaml](web-openapi.yaml) | Web 专项首版：同源账号登录、权威笔记读写、浏览器交互和验收 |
 | [client-0.2.13.md](client-0.2.13.md) | **已实现，验收/开放中**：Web 账号端加固（草稿会话隔离、回执持久化、分享确认绑定）与 server 0.1.10 导出/搜索/附件边界 |
 | [client-0.2.12.md](client-0.2.12.md) | **候选分支已实现，仍在三端验收**：Android 图文排版、剪贴板插图、带图分享与空间设置改版 |

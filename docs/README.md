@@ -46,4 +46,4 @@
 - Web 专项：[可行性评估](research/web-client-feasibility.md)、[Web 首版契约](../spec/web-client.md)、[开发与验证计划](web-client-development.md)。
 - 独立 Web 客户端：[可行性评估](research/web-client-feasibility.md)、[开发计划](web-client-development.md)、[验证记录](web-client-validation.md)。
 - 自动更新：[automatic-update-design](automatic-update-design.md)、[update-publishing](update-publishing.md) 与 [调研](research/rust-gui-auto-update-survey.md)。
-- CLI 专项：[客户端设计草案](cli-client-design.md)、[分阶段开发计划](cli-development-plan.md)。历史调研：[cli-design](research/cli-design.md) 与 [跨平台编译调研](research/cli-cross-platform-survey.md)（尚未实现，非 spec 契约）。
+- CLI 专项（待实施）：[首版规范](../spec/cli-client.md)、[分阶段开发与验收矩阵](cli-development-plan.md)、[前期设计记录](cli-client-design.md)。

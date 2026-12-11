@@ -1,4 +1,6 @@
-# CLI 客户端设计草案
+# CLI 客户端前期设计记录
+
+**历史草案。** 已确认的产品范围与行为以 [mxm 首版规范](../spec/cli-client.md) 为准，阶段与出口见[开发与验收计划](cli-development-plan.md)。下文保留立项前的取舍及来源，其中“后续”是当时的分类。
 
 本提案以 0.3.0 源码为基线，面向 Windows 和 Linux 的终端用户。首个完整版本的目标是用编辑器和管道处理 Markdown，离线保存，在用户要求时完成一次账号同步。可执行文件名为 `mxm`（Windows 为 `mxm.exe`）。实施及验收见[分阶段计划](cli-development-plan.md)。
 
