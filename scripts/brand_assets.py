@@ -196,17 +196,17 @@ def names(profile,output):
 def metadata(profile,check):
     en = profile['names']['en']; zh = profile['names']['zh-CN']
     actual = json.loads((ROOT/'desktop/src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
-    assert actual['identifier'] == 'app.djhx.memo' and actual['mainBinaryName'] == 'djhx-memo'
+    assert actual['identifier'] == 'site.djhx.memo' and actual['mainBinaryName'] == 'djhx-memo'
     linux = json.loads((ROOT/'desktop/src-tauri/tauri.linux.conf.json').read_text(encoding='utf-8'))
     assert linux['productName'] == 'djhx-memo'
     gradle = (ROOT/'android/app/build.gradle.kts').read_text(encoding='utf-8')
-    assert re.search(r'^\s*applicationId\s*=\s*"app\.djhx\.memo"\s*$', gradle, re.M)
+    assert re.search(r'^\s*applicationId\s*=\s*"site\.djhx\.memo"\s*$', gradle, re.M)
     installer = (ROOT/'desktop/src-tauri/windows/installer.nsi').read_text(encoding='utf-8')
-    assert re.search(r'^!define INSTALLIDENTITY "简记"$', installer, re.M)
+    assert re.search(r'^!define INSTALLIDENTITY "{{bundle_id}}"$', installer, re.M)
     path = ROOT/'desktop/src-tauri/tauri.conf.json'; text = path.read_text(encoding="utf-8")
     new = text
     for key in ('productName','title','startMenuFolder'):
-        new = re.sub(r'("'+key+r'":\s*)"[^"]*"',lambda m:m[1]+json.dumps(en),new,count=1)
+        new = re.sub(r'("'+key+r'":\s*)"[^"]*"',lambda m:m[1]+json.dumps(en if key != 'startMenuFolder' else f"{en} ({actual['identifier']})"),new,count=1)
     edits = [(path,text,new)]
     path = ROOT/'desktop/index.html'; text = path.read_text(encoding='utf-8')
     assert text.count('<title>') == 1
@@ -226,7 +226,7 @@ def metadata(profile,check):
 def main():
     parser = argparse.ArgumentParser(description=__doc__); parser.add_argument('--check',action='store_true'); args = parser.parse_args()
     profile = json.loads((ROOT/'assets/brand/profile.json').read_text(encoding="utf-8"))
-    assert profile['identity'] == {'application_id':'app.djhx.memo','binary':'djhx-memo','windows_install_identity':'简记'}
+    assert profile['identity'] == {'application_id':'site.djhx.memo','binary':'djhx-memo','windows_install_identity':'site.djhx.memo'}
     outputs = images(profile); web_icons(outputs); names(profile,outputs)
     for name,body in outputs.items():
         target(name)

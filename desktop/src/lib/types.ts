@@ -95,6 +95,7 @@ export interface Device {
 export interface RuntimeInfo {
   tray_available: boolean;
   debug_http: boolean;
+  linux: boolean;
   version: string;
 }
 export type Request = { action: string; [key: string]: unknown };

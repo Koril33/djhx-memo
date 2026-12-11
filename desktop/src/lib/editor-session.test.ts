@@ -29,6 +29,38 @@ function setup(handler: (req: Request) => Promise<Note>) {
 afterEach(() => vi.useRealTimers());
 
 describe('edit commit buffer', () => {
+  it('serializes preview task writes before a navigation or a lifecycle flush completes', async () => {
+    const { editor, invoke } = setup(async (request) => note(request.content as string, '2'));
+    await editor.open(note());
+    editor.edit('- [ ] task');
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writes: string[] = [];
+    const first = editor.runPreviewTask(async (flushEdits) => {
+      await flushEdits();
+      writes.push('first');
+      await delayed;
+    });
+    const second = editor.runPreviewTask(async () => {
+      writes.push('second');
+      throw new Error('stale task');
+    });
+    const rejecting = expect(second).rejects.toThrow('stale task');
+    const finishing = editor.finishLifecycle(async () => {
+      writes.push('finish');
+    });
+    await vi.waitFor(() => expect(writes).toEqual(['first']));
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(editor.committed).toBe('- [ ] task');
+    release();
+    await first;
+    await rejecting;
+    await finishing;
+    expect(writes).toEqual(['first', 'second', 'finish']);
+    editor.dispose();
+  });
   it('exports the unsaved snapshot after storage failure without adopting later input', async () => {
     const { editor } = setup(async () => {
       throw new Error('fixture storage failure');

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderMarkdown, safeUrl } from './markdown';
+import { taskMarkup } from './preview-content';
 
 describe('restricted Markdown preview', () => {
   it('shows raw HTML as text and never loads images or embeds', () => {
@@ -33,6 +34,47 @@ describe('restricted Markdown preview', () => {
       6, 7, 9,
     ]);
     expect(renderMarkdown(source, false)).not.toContain('data-task-line');
+  });
+  it('uses owned task controls in loose, mixed and deeply nested lists', () => {
+    const source = [
+      '1. before',
+      '',
+      '2. [ ] same',
+      '   continuation',
+      '',
+      '   > - [x] same',
+      '   >   - [ ] same',
+      '',
+      '3. [x] same',
+      '',
+      '   ~~~',
+      '   - [ ] same',
+      '   ~~~',
+      '',
+      '- - [ ] same',
+    ].join('\r\n');
+    const html = renderMarkdown(source);
+    expect([...html.matchAll(/data-task-line="(\d+)"/g)].map((m) => Number(m[1]))).toEqual([
+      2, 5, 6, 8, 14,
+    ]);
+    expect(html).toContain('<li><p>before</p>');
+    expect(html.match(/<li class="task-list-item">/g)).toHaveLength(5);
+    expect(html).toMatch(/<div class="task-content"><p>same\ncontinuation<\/p>/);
+    expect(html).toContain('<pre><code>- [ ] same');
+  });
+  it('keeps task-only updates structurally identical including sibling code blocks', () => {
+    const source = '~~~md\n- [ ] code\n~~~\n\n- [ ] **label**\n- [x] sibling';
+    const before = taskMarkup(renderMarkdown(source, true, 'before'));
+    const after = taskMarkup(
+      renderMarkdown(source.replace('- [ ] **label', '- [x] **label'), true, 'after'),
+    );
+    expect([...before.controls.keys()]).toEqual(['4', '5']);
+    expect(after.structure).toBe(before.structure);
+    expect(after.controls.get('4')).toContain('aria-checked="true"');
+    expect(after.controls.get('5')).toContain('data-preview-version="after"');
+    expect(taskMarkup(renderMarkdown(source.replace('sibling', 'edited'))).structure).not.toBe(
+      before.structure,
+    );
   });
   it('uses bundled vector task marks and exposes read-only checked state without action glyphs', () => {
     const source = '- [x] done\n\n<svg><text>untrusted</text></svg>';

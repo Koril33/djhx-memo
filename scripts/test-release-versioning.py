@@ -292,7 +292,7 @@ class ArtifactTests(unittest.TestCase):
         apk = self.root / "djhx-memo-1.2.3-android.apk"
         apk.write_bytes(b"fixture")
         for code, version in [(41, "1.2.3"), (42, "1.2.4")]:
-            text = f"package: name='app.djhx.memo' versionCode='{code}' versionName='{version}'"
+            text = f"package: name='site.djhx.memo' versionCode='{code}' versionName='{version}'"
             with patch.object(artifacts, "run", return_value=text), self.assertRaises(ValueError):
                 artifacts.verify("android", apk, self.expected, build_tools=self.root)
 

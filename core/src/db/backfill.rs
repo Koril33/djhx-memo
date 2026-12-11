@@ -132,15 +132,14 @@ pub(crate) fn start(engine: &Arc<Engine>) -> Worker {
                         .find(|p| p.id == r.selected && !p.read_only && p.kind == "account")
                         .cloned()
                 });
-                for profile in [Some(Profile::local()), selected].into_iter().flatten() {
+                for profile in [Some(engine.local_profile()), selected]
+                    .into_iter()
+                    .flatten()
+                {
                     if complete.contains(&profile.id) {
                         continue;
                     }
-                    let path = engine.path(&profile);
-                    if !path.is_file() {
-                        continue;
-                    }
-                    if let Ok(mut db) = open(&path) {
+                    if let Ok(mut db) = engine.open_db(&profile) {
                         // Prefer to retry over waiting behind a user write.
                         let _ = db.busy_timeout(Duration::from_millis(40));
                         let Ok(registry) = engine.registry.try_lock() else {

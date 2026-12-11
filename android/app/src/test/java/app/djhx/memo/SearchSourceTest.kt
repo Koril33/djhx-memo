@@ -12,7 +12,10 @@ class SearchSourceTest {
     }
 
     @Test fun userInfoQueryAndFragmentAreDropped() {
-        assertEquals("notes.example.invalid/v1", serverHostDisplay("https://user:pass@notes.example.invalid/v1?x=1#frag"))
+        assertEquals(
+            "notes.example.invalid/v1",
+            serverHostDisplay("https://user:pass@notes.example.invalid/v1?x=1#frag"),
+        )
     }
 
     @Test fun unparseableOrEmptyUrlIsNull() {

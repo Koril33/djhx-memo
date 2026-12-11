@@ -29,14 +29,26 @@
     source_changing?: boolean;
     downloaded_from?: string;
     manual_download_supported?: boolean;
+    custom_base_url?: string;
+    browser_mirror_supported?: boolean;
+    browser_release_version?: string;
+    catalog_url?: string;
+    catalog_verified?: boolean;
+    selected_package_url?: string;
+    observed_package_url?: string;
+    cache_location?: string;
+    package_verified?: boolean;
   };
   let status: Status | null = null;
   let installing = false;
   let preferencesPending = false;
   let installError = '';
   let polling = false;
+  let mirrorOpen = false;
+  let packageSaved = false;
+  let mirrorBase = '';
   $: commandPending = $updateCommandPending;
-  $: managed = status?.target === 'system-managed';
+  $: managed = status?.target === 'system-managed' || status?.target === 'linux-browser-deb';
   $: errorCode = installError || (status?.error !== 'UPDATE_CANCELED' ? status?.error : '');
   $: phase = status?.phase ?? 'idle';
   const names: Record<string, [string, string]> = {
@@ -125,6 +137,15 @@
         installError = name === 'snapshot' ? 'UPDATE_STORAGE' : 'UPDATE_INSTALL';
     }
   }
+  async function exportPackage() {
+    packageSaved = false;
+    installError = '';
+    try {
+      packageSaved = !!(await runUpdateCommand(() => native<boolean>('export_verified_update')));
+    } catch (error) {
+      installError = typeof error === 'string' ? error : 'UPDATE_STORAGE';
+    }
+  }
   function primaryAction() {
     if (phase === 'ready') return apply();
     return action(phase === 'available' ? 'download' : 'check');
@@ -152,12 +173,17 @@
       preferencesPending = false;
     }
   }
-  async function changeSource(source: string) {
+  async function changeSource(source: string, customBaseUrl?: string) {
     installError = '';
     try {
       const result = await runSourceChange(
         () => native('update_invoke', { action: 'cancel' }),
-        () => native<string>('update_invoke', { action: 'source', downloadSource: source }),
+        () =>
+          native<string>('update_invoke', {
+            action: 'source',
+            downloadSource: source,
+            customBaseUrl,
+          }),
       );
       if (result !== undefined) status = JSON.parse(result);
     } catch {
@@ -214,6 +240,9 @@
         on:change={(event) => changeSource(event.currentTarget.value)}
       >
         <option value="memo">memo.djhx.site</option><option value="github">GitHub</option>
+        {#if status?.download_source === 'custom'}
+          <option value="custom" disabled>{zh ? '自定义镜像' : 'Custom mirror'}</option>
+        {/if}
       </select></label
     >
     <p class="update-muted">
@@ -229,8 +258,41 @@
         {zh ? '本包下载来源：' : 'This package was downloaded from: '}{status.downloaded_from ===
         'memo'
           ? 'memo.djhx.site'
-          : 'GitHub'}
+          : status.downloaded_from === 'github'
+            ? 'GitHub'
+            : status.custom_base_url}
       </p>{/if}
+    {#if !managed || status?.browser_mirror_supported}
+      {#if mirrorOpen}
+        <form on:submit|preventDefault={() => changeSource('custom', mirrorBase.trim())}>
+          <label class="update-preference">
+            <span>{zh ? 'HTTPS 镜像基址' : 'HTTPS mirror base URL'}</span>
+            <input
+              type="url"
+              maxlength="2048"
+              placeholder="https://mirror.example/releases/"
+              bind:value={mirrorBase}
+              required
+            />
+          </label>
+          <button class="text-button" type="submit" disabled={busy}
+            >{zh ? '保存镜像' : 'Save mirror'}</button
+          >
+          <button class="text-button" type="button" on:click={() => (mirrorOpen = false)}
+            >{zh ? '收起' : 'Close'}</button
+          >
+        </form>
+      {:else}
+        <button
+          class="text-button"
+          disabled={!status || (busy && phase !== 'downloading')}
+          on:click={() => {
+            mirrorBase = status?.custom_base_url ?? '';
+            mirrorOpen = true;
+          }}>{zh ? '设置 HTTPS 下载镜像' : 'Set HTTPS download mirror'}</button
+        >
+      {/if}
+    {/if}
     {#if status?.source_error}<p class="update-error" role="alert">
         {label(errors[status.source_error])}
       </p>{/if}
@@ -238,6 +300,45 @@
       >{zh ? '在 GitHub 查看发行版本' : 'View releases on GitHub'}</button
     >
   </div>
+  {#if status}
+    <div class="update-card update-locations">
+      <p>{zh ? '签名目录' : 'Signed catalog'} · {status.catalog_url ?? '—'}</p>
+      <p class="update-muted">
+        {status.catalog_verified
+          ? zh
+            ? '目录已核验'
+            : 'Catalog verified'
+          : zh
+            ? '目录尚未核验'
+            : 'Catalog not verified'}
+      </p>
+      <p>{zh ? '所选包地址' : 'Selected package URL'} · {status.selected_package_url ?? '—'}</p>
+      {#if status.observed_package_url}<p>
+          {zh ? '实际下载地址' : 'Observed download URL'} · {status.observed_package_url}
+        </p>{/if}
+      {#if !managed}
+        {#if status.package_verified}
+          <button class="text-button" disabled={busy} on:click={exportPackage}>
+            {zh ? '另存已核验安装包…' : 'Save verified package as…'}
+          </button>
+          {#if packageSaved}<p role="status">{zh ? '已另存安装包。' : 'Package saved.'}</p>{/if}
+        {/if}
+        <p>{zh ? '更新缓存' : 'Update cache'} · {status.cache_location ?? '—'}</p>
+        <button class="text-button" disabled={busy} on:click={() => action('clear_cache')}>
+          {zh ? '清理安装包缓存' : 'Clear package cache'}
+        </button>
+        <p class="update-muted">
+          {status.package_verified
+            ? zh
+              ? '安装包已核验'
+              : 'Package verified'
+            : zh
+              ? '安装包尚未核验'
+              : 'Package not verified'}
+        </p>
+      {/if}
+    </div>
+  {/if}
   {#if status?.last_checked && !managed}<p class="update-last">
       {zh ? '上次检查' : 'Last checked'} · {formatTime(
         new Date(status.last_checked * 1000).toISOString(),
@@ -249,17 +350,26 @@
   {#if managed}
     <div class="update-card">
       <h4>{zh ? '通过 DEB 安装包更新' : 'Update with the DEB package'}</h4>
+      {#if status?.browser_mirror_supported && status.download_source === 'custom'}
+        <button class="text-button" disabled={busy} on:click={() => action('check')}>
+          {zh ? '核验发行目录以获取镜像地址' : 'Verify catalog to locate the mirror package'}
+        </button>
+        {#if status.browser_release_version}<p>v{status.browser_release_version}</p>{/if}
+      {/if}
       <p class="update-muted">
         {zh
-          ? '从官网下载适合本机的 DEB，覆盖安装即可保留原有笔记。'
-          : 'Download the DEB from the website and install it over this version to keep your notes.'}
+          ? '在浏览器下载 DEB 后，通过系统包管理器安装。'
+          : 'Download the DEB in your browser and install it with your package manager.'}
       </p>
       {#if status?.manual_download_supported === false}<p class="update-muted">
           {zh
             ? '此架构暂无 DEB，请查看下载页。'
             : 'No DEB is available for this architecture. Visit the download page.'}
         </p>{/if}
-      <button class="primary-button" on:click={() => action('download_page')}
+      <button
+        class="primary-button"
+        on:click={() => action('download_page')}
+        disabled={!!status && !status.selected_package_url}
         >{zh ? '下载最新 DEB（在浏览器中打开）' : 'Download latest DEB (opens browser)'}</button
       >
       {#if errorCode}<p class="update-error" role="alert">{label(errors[errorCode])}</p>{/if}
@@ -351,6 +461,9 @@
 </section>
 
 <style>
+  .update-locations {
+    overflow-wrap: anywhere;
+  }
   .updates-page {
     display: grid;
     gap: 16px;

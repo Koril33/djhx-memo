@@ -16,6 +16,7 @@
   import {
     Decoration,
     EditorView,
+    drawSelection,
     keymap,
     highlightActiveLine,
     lineNumbers,
@@ -47,6 +48,8 @@
   export let documentId = '';
   export let documentGeneration = '';
   export let cacheable = true;
+  export let drawEditorSelection = false;
+  export let taskBefore: string | undefined = undefined;
   const documentStates = new DocumentStates();
   export let highlights: CodeHighlights | undefined = undefined;
   export let composing = false;
@@ -148,6 +151,7 @@
       lineHeight: '1.70',
     },
     '.cm-content': { padding: '32px 24px 96px', caretColor: 'var(--green)' },
+    '.cm-cursor': { borderLeftColor: 'var(--green)' },
     '.cm-line': { padding: '0 6px' },
     '.cm-activeLine': { backgroundColor: 'var(--editor-active)' },
     '.cm-selectionBackground': { backgroundColor: 'var(--editor-selection) !important' },
@@ -335,6 +339,9 @@
       doc: text,
       extensions: [
         history(),
+        // WebKitGTK can leave a native caret rectangle after a note changes
+        // while the editor is blurred. Keep the real selection for input.
+        drawEditorSelection ? drawSelection() : [],
         highlightActiveLine(),
         lineNumbers(),
         markdown(),
@@ -530,9 +537,20 @@
   $: normalizedValue = value.replace(/\r\n?/g, '\n');
   $: if (view && view.state.doc.toString() !== normalizedValue) {
     // CodeMirror owns composition. A state/event refresh must not interrupt the IME.
-    if (!view.composing) {
+    if (!view.compositionStarted && !composing) {
+      const current = view.state.doc.toString();
+      let from = 0;
+      let to = current.length;
+      let end = normalizedValue.length;
+      // A confirmed task write has one changed ASCII marker. Apply only that
+      // replacement so the active document's cursor and viewport stay put.
+      if (taskBefore?.replace(/\r\n?/g, '\n') === current && current.length === end) {
+        while (from < end && current[from] === normalizedValue[from]) from++;
+        while (to > from && current[to - 1] === normalizedValue[to - 1]) to--;
+        end = to;
+      }
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: normalizedValue },
+        changes: { from, to, insert: normalizedValue.slice(from, end) },
         annotations: Transaction.remote.of(true),
       });
     }

@@ -22,7 +22,7 @@ impl Engine {
                     return Err(AppError::new("INVALID_REQUEST", "批次中存在重复笔记"));
                 }
                 let _guard = self.writable(profile)?;
-                let mut database = db::open(&self.path(profile))?;
+                let mut database = self.open_db(profile)?;
                 let note = set_deleted(
                     &mut database,
                     &id,
@@ -57,7 +57,7 @@ impl Engine {
                     return Err(AppError::new("INVALID_REQUEST", "批次中存在重复笔记"));
                 }
                 let _guard = self.writable(profile)?;
-                let mut database = db::open(&self.path(profile))?;
+                let mut database = self.open_db(profile)?;
                 let note = crate::purge::request(
                     &mut database,
                     &id,
@@ -105,7 +105,7 @@ impl Engine {
             return Err(AppError::new("IMPORT_EMPTY", "Markdown 文件内容为空"));
         }
         let _guard = self.writable(profile)?;
-        let mut database = db::open(&self.path(profile))?;
+        let mut database = self.open_db(profile)?;
         let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let note = db::create(
             &tx,

@@ -28,7 +28,7 @@ def main():
     trust = json.loads((root / "config/update-trust.json").read_text(encoding="utf-8-sig"))
     manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    payload = {"schema_version": 1, "application_id": "app.djhx.memo", "channel": "stable",
+    payload = {"schema_version": 1, "application_id": "site.djhx.memo", "channel": "stable",
                "sequence": str(manifest["sequence"]), "issued_at": now.isoformat(),
                "expires_at": (now + timedelta(days=30)).isoformat(), "targets": {},
                "withdrawn": manifest.get("withdrawn", [])}

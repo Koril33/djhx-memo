@@ -1,5 +1,7 @@
 # 统一产品发行
 
+> 0.3.0 正在进行[候选验证](releases/0.3.0-validation.md)。新 ID 和目录的安装及数据保全按[存储专项](../spec/client-storage.md)执行，同版编辑器验收见[开发与验收计划](client-0.3.0-development.md)。实际发行仍按下述版本、签名与授权流程。
+
 版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行。日常操作见[生产发行入口](production-release.md)：维护者审阅合并后执行publish，以正式tag授权本次公开与部署。
 
 ## 准备与检查

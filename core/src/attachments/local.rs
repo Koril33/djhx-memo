@@ -218,17 +218,12 @@ impl Object {
         Ok(())
     }
 
-    pub(super) fn read(
-        &self,
-        root: &std::path::Path,
-        profile: &str,
-        digest: &str,
-    ) -> Result<Vec<u8>> {
+    pub(super) fn read(&self, root: &std::path::Path, digest: &str) -> Result<Vec<u8>> {
         let size = self.size as usize;
         if !valid_id(&self.generation) || !(1..=MAX_OUTPUT).contains(&size) {
             return Err(missing());
         }
-        let dir = Directory::open(root, profile, false).map_err(|_| missing())?;
+        let dir = Directory::open(root, false).map_err(|_| missing())?;
         let file = dir
             .read(&format!("blob-{}", self.generation))
             .map_err(|_| missing())?;
@@ -238,6 +233,33 @@ impl Object {
         }
         Ok(bytes)
     }
+}
+
+/// Copies registered, verified generations into an unpublished recovery space.
+pub(crate) fn preserve_space_files(
+    db: &Connection,
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> Result<()> {
+    let mut statement = db.prepare("SELECT digest FROM attachment_objects ORDER BY digest")?;
+    let digests = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let directory = Directory::open(destination.parent().ok_or_else(missing)?, false)?;
+    for digest in digests {
+        let digest = digest?;
+        let Some(meta) = object(db, &digest)? else {
+            continue;
+        };
+        // A missing or corrupt object stays absent in the copy. The original
+        // database and files remain available as evidence.
+        let Ok(bytes) = meta.read(source, &digest) else {
+            continue;
+        };
+        let mut file = directory.create(&format!("blob-{}", meta.generation))?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
+    directory.sync_names()?;
+    Ok(())
 }
 
 /// Verified bytes from a saved local note's attachment reference.
@@ -452,7 +474,7 @@ impl Engine {
         if profile.kind != "local" || profile.read_only {
             return Err(missing());
         }
-        let db = db::open(&self.path(profile))?;
+        let db = self.open_db(profile)?;
         let mut stmt = db.prepare("SELECT generation,size FROM attachment_objects")?;
         let mut rows = stmt.query([])?;
         let mut dir = None;
@@ -464,7 +486,10 @@ impl Engine {
                 return Err(missing());
             }
             if dir.is_none() {
-                dir = Some(Directory::open(&self.root, &profile.id, false).map_err(|_| missing())?)
+                dir = Some(
+                    Directory::open(&self.dataset.space_dir(profile), false)
+                        .map_err(|_| missing())?,
+                )
             }
             let f = dir
                 .as_ref()
@@ -498,7 +523,7 @@ impl Engine {
         if !valid_id(&request_id) {
             return Err(invalid());
         }
-        let db = db::open(&self.path(&profile))?;
+        let db = self.open_db(&profile)?;
         let tx = db.unchecked_transaction()?;
         let out = if let Some(receipt) = Receipt::find(&tx, &request_id)? {
             json!({"committed":true,"note":receipt.current_note(&tx, profile.kind=="account")?,"note_id":receipt.note_id,"generation":receipt.generation.to_string(),"may_shift_color":receipt.may_shift_color})
@@ -513,7 +538,7 @@ impl Engine {
         let profile = text(request, "profile_id")?;
         let selection = self.selection_revision.load(Ordering::Acquire);
         let (_guard, profile) = self.check_image_selection(&profile, selection)?;
-        let db = db::open(&self.path(&profile))?;
+        let db = self.open_db(&profile)?;
         if profile.kind != "account" || !enabled(&db)? {
             return Err(AppError::new(
                 "ATTACHMENTS_NOT_AVAILABLE",
@@ -531,7 +556,7 @@ impl Engine {
         selection: u64,
     ) -> Result<(MutexGuard<'_, Registry>, Profile)> {
         let registry = lock(&self.registry)?;
-        if registry.selected != profile
+        if registry.selected != self.profile_key(profile)
             || self.selection_revision.load(Ordering::SeqCst) != selection
         {
             return Err(AppError::new("PROFILE_CHANGED", "空间已切换，未修改笔记"));
@@ -539,10 +564,10 @@ impl Engine {
         let selected = registry
             .profiles
             .iter()
-            .find(|p| p.id == profile)
+            .find(|p| p.id == self.profile_key(profile))
             .cloned()
             .ok_or_else(invalid)?;
-        if selected.kind == "account" && bootstrap::pending(&db::open(&self.path(&selected))?)? {
+        if selected.kind == "account" && bootstrap::pending(&self.open_db(&selected)?)? {
             return Err(bootstrap::not_ready());
         }
         Ok((registry, selected))
@@ -557,7 +582,7 @@ impl Engine {
         let edit = Insertion::parse(&serde_json::from_str(request)?)?;
         let profile = {
             let (_guard, profile) = self.check_image_selection(&edit.profile, edit.selection)?;
-            self.require_image_write(&profile, &db::open(&self.path(&profile))?)?;
+            self.require_image_write(&profile, &self.open_db(&profile)?)?;
             profile
         };
         let _slot = self
@@ -586,29 +611,35 @@ impl Engine {
             ]))?)
         );
 
-        let mut db = db::open(&self.path(&profile))?;
+        let mut db = self.open_db(&profile)?;
         let current = object(&db, &prepared.digest)?;
-        let mut staged =
-            if current.is_some_and(|o| o.read(&self.root, &profile.id, &prepared.digest).is_ok()) {
-                None
-            } else {
-                let generation = id();
-                let stage = Staged::prepare(&self.root, &profile.id, &generation, &prepared.bytes)?;
-                let mime = match prepared.mime {
-                    ImageMime::Jpeg => "image/jpeg",
-                    ImageMime::Png => "image/png",
-                };
-                Some((
-                    stage,
-                    Object {
-                        generation,
-                        mime: mime.into(),
-                        size: prepared.bytes.len() as u32,
-                        width: prepared.width,
-                        height: prepared.height,
-                    },
-                ))
+        let mut staged = if current.is_some_and(|o| {
+            o.read(&self.dataset.space_dir(&profile), &prepared.digest)
+                .is_ok()
+        }) {
+            None
+        } else {
+            let generation = id();
+            let stage = Staged::prepare(
+                &self.dataset.space_dir(&profile),
+                &generation,
+                &prepared.bytes,
+            )?;
+            let mime = match prepared.mime {
+                ImageMime::Jpeg => "image/jpeg",
+                ImageMime::Png => "image/png",
             };
+            Some((
+                stage,
+                Object {
+                    generation,
+                    mime: mime.into(),
+                    size: prepared.bytes.len() as u32,
+                    width: prepared.width,
+                    height: prepared.height,
+                },
+            ))
+        };
         let (guard, profile) = self.check_image_selection(&edit.profile, edit.selection)?;
         let tx = db.transaction_with_behavior(Immediate)?;
         self.require_image_write(&profile, &tx)?;
@@ -699,7 +730,7 @@ impl Engine {
         if !valid_id(&note_id) {
             return Err(invalid());
         }
-        let db = db::open(&self.path(&profile))?;
+        let db = self.open_db(&profile)?;
         let tx = db.unchecked_transaction()?;
         let note = db::note(&tx, &note_id)?;
         if note.generation != generation || note.purge_state == "purged" {
@@ -770,7 +801,7 @@ impl Engine {
         if !valid_id(&note) || !valid_digest(&digest) {
             return Err(invalid());
         }
-        let db = db::open(&self.path(&profile))?;
+        let db = self.open_db(&profile)?;
         let n = db::note(&db, &note)?;
         if n.generation != expected || n.purge_state == "purged" {
             return Err(missing());
@@ -782,7 +813,7 @@ impl Engine {
         let local = object(&db, &digest)?;
         let (o, bytes) = match local {
             Some(o) if file_generation.is_none_or(|expected| o.generation == expected) => {
-                match o.read(&self.root, &profile.id, &digest) {
+                match o.read(&self.dataset.space_dir(&profile), &digest) {
                     Ok(bytes) => (o, bytes),
                     Err(e) => {
                         if profile.kind == "account"

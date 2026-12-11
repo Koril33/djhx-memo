@@ -33,15 +33,17 @@ class AppUpdates internal constructor(
 ) {
     constructor(app: MemoApplication) : this(app, UpdateCompatibility(app))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val service by lazy {
+    private val nativeService = lazy {
         UpdateService(
-            app.filesDir.resolve("updates").absolutePath,
-            "android-universal-apk",
+            app.storagePaths,
+            if (app.packageName == "site.djhx.memo") "android-universal-apk" else "system-managed",
             BuildConfig.VERSION_NAME.substringBefore('-'),
             BuildConfig.VERSION_CODE.toULong(),
             app.packageName
         )
     }
+    private val service by nativeService
+    internal fun importPreferences(bytes: ByteArray) = service.importPreferences(bytes)
     private val journal = app.getSharedPreferences("updates-install", Context.MODE_PRIVATE)
     private var confirmationIntent: Intent? = null
     private var activity = WeakReference<MainActivity>(null)
@@ -75,7 +77,7 @@ class AppUpdates internal constructor(
     /** Cancels unfinished background downloads and checks when the foreground deadline is due. */
     fun foreground(screen: MainActivity?, active: Boolean) {
         activity = WeakReference(if (active) screen else null)
-        if (!active) service.cancel()
+        if (!active && nativeService.isInitialized()) service.cancel()
         if (active) reconcileInstallation()
         if (started) {
             if (active && automaticReady && !installing) action("automatic")
@@ -110,7 +112,17 @@ class AppUpdates internal constructor(
     }
 
     /** Copies the non-sensitive native snapshot without running network work on the main thread. */
-    suspend fun refresh() { status = withContext(Dispatchers.IO) { JSONObject(service.snapshot()) } }
+    suspend fun refresh() {
+        status = updateState { service.snapshot() }
+    }
+
+    private suspend fun updateState(read: () -> String): JSONObject = withContext(Dispatchers.IO) {
+        try {
+            JSONObject(read())
+        } catch (_: CoreException) {
+            JSONObject().put("phase", "failed").put("error", "UPDATE_STORAGE")
+        }
+    }
 
     /** Sends a fixed UI intent; paths, signing keys and URLs never come from this interface. */
     fun action(name: String) { scope.launch { perform(name) } }
@@ -121,24 +133,22 @@ class AppUpdates internal constructor(
         if (name == "check" || name == "download") showInstallError(null)
         pendingCommands++
         try {
-            status = withContext(Dispatchers.IO) {
-                JSONObject(
-                    when (name) {
-                        "check" -> service.check(true)
-                        "automatic" -> {
-                            service.check(false)
-                            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                            service.download(false, !cm.isActiveNetworkMetered)
-                        }
-                        "download" -> service.download(true, false)
-                        "defer" -> service.defer()
-                        "cancel" -> {
-                            service.cancel()
-                            service.snapshot()
-                        }
-                        else -> service.snapshot()
+            status = updateState {
+                when (name) {
+                    "check" -> service.check(true)
+                    "automatic" -> {
+                        service.check(false)
+                        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                        service.download(false, !cm.isActiveNetworkMetered)
                     }
-                )
+                    "download" -> service.download(true, false)
+                    "defer" -> service.defer()
+                    "cancel" -> {
+                        service.cancel()
+                        service.snapshot()
+                    }
+                    else -> service.snapshot()
+                }
             }
         } finally { pendingCommands-- }
     }
@@ -149,7 +159,7 @@ class AppUpdates internal constructor(
         preferencesPending = true
         scope.launch {
             try {
-                status = withContext(Dispatchers.IO) { JSONObject(service.preferences(autoCheck, policy)) }
+                status = updateState { service.preferences(autoCheck, policy) }
             } finally {
                 preferencesPending = false
             }
@@ -157,14 +167,48 @@ class AppUpdates internal constructor(
     }
 
     /** A source edit cancels the old transfer and waits for Rust's operation gate. */
-    fun changeSource(source: String) {
-        if (source !in setOf("memo", "github")) return
+    fun changeSource(source: String, customBaseUrl: String? = null) {
+        if (source !in setOf("memo", "github", "custom")) return
+        if (source == "custom" && customBaseUrl == null) return
         if (preferencesPending || installing || recoveryRequired) return
         preferencesPending = true
         scope.launch {
             try {
-                status = withContext(Dispatchers.IO) { JSONObject(service.setDownloadSource(source)) }
+                status = updateState {
+                    if (customBaseUrl == null) {
+                        service.setDownloadSource(source)
+                    } else {
+                        service.setCustomDownloadBase(customBaseUrl)
+                    }
+                }
             } finally { preferencesPending = false }
+        }
+    }
+
+    /** Saves an APK through the caller's new SAF document without starting installation. */
+    internal suspend fun saveVerifiedPackage(uri: Uri) {
+        if (uri.scheme != "content") updateFailure("UPDATE_STORAGE")
+        if (installing || recoveryRequired || operationPending) {
+            updateFailure("UPDATE_BUSY")
+        }
+        val release = status.optJSONObject("candidate") ?: updateFailure("UPDATE_PACKAGE")
+        pendingCommands++
+        try {
+            withContext(Dispatchers.IO) {
+                val directory = File(app.cacheDir, "update-export")
+                uniffi.djhx_memo_core.privateBackupStaging(directory.absolutePath)
+                val temporary = File(directory, "${java.util.UUID.randomUUID()}.apk")
+                try {
+                    val code = service.saveVerifiedPackage(temporary.absolutePath)
+                    if (code != "OK") updateFailure(code)
+                    UpdateInstaller(app).verify(temporary, release)
+                    publishBackupDocument(app.contentResolver, uri, temporary)
+                } finally {
+                    temporary.delete()
+                }
+            }
+        } finally {
+            pendingCommands--
         }
     }
 

@@ -107,7 +107,7 @@ end
 1. 用 Android Studio Device Manager，或 SDK 自带的 `avdmanager`，从现有 API 35 Google Play x86_64 镜像创建 `djhx-release-api35`，记录镜像版本、ABI、内存和分辨率。使用专用 AVD 数据目录，勿重用 `Medium_Phone_API_35` 或真机。基础镜像不绑定个人 Google 账号。首次启动采用冷启动，以便验证初次配置的可复现性。[Android AVD 工具说明](https://developer.android.com/tools/avdmanager)
 2. 启动后从 `adb devices -l` 找到实际序列号，再用 `emu avd name` 核对名称。按顺序等待 ADB 状态为 `device`、`sys.boot_completed` 为 `1`、系统设置可启动且前台可查询。首次冷启动可先给 180 秒配置化上限，超时报告停在哪一步。历史探测中 ADB 有过短暂断开，成功轮在约 85 秒启动系统设置，可以据此为重试和日志保留时间。
 3. 打开系统设置，通过 UI Automator 找到一个可见控件，例如搜索或设置条目。执行返回或页面切换，并验证标题或前台页面变化，再取 Android PNG。PNG 用 Python 子进程或支持原生字节重定向的 PowerShell 写盘，验证文件能解码。ADB 仍可控制设备时，合成截图和系统应用探测可继续独立于产品 APK 执行。
-4. 正式包后续通过 `apksigner verify --print-certs` 验证证书并记录，核对 APK ABI、包名 `app.djhx.memo` 和 versionCode，再安装到该专用 AVD。覆盖阶段使用 `adb -s <序列号> install -r <APK>`，保留应用数据。若系统拒绝安装，记录真实错误、旧候选证书和版本，保留原安装状态。[Android 项目安装及测试说明](../android/README.md)
+4. 正式包通过 `apksigner verify --print-certs` 验证证书并记录，核对 APK ABI、目标应用 ID 和 versionCode，再安装到专用 AVD。同一应用 ID 的覆盖阶段使用 `adb -s <序列号> install -r <APK>`。从历史 `app.djhx.memo` 切换到 0.3.0 的 `site.djhx.memo` 时执行新装并验证两包隔离，保留原应用和数据。若系统拒绝安装，记录真实错误、候选证书和版本。[Android 项目安装及测试说明](../android/README.md)
 
 宿主 PowerShell 创建示例需先为本机设置可用的 Java 和 SDK 环境。已有同名专用 AVD 时，核对配置后复用或另选新名称。
 

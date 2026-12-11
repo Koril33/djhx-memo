@@ -1,5 +1,8 @@
 # v1 平台桥接接口
 
+> 0.3.0 待实施的特权存储桥接、成功/失败信封及 STORAGE_* 稳定错误以[存储 API](client-storage-api.md)和[S0 格式](client-storage-s0.md)为准，不复用普通笔记 action 取得本机文件权限。
+> 0.3.0 的[存储规范](client-storage.md)待实施；本页现有构造器、固定 source 和不返回文件路径的笔记接口仍反映现有实现。新增路径设置、镜像和备份的目标签名已在存储 API 细化，仍待编码，不将任意路径/URL 参数开放给 Markdown。
+
 0.1.4 增量以[单条彻底删除与协议 2 契约](permanent-deletion.md)为准，替代下文旧基线中不提供永久删除及保留正文的对应范围。普通删除/恢复行为不变；永久删除不生成冲突副本。
 
 本文件细化 [core-api](core-api.md) 的语言包装，不改变同步协议。Rust 导出 UniFFI 对象 `MemoApp`，桌面 Rust 后端直接使用同一对象。所有调用在平台的后台线程执行。
@@ -16,7 +19,7 @@
 
 构造：`MemoApp(root: String, credentials: CredentialStore, allow_insecure_http: bool)`。`root` 由平台选择，不能来自笔记正文或前端任意路径。发布构建传入 false；测试/调试构建可以显式传入 true。
 
-`CredentialStore` 回调提供 `load(profile_id) -> String?`、`save(profile_id, token) -> bool`、`remove(profile_id)`；save=false 表示只驻留进程并向用户提示。token 不返回 UI。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化。
+`CredentialStore` 提供 `load(key) -> String?`、`save(key, token) -> bool` 和 `remove(key)`。S2 由 core 以引导上下文、活动数据集、空间及设备组成不透明键，原生回调直接使用该键。保存失败时令牌只留在进程内，UI 提示该状态。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化，UI 不接收秘密或系统凭据键。
 
 `invoke(request_json: String) -> String` 接收 JSON 对象，以 `action` 区分操作。返回 `{"ok":true,"data":...}` 或 `{"ok":false,"error":{"code":"...","message":"...","retryable":false}}`。错误不含正文、密码或 token。
 
@@ -42,7 +45,7 @@
 | export | include_deleted=false, deleted_only=false | `{filename,bytes_base64}`，ZIP 由核心生成；deleted_only=true 仅导出回收站，优先于 include_deleted |
 | login | server_url, username, password, device_name | `{profile,import_count,credential_persistent}` |
 | register | 同 login，加 invite_code | 同 login |
-| switch | profile_id | ProfileInfo；本机 id 为 `local` |
+| switch | profile_id | ProfileInfo；`local` 是本机空间选择器。返回值使用该数据集实际空间 UUID |
 | import | source_profile_id="local", ids（可省略，表示全部 active） | `{imported}`；当前目标必须为账号空间 |
 | logout | 无 | `{remote_revoked}`；即使离线也清除凭据、回本机空间 |
 | devices | 无 | 设备数组，字段同 OpenAPI Device |

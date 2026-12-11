@@ -2,8 +2,8 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DJHX MEMO",
   "mainBinaryName": "djhx-memo",
-  "version": "0.2.15",
-  "identifier": "app.djhx.memo",
+  "version": "0.3.0",
+  "identifier": "site.djhx.memo",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -59,7 +59,7 @@
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": true,
         "installMode": "currentUser",
-        "startMenuFolder": "DJHX MEMO",
+        "startMenuFolder": "DJHX MEMO (site.djhx.memo)",
         "installerIcon": "icons/icon.ico",
         "template": "windows/installer.nsi"
       }

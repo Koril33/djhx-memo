@@ -3,24 +3,50 @@
 #![warn(missing_docs)]
 
 pub mod attachments;
+pub mod backup;
+pub mod backup_jobs;
 mod bootstrap;
+mod dataset;
 mod db;
 mod highlight;
 mod list_actions;
 mod markdown_export;
 mod model;
+mod native_backup;
+mod native_backup_schedule;
+mod native_preferences;
 mod purge;
 mod search;
 mod share;
+mod storage_inventory;
+pub mod storage_locations;
+mod storage_paths;
 mod sync;
 mod update_barrier;
 mod update_catalog;
+pub use dataset::{StorageInspection, inspect_storage};
 pub use markdown_export::markdown_export_filename;
+pub use native_backup::{
+    BackupCancellation, DatasetChoice, NativeVerifiedBackup, RestoreDestination,
+    native_dataset_choices, native_locations_revision, private_backup_staging,
+    verify_native_backup,
+};
+#[cfg(any(windows, target_os = "linux"))]
+pub use native_backup_schedule::NativeScheduledDirectory;
+pub use native_backup_schedule::{
+    NativeBackupSchedule, ScheduledAuthority, ScheduledBackupTarget, ScheduledDocument,
+};
+pub use native_preferences::{NativePreferences, PresentationPreferences};
+pub use storage_inventory::{NativeStorageOverview, native_storage_overview, storage_manifest};
+pub use storage_paths::{
+    APPLICATION_ID, StoragePaths, prepare_storage, private_directory, valid_app_id,
+};
 pub use update_catalog::{
     AndroidRelease, Release, UpdateService, validate_published_asset, validate_published_catalog,
 };
 
 use base64::Engine as _;
+use dataset::Dataset;
 use model::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -36,7 +62,7 @@ uniffi::setup_scaffolding!();
 /// Platform credentials remain in the native backend; tokens never enter UI JSON.
 #[uniffi::export(callback_interface)]
 pub trait CredentialStore: Send + Sync {
-    /// Loads an account token, or returns None when credentials are unavailable.
+    /// Loads the token for an opaque context/dataset/space/device key.
     fn load(&self, profile_id: String) -> Option<String>;
     /// Stores a token securely; false selects process-memory-only credentials.
     fn save(&self, profile_id: String, token: String) -> bool;
@@ -49,10 +75,24 @@ pub trait CredentialStore: Send + Sync {
 pub enum CoreError {
     /// The application data directory or schema could not be opened safely.
     Storage,
+    /// The portable preferences document has invalid fields or syntax.
+    PreferencesFormat,
+    /// The portable preferences version is unknown.
+    PreferencesVersion,
+    /// The portable preferences document exceeds the byte limit.
+    PreferencesLimit,
+    /// A concurrent update operation is holding the preferences gate.
+    PreferencesBusy,
 }
 impl std::fmt::Display for CoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("无法安全打开应用本地存储，请检查目录权限或应用版本")
+        f.write_str(match self {
+            Self::Storage => "无法安全打开应用本地存储，请检查目录权限或应用版本",
+            Self::PreferencesFormat => "偏好文件的格式无效",
+            Self::PreferencesVersion => "偏好文件的格式版本不受支持",
+            Self::PreferencesLimit => "偏好文件超过 64 KiB",
+            Self::PreferencesBusy => "请等待当前更新操作完成",
+        })
     }
 }
 impl std::error::Error for CoreError {}
@@ -78,13 +118,25 @@ impl MemoApp {
             allow_insecure_http,
         )
         .map_err(|_| CoreError::Storage)?;
-        let engine = Arc::new(engine);
-        Engine::start(&engine);
-        *lock(&engine.backfill_worker).map_err(|_| CoreError::Storage)? =
-            Some(db::backfill::start(&engine));
-        *lock(&engine.attachment_worker).map_err(|_| CoreError::Storage)? =
-            Some(attachments::worker(&engine));
-        Ok(Arc::new(Self { inner: engine }))
+        Self::start_engine(engine)
+    }
+
+    /// Opens the native bootstrap-selected dataset before enabling synchronization.
+    #[uniffi::constructor]
+    pub fn open_native(
+        paths: StoragePaths,
+        application_id: String,
+        credentials: Box<dyn CredentialStore>,
+        allow_insecure_http: bool,
+    ) -> std::result::Result<Arc<Self>, CoreError> {
+        let engine = Engine::open_native(
+            &paths,
+            &application_id,
+            Arc::from(credentials),
+            allow_insecure_http,
+        )
+        .map_err(|_| CoreError::Storage)?;
+        Self::start_engine(engine)
     }
 
     /// Executes the documented JSON bridge and returns a safe result envelope.
@@ -96,6 +148,18 @@ impl MemoApp {
             Ok(data) => json!({"ok":true,"data":data}).to_string(),
             Err(error) => json!({"ok":false,"error":error}).to_string(),
         }
+    }
+}
+
+impl MemoApp {
+    fn start_engine(engine: Engine) -> std::result::Result<Arc<Self>, CoreError> {
+        let engine = Arc::new(engine);
+        Engine::start(&engine);
+        *lock(&engine.backfill_worker).map_err(|_| CoreError::Storage)? =
+            Some(db::backfill::start(&engine));
+        *lock(&engine.attachment_worker).map_err(|_| CoreError::Storage)? =
+            Some(attachments::worker(&engine));
+        Ok(Arc::new(Self { inner: engine }))
     }
 }
 
@@ -129,6 +193,7 @@ pub(crate) struct Engine {
     attachment_work: Mutex<()>,
     image_export_work: Arc<AtomicBool>,
     root: PathBuf,
+    dataset: Dataset,
     _root_lock: std::fs::File,
     registry: Mutex<Registry>,
     credentials: Arc<dyn CredentialStore>,
@@ -167,25 +232,38 @@ impl Engine {
         allow_http: bool,
     ) -> Result<Self> {
         std::fs::create_dir_all(&root)?;
-        let root_lock = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(".instance.lock"))?;
-        root_lock
-            .try_lock()
-            .map_err(|_| AppError::new("LOCAL_STORAGE_FAILED", "已有实例正在使用此数据目录"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
-        }
-        let registry = if root.join("profiles.json").exists() {
-            serde_json::from_slice(&std::fs::read(root.join("profiles.json"))?)?
-        } else {
-            Registry::default()
+        let root = std::fs::canonicalize(root)?;
+        let child = |name| {
+            root.join(name)
+                .into_os_string()
+                .into_string()
+                .map_err(|_| AppError::new("LOCAL_STORAGE_FAILED", "本机存储路径不是 Unicode"))
         };
+        // Unlike Android's Context cacheDir, a standalone caller's cache
+        // has no framework owner to create it before opening the dataset.
+        let cache = child("cache")?;
+        private_directory(std::path::Path::new(&cache))?;
+        Self::open_native(
+            &StoragePaths {
+                data: child("data")?,
+                config: child("config")?,
+                state: child("state")?,
+                cache,
+            },
+            APPLICATION_ID,
+            credentials,
+            allow_http,
+        )
+    }
+
+    fn open_native(
+        paths: &StoragePaths,
+        application_id: &str,
+        credentials: Arc<dyn CredentialStore>,
+        allow_http: bool,
+    ) -> Result<Self> {
+        let (dataset, registry, root_lock) = Dataset::open(paths, application_id, allow_http)?;
+        let root = dataset.data().to_path_buf();
         let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
         ))
@@ -212,6 +290,7 @@ impl Engine {
             attachment_work: Mutex::new(()),
             image_export_work: Arc::default(),
             root,
+            dataset,
             _root_lock: root_lock,
             registry: Mutex::new(registry),
             credentials,
@@ -233,41 +312,41 @@ impl Engine {
             event: AtomicU64::new(1),
             selection_revision: AtomicU64::new(0),
         };
-        let registry = lock(&this.registry)?;
-        this.persist_registry(&registry)?;
-        let profile = registry
-            .profiles
-            .iter()
-            .find(|p| p.id == registry.selected)
-            .ok_or_else(|| AppError::new("LOCAL_STORAGE_FAILED", "空间登记损坏，已保留数据"))?;
-        db::open(&this.path(profile))?;
-        drop(registry);
         Ok(this)
     }
 
-    fn persist_registry(&self, registry: &Registry) -> Result<()> {
-        let temporary = self.root.join(format!("profiles-{}.tmp", id()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        db::private_file(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(registry)?)?;
-        file.sync_all()?;
-        std::fs::rename(temporary, self.root.join("profiles.json"))?;
-        #[cfg(unix)]
-        std::fs::File::open(&self.root)?.sync_all()?;
-        Ok(())
+    fn persist_device(&self, registry: &Registry) -> Result<()> {
+        self.dataset.save_device(registry)
     }
+
+    fn open_db(&self, profile: &Profile) -> Result<Connection> {
+        self.dataset.open_db(profile)
+    }
+
+    #[cfg(test)]
     fn path(&self, profile: &Profile) -> PathBuf {
-        self.root.join(format!("{}.sqlite", profile.id))
+        self.dataset.path(profile)
+    }
+
+    fn local_profile(&self) -> Profile {
+        let mut local = Profile::local();
+        local.id.clone_from(&self.dataset.local_id);
+        local
+    }
+
+    fn profile_key<'a>(&'a self, id: &'a str) -> &'a str {
+        if id == "local" {
+            &self.dataset.local_id
+        } else {
+            id
+        }
     }
     fn profile(&self, request: &Value) -> Result<Profile> {
         let registry = lock(&self.registry)?;
         if request
             .get("profile_id")
             .and_then(Value::as_str)
-            .is_some_and(|p| p != registry.selected)
+            .is_some_and(|p| self.profile_key(p) != registry.selected)
         {
             return Err(AppError::new(
                 "PROFILE_CHANGED",
@@ -285,7 +364,7 @@ impl Engine {
         lock(&self.registry)?
             .profiles
             .iter()
-            .find(|p| p.id == id)
+            .find(|p| p.id == self.profile_key(id))
             .cloned()
             .ok_or_else(|| AppError::new("NOT_FOUND", "空间不存在"))
     }
@@ -310,7 +389,7 @@ impl Engine {
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| AppError::new("INVALID_REQUEST", "固定范围搜索需要 profile_id"))?;
-            if selected_id != registry.selected {
+            if self.profile_key(selected_id) != registry.selected {
                 return Err(AppError::new(
                     "PROFILE_CHANGED",
                     "当前空间已变化，请重新搜索",
@@ -333,7 +412,11 @@ impl Engine {
             }
         } else if let Some(ids) = request["scope"]["space_ids"].as_array() {
             for id in ids.iter().filter_map(Value::as_str) {
-                if let Some(profile) = registry.profiles.iter().find(|p| p.id == id) {
+                if let Some(profile) = registry
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == self.profile_key(id))
+                {
                     targets.push(profile.clone());
                 }
             }
@@ -364,7 +447,7 @@ impl Engine {
         let mut hits: Vec<crate::search::SearchHit> = Vec::new();
         let mut initializing = Vec::new();
         for profile in targets {
-            let database = db::open(&self.path(&profile))?;
+            let database = self.open_db(&profile)?;
             if profile.kind == "account" && bootstrap::pending(&database)? {
                 initializing.push(profile.id);
                 continue;
@@ -402,14 +485,26 @@ impl Engine {
         // Serialize credential loading with login/logout and recovery. In
         // particular, a slow platform load cannot resurrect an old session.
         let registry = lock(&self.registry)?;
-        if registry.logged_out.contains(&profile.id) {
+        if profile.kind != "account"
+            || registry.logged_out.contains(&profile.id)
+            || registry.profiles.iter().all(|p| {
+                p.id != profile.id || p.kind != "account" || p.device_id != profile.device_id
+            })
+        {
             return Err(AppError::new(
                 "AUTH_REQUIRED",
                 "请重新登录，当前笔记仍可离线使用",
             ));
         }
+        self.dataset.verify_session(profile)?;
         if let Some(token) = lock(&self.tokens)?.get(&profile.id).cloned() {
             return Ok(token);
+        }
+        if !registry.persistent_bindings.contains(&profile.id) {
+            return Err(AppError::new(
+                "AUTH_REQUIRED",
+                "请重新登录，当前笔记仍可离线使用",
+            ));
         }
         if !lock(&self.credentials_loaded)?.insert(profile.id.clone()) {
             return Err(AppError::new(
@@ -417,7 +512,11 @@ impl Engine {
                 "请重新登录，当前笔记仍可离线使用",
             ));
         }
-        if let Some(token) = self.credentials.load(profile.id.clone()) {
+        if let Some(token) = self
+            .dataset
+            .credential_key(profile)
+            .and_then(|key| self.credentials.load(key))
+        {
             lock(&self.tokens)?.insert(profile.id.clone(), token.clone());
             lock(&self.persistent)?.insert(profile.id.clone(), true);
             return Ok(token);
@@ -446,7 +545,7 @@ impl Engine {
                 "恢复空间为只读，请选择复制到账号空间",
             ));
         }
-        if profile.kind == "account" && bootstrap::pending(&db::open(&self.path(profile))?)? {
+        if profile.kind == "account" && bootstrap::pending(&self.open_db(profile)?)? {
             return Err(bootstrap::not_ready());
         }
         Ok(registry)
@@ -464,7 +563,8 @@ impl Engine {
             return self.authenticate(request, action == "register");
         }
         if action == "switch" {
-            let target = text(request, "profile_id")?;
+            let requested = text(request, "profile_id")?;
+            let target = self.profile_key(&requested).to_owned();
             let mut registry = lock(&self.registry)?;
             let target_profile = registry
                 .profiles
@@ -472,13 +572,13 @@ impl Engine {
                 .find(|p| p.id == target)
                 .cloned()
                 .ok_or_else(|| AppError::new("NOT_FOUND", "空间不存在"))?;
-            db::open(&self.path(&target_profile))?;
+            self.open_db(&target_profile)?;
             if registry.selected != target {
                 self.selection_revision.fetch_add(1, Ordering::SeqCst);
                 registry.selected = target;
                 *lock(&self.share)? = None;
             }
-            self.persist_registry(&registry)?;
+            self.persist_device(&registry)?;
             drop(registry);
             self.changed(&target_profile);
             return Ok(json!(target_profile));
@@ -489,7 +589,7 @@ impl Engine {
             let profile = self.profile(&json!({}))?;
             if active {
                 if !previously_active && profile.kind == "account" && !profile.read_only {
-                    let db = db::open(&self.path(&profile))?;
+                    let db = self.open_db(&profile)?;
                     attachments::resume_attachment_downloads(&db)?;
                 }
                 self.wake_attachments();
@@ -503,7 +603,11 @@ impl Engine {
         if matches!(action.as_str(), "attachment_usage" | "local_image_usage") {
             let selection = self.selection_revision.load(Ordering::Acquire);
             let profile = self.profile(request)?;
-            if request["profile_id"].as_str() != Some(profile.id.as_str()) {
+            if request["profile_id"]
+                .as_str()
+                .map(|id| self.profile_key(id))
+                != Some(profile.id.as_str())
+            {
                 return Err(AppError::new("INVALID_REQUEST", "需要当前账号空间"));
             }
             if action == "local_image_usage" {
@@ -602,7 +706,7 @@ impl Engine {
         if action == "import_markdown" {
             return self.import_markdown(request, &profile);
         }
-        let mut database = db::open(&self.path(&profile))?;
+        let mut database = self.open_db(&profile)?;
         if profile.kind == "account" && bootstrap::pending(&database)? {
             return Err(bootstrap::not_ready());
         }
@@ -746,7 +850,7 @@ impl Engine {
     fn sync_info(&self, profile: &Profile) -> Result<SyncInfo> {
         // Recovery can change this profile's kind while a sync call waits.
         let profile = self.fixed_profile(&profile.id)?;
-        let db = db::open(&self.path(&profile))?;
+        let db = self.open_db(&profile)?;
         let mut status = lock(&self.statuses)?
             .get(&profile.id)
             .cloned()
@@ -782,10 +886,11 @@ impl Engine {
     }
     fn state(&self, profile: &Profile) -> Result<Value> {
         let registry = lock(&self.registry)?.clone();
-        let db = db::open(&self.path(profile))?;
-        let local = db::open(&self.root.join("local.sqlite"))?;
+        let db = self.open_db(profile)?;
+        let local_profile = self.local_profile();
+        let local = self.open_db(&local_profile)?;
         let import_count = if profile.kind == "account" && !bootstrap::pending(&db)? {
-            self.import_count(&local, &db, "local")?
+            self.import_count(&local, &db, &local_profile.id)?
         } else {
             0
         };

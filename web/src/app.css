@@ -788,9 +788,17 @@ summary:active {
 .markdown-preview ol {
   padding-inline-start: 1.55rem;
 }
-.markdown-preview li:has(> .task-check),
-.markdown-preview li:has(> .task-static) {
+.markdown-preview li.task-list-item {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  column-gap: 0.4rem;
   list-style: none;
+}
+.markdown-preview .task-content > :first-child {
+  margin-block-start: 0;
+}
+.markdown-preview .task-content > :last-child {
+  margin-block-end: 0;
 }
 .markdown-preview a {
   color: var(--accent);
@@ -852,16 +860,16 @@ summary:active {
 }
 .task-check,
 .task-static {
-  display: inline-grid;
-  vertical-align: middle;
+  display: grid;
   place-items: center;
   width: 1.35rem;
   height: 1.35rem;
+  line-height: inherit;
+  margin-block-start: calc((1lh - 1.35rem) / 2);
   color: var(--accent);
   border: 1px solid var(--accent);
   border-radius: 0.28rem;
   padding: 0.1rem;
-  margin-inline-end: 0.2rem;
 }
 .task-check.checked,
 .task-static.checked {

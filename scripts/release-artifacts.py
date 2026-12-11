@@ -127,7 +127,7 @@ def verify(kind, path, expected, build_tools=None, binary=None):
             raise ValueError("Android verification requires --build-tools")
         text = run(str(build_tools / "aapt"), "dump", "badging", str(path))
         match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", text, re.MULTILINE)
-        if not match or match.groups() != ("app.djhx.memo", str(expected["android_version_code"]), version):
+        if not match or match.groups() != ("site.djhx.memo", str(expected["android_version_code"]), version):
             raise ValueError("APK application ID/versionName/versionCode mismatch")
         run(str(build_tools / "apksigner"), "verify", str(path))
     print(f"PASS {kind}: {path.name}")

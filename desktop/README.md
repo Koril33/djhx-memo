@@ -1,5 +1,9 @@
 # desktop
 
+本分支的原生应用 ID 为 `site.djhx.memo`，开发包使用 `site.djhx.memo.debug`。Windows 通过系统 Known Folder 获取根，Linux 按 XDG 分层。[存储规范](../spec/client-storage.md#4-默认位置与路径解析)列出数据、配置、设备状态及缓存目录。首次使用新身份前先保全旧客户端的笔记和附件。[分阶段计划](../docs/client-storage-implementation.md)跟踪空间登记、目录迁移和备份恢复。
+
+设置 → 偏好设置可导入和导出 JSON。导入预检通过后询问是否替换偏好，导出使用新文件名。设置 → 数据中的“检查本机存储”显示登记、待处理提交和待核验的数据库。
+
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
 历史客户端 **0.1.10** 已公开发布，统一sunrise图形与中英文名称，支持当前笔记Markdown导出并调整删除留白；Windows日常0.1.8→0.1.10与Linux实际DEB覆盖升级通过，具体范围见[本轮记录](../docs/releases/0.1.10-validation.md)。Windows使用原签名更新目录，Linux继续DEB系统包管理。原0.1.7安装屏障与既有数据身份保持。
@@ -29,7 +33,7 @@ npm run tauri dev
 
 Linux 包名为 `djhx-memo`，桌面按系统语言显示“阳墨随记”或“DJHX MEMO”；GNOME 托盘需启用 AppIndicator 扩展。托盘宿主无法确认时，窗口明确提示“关闭后退出”，不会隐藏到无法恢复的位置。
 
-前端仅经 `core_invoke` 调用 [JSON 桥接](../spec/core-bridge.md)，不持有 token、数据库路径或同步状态机。系统 keyring 不可用时，账号凭据仅驻留进程并有提示。编辑缓冲在提交成功前保留，保存失败可复制或另行导出 Markdown 救援。
+前端经 `core_invoke` 调用[笔记 JSON 桥接](../spec/core-bridge.md)，显示偏好经原生 `read_presentation` 和 `write_presentation` 读写。系统 keyring 按应用 ID 隔离，不可用时账号凭据仅驻留进程并有提示。编辑缓冲在提交成功前保留，保存失败可复制或另行导出 Markdown 救援。
 
 见 [产品规范](../spec/product-v1.md)、[UI 接口](../spec/core-api.md)、[桌面验证记录](../docs/desktop-validation.md) 与 [三端验收](../docs/validation.md)。
 
@@ -37,13 +41,13 @@ Linux 包名为 `djhx-memo`，桌面按系统语言显示“阳墨随记”或�
 
 ## 语言、外观与时间
 
-设置 → 偏好设置提供“跟随系统 / 简体中文 / English”、外观“跟随系统 / 浅色 / 深色”与显示时区“上海 / UTC / 跟随系统”。默认语言和外观跟随系统，中文系统使用简体中文，其余语言回退英文；显示时区独立默认为 `Asia/Shanghai`。跟随系统动态响应语言和明暗变化。Linux GTK3/WebKit 对 GNOME 新外观设置的媒体查询可能不一致，因此原生层优先读取桌面 portal 的 `org.freedesktop.appearance/color-scheme`，无明确偏好时回退 GNOME `gsettings`；仅在跟随系统模式每 2 秒异步检查，与应用显式主题设置分离。其他平台采用系统 WebView 媒体查询。选择仅保存在此设备的 WebView 本地存储 `djhx-memo.presentation.v1`，重启有效，不加入账号同步或修改操作系统设置。
+设置 → 偏好设置提供“跟随系统 / 简体中文 / English”、外观“跟随系统 / 浅色 / 深色”与显示时区“上海 / UTC / 跟随系统”。默认语言和外观跟随系统，中文系统使用简体中文，其余语言回退英文；显示时区独立默认为 `Asia/Shanghai`。跟随系统动态响应语言和明暗变化。Linux GTK3/WebKit 对 GNOME 新外观设置的媒体查询可能不一致，因此原生层优先读取桌面 portal 的 `org.freedesktop.appearance/color-scheme`，无明确偏好时回退 GNOME `gsettings`；仅在跟随系统模式每 2 秒异步检查，与应用显式主题设置分离。其他平台采用系统 WebView 媒体查询。设置写入原生配置根的 `preferences.json`，重启有效，与账号同步和操作系统设置独立。
 
-注册/登录表单首次默认地址为 `https://memo.djhx.site`，可输入其他 HTTPS 地址；切换外观或语言不会覆盖正在填写的地址或已保存账号的归属。应用内中文名和窗口标题为 **阳墨随记**，英文为 **DJHX MEMO**，数据目录、包标识、二进制名和 keyring 身份继续沿用原值；图标衍生资源及更换流程见[品牌设计说明](../docs/brand-guidelines.md)。
+注册/登录表单首次默认地址为 `https://memo.djhx.site`，可输入其他 HTTPS 地址。切换外观或语言会保留正在填写的地址与已保存账号的归属。应用内中文名和窗口标题为 **阳墨随记**，英文为 **DJHX MEMO**。图标衍生资源及更换流程见[品牌设计说明](../docs/brand-guidelines.md)。
 
 双语文案集中在 `src/lib/i18n.ts`，偏好解析与日期格式集中在 `src/lib/preferences.ts`；新增可见文案应补齐两个语言和相同插值参数。错误按 core 错误码及已知安全的外壳消息映射，不展示任意原始异常。账号与设备自定义名称、笔记内容和导出 UTC 时间保持原样。CodeMirror 通过 compartment 更新占位符和可访问名称，主题通过成对颜色变量更新，切换偏好不重建编辑器或清空撤销与组合输入。设置关闭使用固定 36×36 点击区域内的 20×20 SVG，避免不同平台字体基线和默认按钮内边距裁切图标。
 
-Windows 安装器使用 `src-tauri/windows/installer.nsi`，来自已锁定 `@tauri-apps/cli` 2.12.4 的[同版本官方模板](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.4/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi)（上游双许可，此处按 MIT 分发，原文随包附带）。仅为本次品牌改名固定旧候选版的安装注册表身份与默认目录“简记”，显示名、窗口名及新快捷方式按安装语言显示阳墨随记或 DJHX MEMO；旧快捷方式仅在目标确认为本安装目录的二进制时改名迁移，目标已存在或改名失败时保留旧入口；`/UPDATE` 和 `/NS` 下也不会先删掉所有入口。已有候选版可覆盖安装，避免因 Tauri 默认将卸载键绑定产品名而形成第二套安装。升级 CLI 时须同步上游模板并保留该差异，重新验证旧版升级、重装和卸载；模板内部旧名称不应当作用户可见品牌进行批量替换。
+Windows 安装器使用 `src-tauri/windows/installer.nsi`，基于已锁定版本的[上游模板](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.4/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi)（按 MIT 分发）。安装注册以应用 ID 区分，按用户默认安装到 `%LOCALAPPDATA%\Programs\site.djhx.memo`。新安装使用独立的开始菜单文件夹，卸载保留笔记、偏好和更新安全记录。Linux 继续使用名为 `djhx-memo` 的 DEB，系统包管理器可能替换旧程序，新程序使用独立的数据根。
 
 ## 0.1.1 界面预览
 

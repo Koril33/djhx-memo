@@ -13,10 +13,17 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** token 只以 Keystore AES-GCM 密文落盘；不可用时回调 false，由 core 保留进程内凭据。 */
 @Suppress("TooGenericExceptionCaught")
-class KeystoreCredentials(context: Context) : CredentialStore {
-    private val prefs = context.getSharedPreferences("credential_ciphertext", Context.MODE_PRIVATE)
+class KeystoreCredentials private constructor(
+    context: Context,
+    preferences: String,
+    private val keyNamespace: String,
+) : CredentialStore {
+    /** Opens the account credential group. Backup passphrases use their own namespace. */
+    constructor(context: Context) : this(context, "credential_ciphertext", "djhx.memo.credentials.v1")
 
-    private fun alias(profileId: String): String = KEY_ALIAS + "." +
+    private val prefs = context.getSharedPreferences(preferences, Context.MODE_PRIVATE)
+
+    private fun alias(profileId: String): String = keyNamespace + "." +
         java.security.MessageDigest.getInstance("SHA-256").digest(profileId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
@@ -76,5 +83,9 @@ class KeystoreCredentials(context: Context) : CredentialStore {
         }
     }
 
-    companion object { private const val KEY_ALIAS = "djhx.memo.credentials.v1" }
+    companion object {
+        /** Only the native backup scheduler can open its task-bound secret group. */
+        internal fun backupSecrets(context: Context): KeystoreCredentials =
+            KeystoreCredentials(context, "backup_secret_ciphertext", "djhx.memo.backup-secrets.v1")
+    }
 }

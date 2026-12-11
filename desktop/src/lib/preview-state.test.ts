@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { PreviewState, taskSnapshotMatches } from './preview-state';
+import { PreviewState, taskSnapshotMatches, toggledTask } from './preview-state';
 
 describe('task preview snapshot guard', () => {
+  it('changes just the verified marker, including nested containers and CRLF', () => {
+    const source = '> 1. - [X] identical\r\n\r\n- [ ] identical\r\n';
+    expect(toggledTask(source, 0, true)).toBe(source.replace('[X]', '[ ]'));
+    expect(toggledTask(source, 2, false)).toBe(source.replace('- [ ]', '- [x]'));
+    expect(toggledTask(source, 2, true)).toBeNull();
+    expect(toggledTask(source, 3, false)).toBeNull();
+    expect(toggledTask('- [] literal', 0, false)).toBeNull();
+  });
   it('rejects an old task line after input inserts a new line while flush is pending', () => {
     const state = new PreviewState();
     const before = {

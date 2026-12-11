@@ -29,7 +29,9 @@ describe('native image occurrence projection', () => {
     const catalog = [node(source, image)];
     const layout = prepareAttachmentSource(source, catalog);
     expect(layout.originalLine(2)).toBe(3);
-    expect(layout.originalOffset(layout.transformed.indexOf('- [x]'))).toBe(source.indexOf('- [x]'));
+    expect(layout.originalOffset(layout.transformed.indexOf('- [x]'))).toBe(
+      source.indexOf('- [x]'),
+    );
     const html = renderMarkdown(source, true, 'v2', 'en', undefined, catalog);
     expect(html).toContain(`data-source-from="${source.indexOf('- [x]')}"`);
     expect(html).toContain('data-task-line="3"');
@@ -37,8 +39,15 @@ describe('native image occurrence projection', () => {
 
   it('rejects external, file and data locations even if sent with otherwise valid ranges', () => {
     const source = '![x](some-target)';
-    for (const target of ['http://example.org/x', 'file:///x', 'data:image/png;base64,abcd', `${url}?unsafe`]) {
-      const html = renderMarkdown(source, true, '', 'en', undefined, [{ ...node(source, source), url: target }]);
+    for (const target of [
+      'http://example.org/x',
+      'file:///x',
+      'data:image/png;base64,abcd',
+      `${url}?unsafe`,
+    ]) {
+      const html = renderMarkdown(source, true, '', 'en', undefined, [
+        { ...node(source, source), url: target },
+      ]);
       expect(html).toContain('Image unavailable');
       expect(html).not.toContain('data-attachment-url');
     }

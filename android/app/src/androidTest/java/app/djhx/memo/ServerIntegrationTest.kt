@@ -135,7 +135,7 @@ class ServerIntegrationTest {
             assertEquals("auth_required", revokedSync.getString("state"))
             assertEquals(1, (call(second, "list", "profile_id" to secondProfile) as JSONArray).length())
             call(second, "logout")
-            assertEquals("local", (call(second, "state") as JSONObject).getJSONObject("profile").getString("id"))
+            assertEquals("local", (call(second, "state") as JSONObject).getJSONObject("profile").getString("kind"))
             call(first, "logout")
             assertEquals(1, (call(first, "list", "profile_id" to "local") as JSONArray).length())
         } finally {

@@ -82,6 +82,10 @@ pub(crate) struct Registry {
     pub profiles: Vec<Profile>,
     #[serde(default)]
     pub logged_out: std::collections::HashSet<String>,
+    #[serde(skip)]
+    pub origins: std::collections::HashMap<String, crate::dataset::RecoveryOrigin>,
+    #[serde(skip)]
+    pub persistent_bindings: std::collections::HashSet<String>,
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -89,6 +93,8 @@ impl Default for Registry {
             selected: "local".into(),
             profiles: vec![Profile::local()],
             logged_out: std::collections::HashSet::new(),
+            origins: Default::default(),
+            persistent_bindings: Default::default(),
         }
     }
 }

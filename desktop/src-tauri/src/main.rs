@@ -23,24 +23,27 @@ use tauri_plugin_opener::OpenerExt;
 mod attachment;
 mod brand;
 mod paste;
+mod scheduled_backup;
+mod storage;
+mod storage_backup;
 mod tray_brand;
 mod update;
 
-struct SystemCredentials;
+struct SystemCredentials(String);
 impl CredentialStore for SystemCredentials {
     fn load(&self, profile_id: String) -> Option<String> {
-        keyring::Entry::new("app.djhx.memo", &profile_id)
+        keyring::Entry::new(&self.0, &profile_id)
             .ok()?
             .get_password()
             .ok()
     }
     fn save(&self, profile_id: String, token: String) -> bool {
-        keyring::Entry::new("app.djhx.memo", &profile_id)
+        keyring::Entry::new(&self.0, &profile_id)
             .and_then(|entry| entry.set_password(&token))
             .is_ok()
     }
     fn remove(&self, profile_id: String) {
-        if let Ok(entry) = keyring::Entry::new("app.djhx.memo", &profile_id) {
+        if let Ok(entry) = keyring::Entry::new(&self.0, &profile_id) {
             let _ = entry.delete_credential();
         }
     }
@@ -154,6 +157,7 @@ fn set_presentation(
 struct RuntimeInfo {
     tray_available: bool,
     debug_http: bool,
+    linux: bool,
     version: &'static str,
 }
 #[tauri::command]
@@ -161,6 +165,7 @@ fn runtime_info(state: State<'_, Backend>) -> RuntimeInfo {
     RuntimeInfo {
         tray_available: state.tray_available,
         debug_http: cfg!(debug_assertions),
+        linux: cfg!(target_os = "linux"),
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -610,7 +615,172 @@ fn tray_host_available() -> bool {
     true
 }
 
+fn report_startup_error(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    app.dialog()
+        .message("无法打开本机存储。请检查目录权限、原磁盘和引导文件。\n\nCould not open local storage. Check directory permissions, the original drive, and bootstrap files.")
+        .show(move |_| handle.exit(1));
+}
+
+fn open_native_window(
+    app: &tauri::AppHandle,
+    paths: djhx_memo_core::StoragePaths,
+    id: String,
+    window_config: tauri::utils::config::WindowConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    djhx_memo_core::prepare_storage(paths.clone(), id.clone())?;
+    let effective =
+        djhx_memo_core::storage_locations::effective_storage_paths(paths.clone(), id.clone())?;
+    let webview_data = Path::new(&effective.cache).join("webview");
+    djhx_memo_core::private_directory(&webview_data)?;
+    let core = MemoApp::open_native(
+        paths.clone(),
+        id.clone(),
+        Box::new(SystemCredentials(id.clone())),
+        cfg!(debug_assertions),
+    )?;
+    app.manage(storage::BootstrapPaths(paths.clone()));
+    app.manage(effective.clone());
+    app.manage(djhx_memo_core::NativePreferences::new(effective));
+    let supports_updates =
+        cfg!(all(windows, target_arch = "x86_64")) && id == djhx_memo_core::APPLICATION_ID;
+    let updates = djhx_memo_core::UpdateService::new(
+        paths,
+        if supports_updates {
+            "windows-x86_64-nsis"
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            "linux-browser-deb"
+        } else {
+            "system-managed"
+        }
+        .into(),
+        env!("CARGO_PKG_VERSION").into(),
+        0,
+        id.clone(),
+    );
+    let updates = Arc::new(update::Updates {
+        service: updates,
+        installing: AtomicBool::new(false),
+        operation: update::OperationGate::default(),
+    });
+    if supports_updates {
+        let scheduler = updates.clone();
+        std::thread::spawn(move || {
+            let jitter = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_millis() as u64 % 30);
+            std::thread::sleep(std::time::Duration::from_secs(30 + jitter));
+            loop {
+                if let Some(_operation) = scheduler.operation.enter() {
+                    scheduler.service.check(false);
+                    scheduler.service.download(false, false);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        });
+    }
+    app.manage(updates);
+    let open = MenuItem::with_id(app, "open", "Open main window", true, None::<&str>)?;
+    let create = MenuItem::with_id(app, "new", "New note", true, None::<&str>)?;
+    let sync = MenuItem::with_id(app, "sync", "Sync now (local only)", false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &create, &sync, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("memo")
+        .menu(&menu)
+        .tooltip(
+            app.config()
+                .product_name
+                .as_deref()
+                .unwrap_or(brand::NAME_EN),
+        )
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            let app = tray.app_handle();
+            let Some(state) = app.try_state::<Backend>() else {
+                return;
+            };
+            let Some(window) = app.get_webview_window("main") else {
+                return;
+            };
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                if state.pending_lifecycle.lock().map_or(true, |p| p.is_some()) {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                let Ok(mut last) = state.last_left_click.lock() else {
+                    return;
+                };
+                // One physical double-click must not hide then immediately reopen.
+                if last
+                    .is_some_and(|v| now.duration_since(v) < std::time::Duration::from_millis(600))
+                {
+                    return;
+                }
+                *last = Some(now);
+                drop(last);
+                if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true) {
+                    request_lifecycle(app, Lifecycle::Hide);
+                } else {
+                    show_window(app);
+                }
+            }
+        })
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_window(app),
+            "new" => {
+                show_window(app);
+                let _ = app.emit_to("main", "memo-new", ());
+            }
+            "sync" => {
+                let _ = app.emit_to("main", "memo-sync", ());
+            }
+            "quit" => request_lifecycle(app, Lifecycle::Quit),
+            _ => {}
+        });
+    if let Some(icon) = tray_brand::image(app) {
+        tray = tray.icon(icon);
+    }
+    let tray_available = tray.build(app).is_ok() && tray_host_available();
+    if tray_available {
+        tray_brand::watch(app.clone());
+    }
+    app.manage(attachment::Preview::default());
+    app.manage(paste::Paste::default());
+    app.manage(Backend {
+        last_left_click: Mutex::new(None),
+        core,
+        tray_available,
+        next_lifecycle: AtomicU64::new(1),
+        pending_lifecycle: Mutex::new(None),
+        sync_item: sync,
+        open_item: open,
+        create_item: create,
+        quit_item: quit,
+        chinese: AtomicBool::new(false),
+        account_active: AtomicBool::new(false),
+        frontend_ready: AtomicBool::new(false),
+    });
+    tauri::WebviewWindowBuilder::from_config(app, &window_config)?
+        .data_directory(webview_data)
+        .build()?;
+    Ok(())
+}
+
 fn main() {
+    let mut context = tauri::generate_context!();
+    let config = context.config_mut();
+    if cfg!(debug_assertions) && config.identifier == djhx_memo_core::APPLICATION_ID {
+        config.identifier.push_str(".debug");
+    }
+    let id = config.identifier.clone();
+    let mut window_config = config.app.windows[0].clone();
+    config.app.windows[0].create = false;
+    window_config.create = true;
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("djhx-image", attachment::respond)
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -619,108 +789,51 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            let root = app.path().app_data_dir()?;
-            fs::create_dir_all(&root)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
-            }
-            let core = MemoApp::new(
-                root.to_string_lossy().into_owned(),
-                Box::new(SystemCredentials),
-                cfg!(debug_assertions),
-            )?;
-            let updates = djhx_memo_core::UpdateService::new(
-                root.join("updates").to_string_lossy().into_owned(),
-                if cfg!(all(windows, target_arch = "x86_64")) { "windows-x86_64-nsis" } else { "system-managed" }.into(),
-                env!("CARGO_PKG_VERSION").into(), 0, "app.djhx.memo".into());
-            let updates = Arc::new(update::Updates { service: updates, installing: AtomicBool::new(false), operation: update::OperationGate::default() });
-            if cfg!(all(windows, target_arch = "x86_64")) {
-                let scheduler = updates.clone();
-                std::thread::spawn(move || {
-                    let jitter = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis() as u64 % 30);
-                    std::thread::sleep(std::time::Duration::from_secs(30 + jitter));
-                    loop {
-                        if let Some(_operation) = scheduler.operation.enter() {
-                            scheduler.service.check(false);
-                            scheduler.service.download(false, false);
-                        }
-                        std::thread::sleep(std::time::Duration::from_secs(3600));
-                    }
-                });
-            }
-            app.manage(updates);
-            let open = MenuItem::with_id(app, "open", "Open main window", true, None::<&str>)?;
-            let create = MenuItem::with_id(app, "new", "New note", true, None::<&str>)?;
-            let sync = MenuItem::with_id(app, "sync", "Sync now (local only)", false, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &create, &sync, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("memo")
-                .menu(&menu)
-                .tooltip(app.config().product_name.as_deref().unwrap_or(brand::NAME_EN))
-                .show_menu_on_left_click(false)
-                .on_tray_icon_event(|tray, event| {
-                    let app = tray.app_handle();
-                    let Some(state) = app.try_state::<Backend>() else { return; };
-                    let Some(window) = app.get_webview_window("main") else { return; };
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event {
-                        if state.pending_lifecycle.lock().map_or(true, |p| p.is_some()) {
-                            return;
-                        }
-                        let now = std::time::Instant::now();
-                        let Ok(mut last) = state.last_left_click.lock() else { return; };
-                        // One physical double-click must not hide then immediately reopen.
-                        if last.is_some_and(|v| now.duration_since(v) < std::time::Duration::from_millis(600)) {
-                            return;
-                        }
-                        *last = Some(now);
-                        drop(last);
-                        if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true) {
-                            request_lifecycle(app, Lifecycle::Hide);
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let paths = match storage::resolve(&handle, &id) {
+                Ok(paths) => paths,
+                Err(_) => {
+                    report_startup_error(&handle);
+                    return Ok(());
+                }
+            };
+            let bootstrap = Path::new(&paths.state).join("bootstrap/context.json");
+            let has_context = match bootstrap.symlink_metadata() {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(_) => {
+                    report_startup_error(&handle);
+                    return Ok(());
+                }
+            };
+            let open = move |handle: tauri::AppHandle| {
+                if open_native_window(&handle, paths.clone(), id.clone(), window_config).is_err() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let report = storage::inspection_message(paths, id, false);
+                        let handle_for_exit = handle.clone();
+                        handle.dialog().message(format!(
+                            "无法打开本机存储。请保全原文件。\nCould not open local storage. Preserve the original files.\n\n{report}"
+                        )).show(move |_| handle_for_exit.exit(1));
+                    });
+                }
+            };
+            if has_context {
+                open(handle);
+            } else {
+                let resume = handle.clone();
+                handle.dialog()
+                    .message("创建本机数据目录？请先保全旧客户端的数据。此位置若无既有引导记录，将建立新的更新安全基线。\n\nCreate local storage? Keep your previous app data first. Without an existing context this starts a new update security baseline.")
+                    .buttons(MessageDialogButtons::OkCancel)
+                    .show(move |confirmed| {
+                        if confirmed {
+                            let on_main = resume.clone();
+                            let _ = resume.run_on_main_thread(move || open(on_main));
                         } else {
-                            show_window(app);
+                            resume.exit(0);
                         }
-                    }
-                })
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_window(app),
-                    "new" => {
-                        show_window(app);
-                        let _ = app.emit_to("main", "memo-new", ());
-                    }
-                    "sync" => {
-                        let _ = app.emit_to("main", "memo-sync", ());
-                    }
-                    "quit" => request_lifecycle(app, Lifecycle::Quit),
-                    _ => {}
-                });
-            if let Some(icon) = tray_brand::image(app.handle()) {
-                tray = tray.icon(icon);
+                    });
             }
-            let tray_available = tray.build(app).is_ok() && tray_host_available();
-            if tray_available { tray_brand::watch(app.handle().clone()); }
-            app.manage(attachment::Preview::default());
-            app.manage(paste::Paste::default());
-            app.manage(Backend {
-                last_left_click: Mutex::new(None),
-                core,
-                tray_available,
-                next_lifecycle: AtomicU64::new(1),
-                pending_lifecycle: Mutex::new(None),
-                sync_item: sync,
-                open_item: open,
-                create_item: create,
-                quit_item: quit,
-                chinese: AtomicBool::new(false),
-                account_active: AtomicBool::new(false),
-                frontend_ready: AtomicBool::new(false),
-            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -745,10 +858,27 @@ fn main() {
             frontend_ready,
             request_hide,
             set_presentation,
+            storage::read_presentation,
+            storage::write_presentation,
+            storage::export_preferences,
+            storage::import_preferences,
+            storage::inspect_native_storage,
+            storage::storage_overview,
+            storage::open_storage_directory,
+            storage::export_storage_manifest,
+            storage::change_storage_directory,
+            scheduled_backup::backup_schedule_status,
+            scheduled_backup::configure_backup_schedule,
+            scheduled_backup::delete_backup_schedule,
+            scheduled_backup::scheduled_backup_ready,
+            scheduled_backup::run_next_backup_schedule,
+            storage_backup::write_dataset_backup,
+            storage_backup::check_dataset_backup,
+            storage_backup::cancel_dataset_backup,
             system_appearance
-            ,update::update_invoke, update::install_update
+            ,update::update_invoke, update::install_update, update::export_verified_update
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("DJHX Memo could not start. Check data-directory permissions and the system WebView. / 应用启动失败，请检查数据目录权限与 WebView。");
 }
 

@@ -7,6 +7,7 @@
   import { locateHeadings, type Heading } from '../../desktop/src/lib/headings';
   import { createTranslator, type Language } from '../../desktop/src/lib/i18n';
   import { renderMarkdown } from '../../desktop/src/lib/markdown';
+  import { toggledTask } from '../../desktop/src/lib/preview-state';
   import type { Preferences } from '../../desktop/src/lib/preferences';
   import { splitScroll } from '../../desktop/src/lib/split-scroll';
   import type { EditorFindApi } from '../../desktop/src/lib/types';
@@ -127,20 +128,10 @@
     if (!task || readOnly || composing || task.dataset.previewVersion !== String(titleVersion))
       return;
     const line = Number(task.dataset.taskLine);
-    const lines = value.split('\n');
-    const current = lines[line];
-    if (current === undefined) return;
-    const marker = current.match(
-      /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[)([ xX])\]/,
-    );
-    if (!marker) return;
-    const checked = marker[2].toLowerCase() === 'x';
-    if (task.getAttribute('aria-checked') !== String(checked)) return;
-    lines[line] =
-      current.slice(0, marker[1].length) +
-      (checked ? ' ' : 'x') +
-      current.slice(marker[1].length + 1);
-    onChange(lines.join('\n'));
+    const checked = task.getAttribute('aria-checked');
+    if (checked !== 'true' && checked !== 'false') return;
+    const changed = toggledTask(value, line, checked === 'true');
+    if (changed !== null) onChange(changed);
   }
 
   function jumpTo(heading: Heading): void {

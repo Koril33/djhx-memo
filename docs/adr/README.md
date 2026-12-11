@@ -30,4 +30,7 @@
 - [ADR-0027：统一产品发行版本](0027-unified-release-versioning.md)
 - [ADR-0028：统一编排发行与受限自动部署（提议）](0028-automated-release-deployment.md)
 
+- [ADR-0030：v1 前重建原生客户端身份与分层存储（0.3.0 设计，待实施）](0030-client-storage.md)
+
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。
+- [ADR-0031：S0 存储格式校验与备份依赖](0031-storage-contract-dependencies.md)
