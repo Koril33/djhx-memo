@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = [
     "config/release.json", "scripts/manage-version.py",
     "desktop/package.json", "desktop/package-lock.json", "web/package.json", "web/package-lock.json",
-    "core/Cargo.toml", "core/Cargo.lock", "desktop/src-tauri/Cargo.toml", "desktop/src-tauri/Cargo.lock",
+    "cli/Cargo.toml", "cli/Cargo.lock", "core/Cargo.toml", "core/Cargo.lock", "desktop/src-tauri/Cargo.toml", "desktop/src-tauri/Cargo.lock",
     "desktop/src-tauri/tauri.conf.json", "android/app/build.gradle.kts",
     "spec/openapi.yaml", "spec/web-openapi.yaml", "server/cmd/memo-server/version_generated.go",
 ]

@@ -112,10 +112,10 @@ def managed_files(release):
                              lambda m: m[1] + version + m[2], path)
         text = text[:start] + block + text[end:]
         edits[path] = text
-    for path, name in (("core/Cargo.toml", "djhx-memo-core"),
+    for path, name in (("cli/Cargo.toml", "mxm"), ("core/Cargo.toml", "djhx-memo-core"),
                        ("desktop/src-tauri/Cargo.toml", "djhx-memo-desktop")):
         edits[path] = cargo_package(read(path), name, version, path)
-    for path, names in (("core/Cargo.lock", ["djhx-memo-core"]),
+    for path, names in (("cli/Cargo.lock", ["djhx-memo-core", "mxm"]), ("core/Cargo.lock", ["djhx-memo-core"]),
                         ("desktop/src-tauri/Cargo.lock", ["djhx-memo-core", "djhx-memo-desktop"])):
         edits[path] = cargo_lock(read(path), names, version, path)
     path = "desktop/src-tauri/tauri.conf.json"

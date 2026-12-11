@@ -1,0 +1,184 @@
+use crate::Result;
+use djhx_memo_core::{
+    CredentialStore, MemoApp, StoragePaths, native_dataset_choices, private_directory,
+};
+use serde_json::{Value, json};
+use std::{
+    fs::{File, OpenOptions},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub const APP_ID: &str = "site.djhx.memo.cli";
+
+#[cfg(windows)]
+fn default_roots() -> Result<[PathBuf; 4]> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr, slice};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData, SHGetKnownFolderPath},
+    };
+    fn known(id: &windows_sys::core::GUID) -> Result<PathBuf> {
+        let mut raw = ptr::null_mut();
+        // The shell owns the NUL-terminated result until we free its COM allocation.
+        unsafe {
+            if SHGetKnownFolderPath(id, 0, ptr::null_mut(), &mut raw) < 0 {
+                return Err("KNOWN_FOLDER_UNAVAILABLE".into());
+            }
+            let mut len = 0;
+            while *raw.add(len) != 0 {
+                len += 1;
+            }
+            let path = OsString::from_wide(slice::from_raw_parts(raw, len));
+            CoTaskMemFree(raw.cast());
+            Ok(PathBuf::from(path).join(APP_ID))
+        }
+    }
+    let local = known(&FOLDERID_LocalAppData)?;
+    Ok([
+        local.join("data"),
+        known(&FOLDERID_RoamingAppData)?.join("config"),
+        local.join("state"),
+        local.join("cache"),
+    ])
+}
+
+#[cfg(not(windows))]
+fn default_roots() -> Result<[PathBuf; 4]> {
+    let home = std::env::home_dir().ok_or("HOME_UNAVAILABLE")?;
+    Ok([
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_STATE_HOME", ".local/state"),
+        ("XDG_CACHE_HOME", ".cache"),
+    ]
+    .map(|(var, fallback)| {
+        std::env::var_os(var)
+            .map(PathBuf::from)
+            .filter(|p| {
+                p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir)
+            })
+            .unwrap_or_else(|| home.join(fallback))
+            .join(APP_ID)
+    }))
+}
+
+pub fn paths(root: Option<&Path>) -> Result<StoragePaths> {
+    let dirs = match root {
+        Some(p)
+            if p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir) =>
+        {
+            ["data", "config", "state", "cache"].map(|s| p.join(APP_ID).join(s))
+        }
+        Some(_) => return Err("ROOT_MUST_BE_ABSOLUTE".into()),
+        None => default_roots()?,
+    };
+    let [data, config, state, cache] = dirs.map(|p| p.into_os_string().into_string());
+    let valid = |_| "PATH_ENCODING";
+    Ok(StoragePaths {
+        data: data.map_err(valid)?,
+        config: config.map_err(valid)?,
+        state: state.map_err(valid)?,
+        cache: cache.map_err(valid)?,
+    })
+}
+
+// The offline commands only operate on the local space.
+struct LocalOnly;
+impl CredentialStore for LocalOnly {
+    fn load(&self, _: String) -> Option<String> {
+        None
+    }
+    fn save(&self, _: String, _: String) -> bool {
+        false
+    }
+    fn remove(&self, _: String) {}
+}
+
+pub struct Session {
+    pub app: Arc<MemoApp>,
+    pub space: String,
+    pub dataset: String,
+    pub location: String,
+    pub sync: Value,
+    _lock: File,
+}
+
+// Two first-use processes may both see a missing directory before either creates it.
+fn ensure_private(path: &Path) -> std::io::Result<()> {
+    match private_directory(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => private_directory(path),
+        result => result,
+    }
+}
+
+impl Session {
+    pub fn open(paths: &StoragePaths, requested: Option<&str>) -> Result<Self> {
+        for dir in [&paths.data, &paths.config, &paths.state, &paths.cache] {
+            let parent = Path::new(dir).parent().ok_or("INVALID_ROOT")?;
+            // An XDG root may itself be the app directory. Never harden shared ancestors.
+            if parent.file_name().is_some_and(|name| name == APP_ID) {
+                std::fs::create_dir_all(parent.parent().ok_or("INVALID_ROOT")?)
+                    .map_err(|_| "ROOT_UNAVAILABLE")?;
+                ensure_private(parent).map_err(|_| "ROOT_UNAVAILABLE")?;
+            } else {
+                std::fs::create_dir_all(parent).map_err(|_| "ROOT_UNAVAILABLE")?;
+            }
+        }
+        let state = Path::new(&paths.state);
+        ensure_private(state).map_err(|_| "STATE_UNAVAILABLE")?;
+        // Serialize bootstrap initialization as well as the subsequent dataset open.
+        let guard = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(state.join("mxm.lock"))
+            .map_err(|_| "STATE_UNAVAILABLE")?;
+        guard.try_lock().map_err(|err| match err {
+            std::fs::TryLockError::WouldBlock => "DATASET_BUSY",
+            _ => "STORAGE_LOCK_FAILED",
+        })?;
+        let app = MemoApp::open_native(paths.clone(), APP_ID.into(), Box::new(LocalOnly), false)
+            .map_err(|_| "STORAGE_OPEN_FAILED")?;
+        let dataset = native_dataset_choices(paths.clone(), APP_ID.into())
+            .map_err(|_| "REGISTRY_UNAVAILABLE")?
+            .into_iter()
+            .find(|d| d.active)
+            .ok_or("NO_ACTIVE_DATASET")?;
+        let info = invoke(&app, json!({"action":"state"}))?;
+        let profile = &info["profile"];
+        let space = profile["id"].as_str().ok_or("INVALID_PROFILE")?.to_owned();
+        if profile["kind"] != "local" || requested.is_some_and(|id| id != "local" && id != space) {
+            return Err("SPACE_UNAVAILABLE".into());
+        }
+        Ok(Self {
+            app,
+            space,
+            dataset: dataset.dataset_id,
+            location: dataset.display_path,
+            sync: info["sync"].clone(),
+            _lock: guard,
+        })
+    }
+    pub fn call(&self, mut request: Value) -> Result<Value> {
+        request["profile_id"] = json!(self.space);
+        invoke(&self.app, request)
+    }
+    pub fn note(&self, id: &str) -> Result<Value> {
+        self.call(json!({"action":"get","id":id}))
+    }
+}
+
+fn invoke(app: &MemoApp, request: Value) -> Result<Value> {
+    let mut response: Value = serde_json::from_str(&app.invoke(request.to_string()))
+        .map_err(|_| "INVALID_CORE_RESPONSE")?;
+    if response["ok"] == true {
+        Ok(response["data"].take())
+    } else {
+        Err(response["error"]["code"]
+            .as_str()
+            .unwrap_or("CORE_FAILED")
+            .into())
+    }
+}

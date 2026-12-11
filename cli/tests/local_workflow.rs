@@ -1,0 +1,13 @@
+use std::process::Command;
+
+#[test]
+fn offline_workflow_across_real_processes() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/local_workflow.py");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let status = Command::new(python)
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_mxm"))
+        .status()
+        .expect("start Python 3 smoke test");
+    assert!(status.success());
+}
