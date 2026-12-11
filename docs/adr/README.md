@@ -35,3 +35,4 @@
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。
 - [ADR-0031：S0 存储格式校验与备份依赖](0031-storage-contract-dependencies.md)
 - [ADR-0032：mxm 参数解析与平台适配](0032-cli-shell.md)
+- [ADR-0033：mxm 的设备凭据与一次性同步](0033-cli-account-credentials.md)

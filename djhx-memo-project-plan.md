@@ -20,7 +20,7 @@
 
 ## 1. 目标与范围
 
-后续平台路线为 Windows、Linux、Android、Web、CLI。当前专项以 0.2.12 为基线，推进账号在线 Web，详见 [Web 首版契约](spec/web-client.md) 与 [开发和验证计划](docs/web-client-development.md)。CLI 已独立立项，阶段 0 已定案，本机笔记与脚本按 [mxm 开发与验收计划](docs/cli-development-plan.md)推进。原生三端交付与验收沿用既有范围。
+后续平台路线为 Windows、Linux、Android、Web、CLI。当前专项以 0.2.12 为基线，推进账号在线 Web，详见 [Web 首版契约](spec/web-client.md) 与 [开发和验证计划](docs/web-client-development.md)。CLI 已完成阶段 0–2，本机笔记、脚本及账号同步已有开发构建实测，详见 [mxm 开发与验收计划](docs/cli-development-plan.md)。原生三端交付与验收沿用既有范围。
 
 让项目负责人在 Windows、Android、Linux 上日常记录 Markdown 笔记，本地断网可用，联网自动同步到自有服务器。面向个人与少数受邀朋友，不做公开社区服务。
 

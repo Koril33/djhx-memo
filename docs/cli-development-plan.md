@@ -1,6 +1,6 @@
 # mxm CLI 分阶段开发与验收计划
 
-**状态：阶段 0 已结束，阶段 1 开发中。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1 实施记录见下文，阶段 2–5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
+**状态：阶段 0–2 已实施，阶段 3–5 待开发。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1、2 实施记录见下文，阶段 3–5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
 
 ## 阶段与出口
 
@@ -24,6 +24,27 @@
 | A2 离线脚本 | 两端均通过[跨进程测试](../cli/tests/local_workflow.py)。覆盖中文短词、追加、勾选、清空已有正文、原始 stdout、代次错误、删改与恢复、彻底删除后拒绝写回、批量部分失败、带空格 UTF-8 路径导入、单篇及整空间导出，逐字节比对 Markdown 和 ZIP 内正文。无图形会话下另核对 XDG 四根。 |
 
 Windows 运行 `bash scripts/validate-local.sh cli`（格式、Clippy、跨进程回归）；Ubuntu 在隔离 VM 运行 `cargo test --locked --offline --manifest-path cli/Cargo.toml`。本轮使用源码开发构建，Windows 测试二进制 SHA-256 为 `76ad051c83020b450618ba4f08288c5231ae0c127c80c9858c193b94842bf0ca`，Ubuntu 为 `25b491651aef99d171400ff45ed52760ad54ebedf28921f25798c27f4ef5f1ab`。Ubuntu 工具链缺少 rustfmt 组件，格式与 Clippy 检查在 Windows 完成。Windows 11 25H2、Debian 13、Linux 图形桌面及首发归档的候选矩阵仍按阶段 5 执行。账号凭据、云端确认和自更新分别归阶段 2、5。
+
+## 阶段 2 账号、凭据和冲突
+
+已实现账号注册登录、系统密钥环和无桌面加密凭据、空间覆盖与复制、设备管理、单次同步及目标写入回执、冲突列表／对比／指定目标合并。命令和凭据部署示例见 [CLI README](../cli/README.md)，存储与运行时决策见 [ADR-0033](adr/0033-cli-account-credentials.md)，同步与鉴权变更经过[独立交叉评审](reviews/mxm-phase-2.md)。
+
+| 验收 | 实测结果 |
+| --- | --- |
+| A3 凭据与空间 | Ubuntu 24.04.3 x86_64 无图形会话，FD 解锁注册后退出，新进程通过 systemd 临时服务的 LoadCredentialEncrypted 同步成功。错误口令返回解密错误；损坏的目标绑定在登录请求发出前被拒绝。另用真实伪终端验证解锁、密码和邀请码提示均无明文回显。另在独立 D-Bus 会话、GNOME Keyring 和真实 secret-tool 上验证系统后端跨进程同步与注销。Windows 10 22H2 x64 通过 Credential Manager 在独立 CLI 进程间认证。核对本机复制到账号、单次指定空间保留默认值和设备吊销。 |
+| A4 写入与权威回执 | 隔离 Go 服务提交后断开 push 响应。CLI 报本地已保存、退出 1。退出重启后用原 UUID、代次重查，重发 op_id 与第一次一致，另一设备只有一条对应笔记。直接 new --sync 断网保留原 UUID 和正文；冻结前被替代的代次返回 superseded。 |
+| A5 GUI 并发冲突 | Windows 10 22H2，真实 Tauri/WebView2 GUI 与 CLI 用同账号、不同设备。CLI 编辑器保持打开，GUI 在原笔记编辑并确认 rev 2。CLI 写回代次 2 并等待，退出 1、sync=conflict，返回原 UUID 和 rev 1 的副本 UUID。两端均核对原件和副本的正文；另一 CLI 进程重查得到同一 op_id 和副本 UUID。Ubuntu 另验证人工合并、代次过期保留草稿及合并后两端内容。 |
+
+Linux 回归入口为 [account_workflow.py](../cli/tests/account_workflow.py)，使用独立临时目录、回环 Go 测试服务和合成账号。`python3 cli/tests/account_workflow.py 路径/mxm 路径/memo-server --systemd` 另需测试机可用的 systemd 及测试用户对临时服务的授权。日常本地检查沿用 `bash scripts/validate-local.sh cli`；core 使用 `bash scripts/validate-local.sh core`。
+
+阶段 2 的开发构建对应实现提交 `db723bb`。用于上述实测的 mxm 二进制 SHA-256 如下。
+
+| 平台 | SHA-256 |
+| --- | --- |
+| Windows 10 22H2 x64 | `2a054dee444fbf258c068356536dee77d165cff7ca176bb08889da1ba1f7fa2b` |
+| Ubuntu 24.04.3 x86_64 | `56c9f853169b269a305c7cae15931c7ecff4023da32551f21b66c97a86a86cf9` |
+
+Windows 上 core 单元测试串行运行通过 123 项，按默认配置跳过 1 项。默认并行运行时，既有的原生备份恢复用例在获取进程级备份互斥锁时返回 `Busy`，该次通过 122 项、失败 1 项、跳过 1 项。Ubuntu 单独运行了 core 与 Go 服务的离线冲突及回执丢失联调用例并通过。
 
 ## 验收矩阵
 
