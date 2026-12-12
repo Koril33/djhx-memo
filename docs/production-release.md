@@ -33,7 +33,9 @@ gh api repos/Koril33/djhx-memo --jq .full_name
 
 本机代理设置不会传入GitHub托管runner。CI里的127.0.0.1指向runner自身，不能用本机7897代理解决CI内部依赖或流程错误。
 
-`WORKFLOW_FAILED_QUERY_STATUS`表示本机已读到GitHub返回的completed/非success状态，需检查失败job；本机gh命令非零退出则报告 `COMMAND_FAILED: gh`。等待阶段的run list/view只读查询增加最多3次、每次30秒的超时重试，持续失败报告STATUS_QUERY_UNAVAILABLE_QUERY_STATUS（状态未知），不会取消远程任务。遇到查询错误先查看已打印的run链接或用status查询，不要直接再次resume。代理不能修复已在GitHub执行失败的任务。
+`WORKFLOW_FAILED_QUERY_STATUS` 表示 GitHub 已返回 completed 且结果非 success，需检查失败 job。预检、等待和恢复阶段的 `gh run list/view` 查询最多尝试 3 次（含首次），每次限时 30 秒。持续超时、命令失败或返回无效状态时报告 `STATUS_QUERY_UNAVAILABLE_QUERY_STATUS`（退出码 5）。先查看工作流链接和服务器账本，确认任务已停止后再决定是否恢复。脚本只重试状态读取。
+
+下一次正式发行前，按下文部署工具安装流程一同更新控制器、`deploy/http.py` 及安装摘要。单个 worker 内的制品下载支持 4 MiB 分段、截断续传和整包摘要检查。网络过慢仍可能超过等待器 40 分钟或 worker 60 分钟上限。等待器退出后先查询 `busy` 和实际任务状态。跨 worker 恢复会重新校验整个阶段。
 
 ## 查询与恢复
 

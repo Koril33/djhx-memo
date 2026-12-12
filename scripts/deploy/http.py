@@ -1,7 +1,6 @@
 """Bounded resumable HTTP verification; every completed asset retains its SHA check."""
 import hashlib
 import http.client
-import re
 import urllib.error
 import urllib.request
 
@@ -11,6 +10,7 @@ CHUNK = 4 * 1024 * 1024
 
 
 def fetch(url, expected=None):
+    """Read bounded metadata or stream a complete artifact into the pinned SHA-256."""
     if expected is None:
         try:
             with urllib.request.urlopen(url, timeout=45) as response:
@@ -30,8 +30,9 @@ def fetch(url, expected=None):
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45) as response:
                 require(response.headers.get("Content-Encoding", "identity") == "identity", "UNEXPECTED_CONTENT_ENCODING")
                 if response.status == 206:
-                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
-                    require(match and tuple(map(int, match.groups())) == (offset, end, total), "INVALID_CONTENT_RANGE")
+                    expected_range = f"bytes {offset}-{end}/{total}"
+                    require("Range" in headers and response.headers.get("Content-Range") == expected_range,
+                            "INVALID_CONTENT_RANGE")
                     boundary = end + 1
                 else:
                     require(response.status == 200, "INVALID_ASSET_HTTP_STATUS")
@@ -45,12 +46,9 @@ def fetch(url, expected=None):
                     require(offset <= boundary, "HTTP_TOO_LARGE")
                     checksum.update(data)
         except (OSError, ValueError, http.client.IncompleteRead) as exc:
-            if offset == total:
-                require(checksum.hexdigest() == expected["sha256"], "PUBLIC_ASSET_MISMATCH")
-                return b""
             if isinstance(exc, urllib.error.HTTPError) and exc.code not in {408, 429, 500, 502, 503, 504}:
                 raise DeployError("PUBLIC_HTTP_FAILED") from exc
-            continue
+            # Resume only bytes already hashed, including when close fails after the last byte.
         if offset == total:
             require(checksum.hexdigest() == expected["sha256"], "PUBLIC_ASSET_MISMATCH")
             return b""

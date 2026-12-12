@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import sys
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,6 +20,31 @@ class Response(io.BytesIO):
 class Transfer(unittest.TestCase):
     def verify(self, payload):
         return {"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+
+    def test_unsolicited_partial_response_is_rejected(self):
+        response = Response(b"abc", 206, {"Content-Range": "bytes 0-2/3"})
+        with patch("deploy.http.urllib.request.urlopen", return_value=response):
+            with self.assertRaisesRegex(DeployError, "INVALID_CONTENT_RANGE"):
+                fetch("https://example.test/asset", self.verify(b"abc"))
+
+    def test_temporary_http_error_preserves_already_hashed_bytes(self):
+        url = "https://example.test/asset"
+        replies = [
+            Response(b"abcd", 206, {"Content-Range": "bytes 0-3/8"}),
+            urllib.error.HTTPError(url, 503, "busy", {}, None),
+            Response(b"efgh", 206, {"Content-Range": "bytes 4-7/8"}),
+        ]
+        with patch("deploy.http.CHUNK", 4), patch("deploy.http.urllib.request.urlopen", side_effect=replies) as get:
+            fetch(url, self.verify(b"abcdefgh"))
+        ranges = [call.args[0].get_header("Range") for call in get.call_args_list]
+        self.assertEqual(ranges, ["bytes=0-3", "bytes=4-7", "bytes=4-7"])
+
+    def test_permanent_error_does_not_exhaust_the_download_budget(self):
+        url = "https://example.test/asset"
+        with patch("deploy.http.urllib.request.urlopen", side_effect=urllib.error.HTTPError(url, 404, "", {}, None)) as get:
+            with self.assertRaisesRegex(DeployError, "PUBLIC_HTTP_FAILED"):
+                fetch(url, self.verify(b"abc"))
+        self.assertEqual(get.call_count, 1)
 
     def test_truncated_transfer_resumes_at_verified_offset(self):
         with patch("deploy.http.CHUNK", 4), patch("deploy.http.urllib.request.urlopen", side_effect=[Response(b"ab",206,{"Content-Range":"bytes 0-3/8"}), Response(b"cdef",206,{"Content-Range":"bytes 2-5/8"}), Response(b"gh",206,{"Content-Range":"bytes 6-7/8"})]) as request:
