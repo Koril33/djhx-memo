@@ -183,14 +183,32 @@ class ReleaseFreeze(unittest.TestCase):
                 with patch.object(self.ci, "release", return_value=release), patch.object(self.ci, "gh", return_value=response) as gh:
                     if result.isupper():
                         with self.assertRaisesRegex(DeployError, result):
-                            self.ci.find_freeze(TAG, COMMIT, RUN)
+                            self.ci.find_freeze(TAG, COMMIT, RUN, 23, 2)
                     else:
-                        self.assertEqual(self.ci.find_freeze(TAG, COMMIT, RUN), (FREEZE, result))
+                        self.assertEqual(self.ci.find_freeze(TAG, COMMIT, RUN, 23, 2),
+                                         (FREEZE, result, "" if result else str(23 * 65536 + 2)))
                     self.assertIn(f"/actions/runs/{RUN}/artifacts?name={FREEZE}&", gh.call_args.args[1])
         with patch.object(self.ci, "gh", side_effect=DeployError("CI_COMMAND_FAILED_GH_API")), patch.object(self.ci, "release") as release:
             with self.assertRaisesRegex(DeployError, "CI_COMMAND_FAILED_GH_API"):
-                self.ci.find_freeze(TAG, COMMIT, RUN)
+                self.ci.find_freeze(TAG, COMMIT, RUN, 23, 2)
             release.assert_not_called()
+
+    def test_signature_lost_before_freeze_burns_sequence_and_frozen_retry_cannot_sign(self):
+        item = dict(name=FREEZE, id=991, expired=False, workflow_run={"head_sha": COMMIT, "id": int(RUN)})
+        records = {"artifacts": [], "total_count": 0}
+        with patch.object(self.ci, "release", return_value=None), patch.object(self.ci, "gh", side_effect=lambda *args: canonical(records)):
+            def plan(number, attempt):
+                return self.ci.find_freeze(TAG, COMMIT, RUN, number, attempt)
+            first, retry = plan(9, 1), plan(9, 2)
+            self.assertEqual((first[1], retry[1]), ("", ""))
+            self.assertEqual((int(first[2]), int(retry[2])), (9 * 65536 + 1, 9 * 65536 + 2))
+            self.assertLess(int(plan(9, 65535)[2]), int(plan(10, 1)[2]))
+            self.assertEqual(int(plan(2**48 - 1, 65535)[2]), 2**64 - 1)
+            for values in ((9, 65536), (9, 0), (0, 1), (2**48, 1)):
+                with self.assertRaisesRegex(DeployError, "CLI_CATALOG_SEQUENCE_EXHAUSTED"):
+                    plan(*values)
+            records.update(artifacts=[item], total_count=1)
+            self.assertEqual(plan(9, 3), (FREEZE, "991", ""))
 
     def test_release_lookup_requires_affirmative_absence(self):
         with patch.object(self.ci, "gh", return_value=canonical({"data": {"repository": {"release": None}}})):
@@ -280,7 +298,11 @@ class ReleaseFreeze(unittest.TestCase):
         self.assertLess(freezing, download)
         self.assertNotIn("overwrite: true", release)
         self.assertIn("merge-multiple: true", release[download:release.index("path: sealed", download)])
-        self.assertNotIn("GITHUB_RUN_ATTEMPT", release)
+        self.assertIn('--run-number "$GITHUB_RUN_NUMBER" --run-attempt "$GITHUB_RUN_ATTEMPT"', release[locator:signing])
+        self.assertIn("if: steps.frozen.outputs.id == ''", release[signing:release.index("env:", signing)])
+        catalog = release.index("Sign the CLI catalog", signing)
+        self.assertIn("if: steps.frozen.outputs.id == ''", release[catalog:release.index("env:", catalog)])
+        self.assertIn('CLI_CATALOG_SEQUENCE: ${{ steps.frozen.outputs.sequence }}', release[catalog:freezing])
 
 
 if __name__ == "__main__":

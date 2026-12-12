@@ -392,7 +392,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python scripts/release-ci.py find-freeze --tag "$GITHUB_REF_NAME" \
-            --commit "$GITHUB_SHA" --source-run "$GITHUB_RUN_ID"
+            --commit "$GITHUB_SHA" --source-run "$GITHUB_RUN_ID" \
+            --run-number "$GITHUB_RUN_NUMBER" --run-attempt "$GITHUB_RUN_ATTEMPT"
       - uses: actions/download-artifact@v4
         if: steps.frozen.outputs.id == ''
         with:
@@ -423,10 +424,11 @@ jobs:
         if: steps.frozen.outputs.id == ''
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
+          CLI_CATALOG_SEQUENCE: ${{ steps.frozen.outputs.sequence }}
         run: |
           cargo fetch --locked --manifest-path core/Cargo.toml
           python scripts/build-mxm-catalog.py --assets dist --commit "$GITHUB_SHA" \
-            --sequence "$GITHUB_RUN_ID"
+            --sequence "$CLI_CATALOG_SEQUENCE"
           python scripts/release-ci.py seal --assets dist --commit "$GITHUB_SHA" --source-run "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v4
         id: freeze

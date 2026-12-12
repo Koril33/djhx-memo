@@ -59,7 +59,7 @@ def release(tag):
             "tagName": tag, "assets": details["assets"]}
 
 
-def find_freeze(tag, commit, source_run):
+def find_freeze(tag, commit, source_run, run_number, attempt):
     """Look only inside the original run. A draft with lost frozen bytes cannot be rebuilt."""
     require(re.fullmatch("v" + VERSION, tag) and tag == "v" + loads((ROOT / "config/release.json").read_bytes())["version"], "INVALID_RELEASE_TAG")
     require(re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[1-9][0-9]*", source_run), "INVALID_FREEZE_IDENTITY")
@@ -71,15 +71,16 @@ def find_freeze(tag, commit, source_run):
     if previous is not None:
         require(previous["isDraft"] and previous["tagName"] == tag and not previous["isPrerelease"], "EXISTING_RELEASE_CONFLICT")
         require(artifacts, "FROZEN_RELEASE_UNAVAILABLE")
-    artifact_id = ""
     if artifacts:
         item = artifacts[0]
         run = item["workflow_run"]
         require(item["name"] == name and run["id"] == int(source_run) and run["head_sha"] == commit,
                 "FROZEN_RELEASE_IDENTITY_MISMATCH")
         require(item["expired"] is False and type(item["id"]) is int and item["id"] > 0, "FROZEN_RELEASE_UNAVAILABLE")
-        artifact_id = str(item["id"])
-    return name, artifact_id
+        # Only an unfrozen attempt is allowed to obtain a sequence for signing.
+        return name, str(item["id"]), ""
+    require(0 < run_number < 2**48 and 0 < attempt < 2**16, "CLI_CATALOG_SEQUENCE_EXHAUSTED")
+    return name, "", str((run_number << 16) + attempt)
 
 
 def seal(assets, commit, source_run):
@@ -372,6 +373,8 @@ def main():
         p.add_argument("--source-run", required=True)
     p = sub.add_parser("find-freeze")
     p.add_argument("--tag", required=True)
+    p.add_argument("--run-number", type=int, required=True)
+    p.add_argument("--run-attempt", type=int, required=True)
     p.add_argument("--commit", required=True)
     p.add_argument("--source-run", required=True)
     p = sub.add_parser("deploy")
@@ -395,9 +398,9 @@ def main():
         elif args.cmd == "seal":
             seal(args.assets, args.commit, args.source_run)
         elif args.cmd == "find-freeze":
-            name, artifact_id = find_freeze(args.tag, args.commit, args.source_run)
+            name, artifact_id, sequence = find_freeze(args.tag, args.commit, args.source_run, args.run_number, args.run_attempt)
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-                out.write(f"name={name}\nid={artifact_id}\n")
+                out.write(f"name={name}\nid={artifact_id}\nsequence={sequence}\n")
         elif args.cmd == "deploy":
             deploy(args.tag, args.work, args.source, args.source_run)
         elif args.cmd == "check-source":
