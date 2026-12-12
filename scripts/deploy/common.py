@@ -82,6 +82,26 @@ def atomic_json(path, value):
     atomic_bytes(path, canonical(value) + b"\n")
 
 
+def deployed_asset_names(version):
+    """Original service, Web and native update inputs staged on the production host."""
+    return {f"djhx-memo-{version}-{suffix}" for suffix in (
+        "windows-x64-setup.exe", "windows-x64-setup.exe.sig", "android.apk",
+        "linux-amd64.deb", "web.tar.gz",
+    )} | {f"djhx-memo-server-{version}-linux-amd64.tar.gz"}
+
+
+def release_asset_names(version):
+    """Keep the issued pre-CLI manifest contract for recovery of existing tags."""
+    require(isinstance(version, str) and re.fullmatch(VERSION, version), "INVALID_VERSION")
+    names = deployed_asset_names(version)
+    if tuple(map(int, version.split("."))) >= (0, 3, 3):
+        for suffix in ("windows-x64.zip", "linux-x64.tar.gz"):
+            package = f"mxm-{version}-{suffix}"
+            names.update((package, package + ".sig"))
+        names.update(("djhx-memo-linux-amd64.deb", "mxm-current.json", "install.ps1", "install.sh", "SHA256SUMS"))
+    return names
+
+
 def identity(manifest):
     require(isinstance(manifest, dict), "INVALID_MANIFEST")
     require(set(manifest) == {"version", "tag", "commit", "source_run", "files", "server_migrations", "protocols"}, "MANIFEST_FIELDS")
@@ -91,8 +111,7 @@ def identity(manifest):
     require(manifest["tag"] == "v" + version, "TAG_MISMATCH")
     require(isinstance(manifest["source_run"], str) and re.fullmatch(r"[1-9][0-9]*", manifest["source_run"]), "INVALID_RUN")
     require(manifest["protocols"] == [2], "UNSUPPORTED_PROTOCOL")
-    expected = {f"djhx-memo-{version}-{s}" for s in ["windows-x64-setup.exe", "windows-x64-setup.exe.sig", "android.apk", "linux-amd64.deb", "web.tar.gz"]}
-    expected.add(f"djhx-memo-server-{version}-linux-amd64.tar.gz")
+    expected = release_asset_names(version)
     require(isinstance(manifest["files"], dict) and set(manifest["files"]) == expected, "INCOMPLETE_ASSETS")
     for item in manifest["files"].values():
         require(isinstance(item, dict) and set(item) == {"size", "sha256"}, "INVALID_ASSET")
@@ -104,6 +123,17 @@ def identity(manifest):
         require(isinstance(item, dict) and set(item) == {"version", "sha256"} and type(item["version"]) is int and item["version"] == i, "INVALID_MIGRATIONS")
         require(isinstance(item["sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", item["sha256"]), "INVALID_MIGRATIONS")
     return manifest["tag"] + "-" + commit
+
+
+def check_publication_inventory(manifest, assets):
+    """The draft exposes exactly the bound files, its marker and the frozen bundle."""
+    expected = set(manifest["files"]) | {
+        "deployment-manifest.json", "deployment-bundle-" + identity(manifest) + ".tar.gz",
+    }
+    require(isinstance(assets, list) and len(assets) == len(expected) and
+            all(isinstance(item, dict) and isinstance(item.get("name"), str) and
+                item.get("state") == "uploaded" and type(item.get("size")) is int and item["size"] > 0 for item in assets) and
+            {item["name"] for item in assets} == expected, "RELEASE_INVENTORY_MISMATCH")
 
 
 def valid_id(value):

@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 0.3.3 客户端发行范围
+
+桌面草稿首次保存修复、Web 笔记本和搜索改进、Windows/Linux 的 `mxm` 首版一并交付。范围见[发行契约](spec/client-0.3.3.md)，候选检查和未验项见[验证记录](docs/releases/0.3.3-validation.md)。
+
 ## 0.3.2 客户端发行范围
 
 本次交付目标为 Linux DEB 应用内更新、桌面新建笔记进入编辑模式并聚焦正文，以及 Linux 选区高亮修复。各端边界、发布门槛和实际验收入口见[发行契约](spec/client-0.3.2.md)和[开发与验收计划](docs/client-0.3.2-development.md)。

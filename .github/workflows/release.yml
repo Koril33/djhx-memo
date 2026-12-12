@@ -123,7 +123,9 @@ jobs:
              "artifacts/djhx-memo-server-${{ needs.version-check.outputs.server_version }}-linux-amd64.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
-          name: server
+          name: build-server
+          overwrite: true
+          if-no-files-found: error
           path: artifacts/
           retention-days: 14
 
@@ -172,7 +174,9 @@ jobs:
             --path "desktop/artifacts/djhx-memo-${VERSION}-linux-amd64.deb" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-deb
+          name: build-linux-deb
+          overwrite: true
+          if-no-files-found: error
           path: desktop/artifacts/
           retention-days: 14
 
@@ -219,7 +223,9 @@ jobs:
           python scripts/release-artifacts.py verify --kind windows --path "desktop/artifacts/djhx-memo-${env:VERSION}-windows-x64-setup.exe" --commit "$env:GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
+          name: build-windows-exe
+          overwrite: true
+          if-no-files-found: error
           path: desktop/artifacts/
           retention-days: 14
 
@@ -280,7 +286,9 @@ jobs:
             --build-tools "$ANDROID_HOME/build-tools/36.1.0" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: android
+          name: build-android
+          overwrite: true
+          if-no-files-found: error
           path: artifacts/
           retention-days: 14
 
@@ -311,7 +319,9 @@ jobs:
             --directory web/dist --output artifacts --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: web
+          name: build-web
+          overwrite: true
+          if-no-files-found: error
           path: artifacts/
           retention-days: 14
 
@@ -323,75 +333,122 @@ jobs:
           - {os: ubuntu-24.04, platform: linux}
           - {os: windows-2022, platform: windows}
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Build and package both CLI binaries
-        shell: bash
-        run: |
-          cargo fetch --locked --manifest-path cli/Cargo.toml
-          cargo build --locked --release --manifest-path cli/Cargo.toml --bins
-          python scripts/package-mxm.py --bin-dir cli/target/release --output-dir cli-dist
-      - name: Sign standalone archive
-        if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          npm ci --prefix desktop
-          node desktop/node_modules/@tauri-apps/cli/tauri.js signer sign cli-dist/mxm-*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mxm-${{ matrix.platform }}
-          path: cli-dist/
-          retention-days: 14
-
-  release:
-    needs: [version-check, test, server, linux-deb, windows-exe, android, web, standalone-cli]
-    if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 50
-    permissions:
-      contents: write
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.99.1
-      - uses: actions/setup-node@v4
+          components: clippy, rustfmt
+      - name: Install Linux CLI test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssl curl fish zsh
+      - name: Check Windows CLI test tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Get-Command powershell.exe -ErrorAction Stop
+      - name: Run CLI checks on the native platform
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path cli/Cargo.toml
+          bash scripts/validate-local.sh cli
+      - name: Build and package both CLI binaries
+        shell: bash
+        run: |
+          cargo build --locked --release --manifest-path cli/Cargo.toml --bins
+          python cli/tests/completion_workflow.py cli/target/release/mxm${{ runner.os == 'Windows' && '.exe' || '' }}
+          python scripts/package-mxm.py --bin-dir cli/target/release --output-dir cli-dist
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: 22
-      - name: Prepare independent signed CLI catalog
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
-        run: |
-          npm ci --prefix desktop
-          cargo fetch --locked --manifest-path core/Cargo.toml
-          python scripts/build-mxm-catalog.py --assets dist --commit "$GITHUB_SHA" \
-            --sequence "$((GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT))"
-      - name: Generate checksums
-        run: |
-          cd dist
-          cp djhx-memo-*-linux-amd64.deb djhx-memo-linux-amd64.deb
-          sha256sum djhx-memo-* mxm-* > SHA256SUMS
-          ls -l
-      - name: Create immutable internal draft and deployment manifest
+          name: build-mxm-${{ matrix.platform }}
+          overwrite: true
+          if-no-files-found: error
+          path: cli-dist/
+          retention-days: 14
+
+  release:
+    needs: [version-check, test, server, linux-deb, windows-exe, android, web, standalone-cli]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Locate the original run's immutable release files
+        id: frozen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python scripts/release-ci.py draft --assets dist \
+          python scripts/release-ci.py find-freeze --tag "$GITHUB_REF_NAME" \
+            --commit "$GITHUB_SHA" --source-run "$GITHUB_RUN_ID"
+      - uses: actions/download-artifact@v4
+        if: steps.frozen.outputs.id == ''
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.frozen.outputs.id == ''
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-node@v4
+        if: steps.frozen.outputs.id == ''
+        with:
+          node-version: 22
+      - name: Sign both tested standalone CLI archives
+        if: steps.frozen.outputs.id == ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          VERSION: ${{ needs.version-check.outputs.client_version }}
+        run: |
+          npm ci --prefix desktop
+          for archive in "dist/mxm-${VERSION}-windows-x64.zip" "dist/mxm-${VERSION}-linux-x64.tar.gz"; do
+            node desktop/node_modules/@tauri-apps/cli/tauri.js signer sign "$archive"
+          done
+      - name: Sign the CLI catalog and seal all release files
+        if: steps.frozen.outputs.id == ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
+        run: |
+          cargo fetch --locked --manifest-path core/Cargo.toml
+          python scripts/build-mxm-catalog.py --assets dist --commit "$GITHUB_SHA" \
+            --sequence "$GITHUB_RUN_ID"
+          python scripts/release-ci.py seal --assets dist --commit "$GITHUB_SHA" --source-run "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v4
+        id: freeze
+        if: steps.frozen.outputs.id == ''
+        with:
+          name: ${{ steps.frozen.outputs.name }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+      - name: Download the frozen files from the original run
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.frozen.outputs.id || steps.freeze.outputs.artifact-id || 'missing' }}
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: sealed
+      - name: Fill the internal draft from the verified snapshot, manifest last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/release-ci.py draft --assets sealed \
             --commit "$GITHUB_SHA" --source-run "$GITHUB_RUN_ID"
 
   production:

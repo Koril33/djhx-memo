@@ -9,7 +9,7 @@
 <!-- UPDATE: 每次发版前依据当前发行物，复核支持平台、简介、平台徽章和下载表格。 -->
 
 先记下来，再同步。<br/>
-Windows、Linux 和 Android 上的本地优先 Markdown 备忘录，另提供在线 Web 端。
+Windows、Linux 和 Android 上的本地优先 Markdown 备忘录，另提供在线 Web 端和 `mxm` 命令行客户端。
 
 [English](README.md) | 简体中文
 
@@ -91,6 +91,7 @@ sequenceDiagram
 | Windows (x64) | 安装程序（`.exe`） |
 | Linux (amd64) | Debian 包（`.deb`） |
 | Android | APK |
+| 命令行（Windows x64 / Linux x86_64） | 内含启动器的独立 ZIP / tar.gz 归档 |
 
 <!-- UPDATE: 发版前复查客户端平台和 Web 入口。 -->
 

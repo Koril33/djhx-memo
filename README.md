@@ -9,7 +9,7 @@
 <!-- UPDATE: Before each release, verify the supported platforms, tagline, badge, and download table against the current release assets. -->
 
 Write first, sync later.<br/>
-A local-first Markdown notebook for Windows, Linux and Android, with an online Web client.
+A local-first Markdown notebook for Windows, Linux and Android, with an online Web client and the `mxm` command-line client.
 
 English | [简体中文](README.zh-CN.md)
 
@@ -91,6 +91,7 @@ Get the latest available installers from [GitHub Releases](https://github.com/Ko
 | Windows (x64) | Installer (`.exe`) |
 | Linux (amd64) | Debian package (`.deb`) |
 | Android | APK |
+| Command line (Windows x64 / Linux x86_64) | Standalone ZIP / tar.gz with a launcher |
 
 <!-- UPDATE: Review platform availability and the Web entry point before release. -->
 

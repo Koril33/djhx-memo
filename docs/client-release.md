@@ -114,6 +114,8 @@ Windows 核验安装、启动和版本，Linux 核验 DEB 架构、安装和启�
 
 ## mxm 独立归档
 
+首发的签名包、目录和首装脚本与桌面、Android、服务端和 Web 一起进入冻结的草稿制品。草稿上传或部署中断时，执行既有 `release.py resume` 流程，由脚本核对原 run 和附件后续传。相同版本的签名目录、安装脚本和校验和均复用首次冻结字节。缺少冻结材料或发现摘要冲突时保留草稿，按[生产发行操作](production-release.md)检查。恢复时如遇 `FROZEN_CLI_CATALOG_EXPIRED`，说明这套草稿的 CLI 更新目录已过有效期，需以新版本重新准备发行。
+
 release 工作流在 Windows x64 和 Ubuntu 24.04 x64 分别构建启动器与 CLI，并生成与统一版本匹配的 ZIP 和 tar.gz。正式 tag 路径用既有制品签名身份签署两个归档，用独立目录签名身份生成 `mxm-current.json`。签署目录后，由 core 离线核对两个目标、摘要和制品签名，再把归档、签名和目录加入同一次 Release。手动构建只产生 CI 制品。
 
 CLI stable 读取公开 Release 的独立目录。签发脚本沿用 30 天有效期，过期返回 `UPDATE_EXPIRED`。维护者需在到期前安排有效的新目录与公开制品；本次工作不授予签名、部署或发布权限。GUI/Android 的目录、目标标识和已有回放状态沿用各自的契约。[CLI 验收](cli-development-plan.md)
