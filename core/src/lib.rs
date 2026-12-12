@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod backup;
 pub mod backup_jobs;
 mod bootstrap;
+mod cli_operations;
 mod dataset;
 mod db;
 mod highlight;
@@ -24,7 +25,9 @@ mod storage_paths;
 mod sync;
 mod update_barrier;
 mod update_catalog;
-pub use dataset::{StorageInspection, inspect_storage};
+pub use dataset::{
+    AccountQueueInspection, StorageInspection, inspect_account_queues, inspect_storage,
+};
 pub use markdown_export::markdown_export_filename;
 pub use native_backup::{
     BackupCancellation, DatasetChoice, NativeVerifiedBackup, RestoreDestination,
@@ -41,6 +44,7 @@ pub use storage_inventory::{NativeStorageOverview, native_storage_overview, stor
 pub use storage_paths::{
     APPLICATION_ID, StoragePaths, prepare_storage, private_directory, valid_app_id,
 };
+pub use update_catalog::cli as cli_update;
 pub use update_catalog::linux_deb::{verify_linux_deb_catalog, verify_linux_deb_identity};
 pub use update_catalog::{
     AndroidRelease, MAX_CATALOG_BYTES, Release, UpdateService, validate_published_asset,
@@ -154,6 +158,56 @@ impl MemoApp {
 }
 
 impl MemoApp {
+    /// Opens an independent command-line session without automatic network workers.
+    /// A single-command space selection applies to this process only. Storage errors
+    /// or an unknown space fail closed. Only debug builds may opt into HTTP fixtures.
+    pub fn open_cli(
+        paths: StoragePaths,
+        credentials: Box<dyn CredentialStore>,
+        space: Option<&str>,
+        allow_http: bool,
+    ) -> std::result::Result<Arc<Self>, &'static str> {
+        let mut engine = Engine::open_native(
+            &paths,
+            "site.djhx.memo.cli",
+            Arc::from(credentials),
+            cfg!(debug_assertions) && allow_http,
+        )
+        .map_err(|_| "STORAGE_OPEN_FAILED")?;
+        engine.cli_mode = true;
+        if let Some(space) = space {
+            let target = engine
+                .fixed_profile(space)
+                .map_err(|_| "SPACE_UNAVAILABLE")?;
+            let registry = engine
+                .registry
+                .get_mut()
+                .map_err(|_| "STORAGE_OPEN_FAILED")?;
+            engine.cli_default = Some(registry.selected.clone());
+            registry.selected = target.id;
+        }
+        let engine = Arc::new(engine);
+        *lock(&engine.backfill_worker).map_err(|_| "STORAGE_OPEN_FAILED")? =
+            Some(db::backfill::start(&engine));
+        Ok(Arc::new(Self { inner: engine }))
+    }
+
+    /// Returns the opaque credential key of a known login target so a CLI provider
+    /// can verify readability before a new login rotates the remote token.
+    pub fn cli_login_binding(&self, server: &str, username: &str) -> Option<String> {
+        if !self.inner.cli_mode {
+            return None;
+        }
+        let server = self.inner.normalized_server(server).ok()?;
+        let registry = self.inner.registry.lock().ok()?;
+        let profile = registry.profiles.iter().find(|p| {
+            p.kind == "account"
+                && p.server_url.as_deref() == Some(&server)
+                && p.username.as_deref() == Some(username)
+        })?;
+        self.inner.dataset.credential_key(profile)
+    }
+
     fn start_engine(engine: Engine) -> std::result::Result<Arc<Self>, CoreError> {
         let engine = Arc::new(engine);
         Engine::start(&engine);
@@ -187,6 +241,9 @@ impl Drop for MemoApp {
 }
 
 pub(crate) struct Engine {
+    cli_mode: bool,
+    cli_receipts: Mutex<Vec<Value>>,
+    cli_default: Option<String>,
     activity: Arc<update_barrier::ActivityGate>,
     backfill_worker: Mutex<Option<db::backfill::Worker>>,
     attachment_worker: Mutex<Option<attachments::TransferWorker>>,
@@ -284,6 +341,9 @@ impl Engine {
             .build()
             .map_err(|_| AppError::network())?;
         let this = Self {
+            cli_mode: false,
+            cli_receipts: Mutex::default(),
+            cli_default: None,
             activity: Arc::default(),
             backfill_worker: Mutex::new(None),
             attachment_worker: Mutex::new(None),
@@ -318,6 +378,11 @@ impl Engine {
     }
 
     fn persist_device(&self, registry: &Registry) -> Result<()> {
+        if let Some(selected) = &self.cli_default {
+            let mut saved = registry.clone();
+            saved.selected.clone_from(selected);
+            return self.dataset.save_device(&saved);
+        }
         self.dataset.save_device(registry)
     }
 
@@ -622,6 +687,16 @@ impl Engine {
         if action == "state" {
             return self.state(&profile);
         }
+        if self.cli_mode && action == "cli_share_session" {
+            return self.cli_share_session(&profile);
+        }
+        if self.cli_mode && action == "cli_transfer" {
+            drop(_activity);
+            return self.cli_transfer(&profile, request["digest"].as_str());
+        }
+        if self.cli_mode && action == "cli_image_list" {
+            return self.cli_image_list(&profile, &text(request, "id")?);
+        }
         if action == "attachment_editor_anchor" {
             return self.attachment_editor_anchor(request);
         }
@@ -640,6 +715,12 @@ impl Engine {
             }
             return self.control_bootstrap(&profile, action == "cancel_bootstrap");
         }
+        if self.cli_mode && matches!(action.as_str(), "write_receipt" | "confirm_observed_purge") {
+            return self.write_receipt(&profile, request);
+        }
+        if self.cli_mode && action == "resolve_conflict" {
+            return self.resolve_conflict(&profile, request);
+        }
         if action == "sync" {
             lock(&self.auto_blocked)?.remove(&profile.id);
             if request["wait"].as_bool().unwrap_or(false) {
@@ -648,11 +729,15 @@ impl Engine {
                 let result = self.synchronize(&profile);
                 let mut info = self.sync_info(&profile)?;
                 if let Err(error) = result
-                    && error.code == "SESSION_CHANGED"
+                    && (self.cli_mode || error.code == "SESSION_CHANGED")
                 {
                     info.error = Some(error);
                 }
-                return Ok(json!(info));
+                let mut response = json!(info);
+                if self.cli_mode {
+                    response["receipts"] = json!(std::mem::take(&mut *lock(&self.cli_receipts)?));
+                }
+                return Ok(response);
             } else {
                 lock(&self.manual_requested)?.insert(profile.id.clone());
                 self.changed(&profile);
@@ -737,6 +822,7 @@ impl Engine {
                     &text(request, "request_id")?,
                     profile.kind == "account",
                 )?;
+                cli_operations::mark(&tx, &n, self.cli_mode && profile.kind == "account")?;
                 tx.commit()?;
                 self.changed(&profile);
                 Ok(n.view(profile.kind == "account", false))
@@ -831,6 +917,7 @@ impl Engine {
                     n.acknowledged = n.generation;
                 }
                 db::put(&tx, &n)?;
+                cli_operations::mark(&tx, &n, self.cli_mode && profile.kind == "account")?;
                 tx.commit()?;
                 self.changed(&profile);
                 let mut view = n.view(profile.kind == "account", db::blocked(&database, &n.id));

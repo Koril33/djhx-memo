@@ -471,7 +471,9 @@ fn preview_error(err: AppError) -> AttachmentPreviewError {
 
 impl Engine {
     pub(crate) fn local_image_usage(&self, profile: &Profile, selection: u64) -> Result<Value> {
-        if profile.kind != "local" || profile.read_only {
+        if (profile.kind != "local" && !(self.cli_mode && profile.kind == "account"))
+            || profile.read_only
+        {
             return Err(missing());
         }
         let db = self.open_db(profile)?;
@@ -652,7 +654,9 @@ impl Engine {
                 ));
             }
             let saved = receipt.current_note(&tx, account)?.ok_or_else(conflict)?;
-            return Ok(json!({"note":saved,"may_shift_color":receipt.may_shift_color}));
+            return Ok(
+                json!({"note":saved,"digest":prepared.digest,"may_shift_color":receipt.may_shift_color}),
+            );
         }
         let note = if let Some((note_id, expected)) = &edit.note {
             let mut n = db::note(&tx, note_id)?;
@@ -681,6 +685,7 @@ impl Engine {
             meta.publish(&tx, &prepared.digest)?;
         }
         if account {
+            crate::cli_operations::mark(&tx, &note, self.cli_mode)?;
             check_pending_budget(&tx, &prepared.digest, prepared.bytes.len() as i64)?;
             enqueue_upload(&tx, &prepared.digest)?;
         }
@@ -702,7 +707,9 @@ impl Engine {
         tx.commit()?;
         drop(guard);
         self.changed(&profile);
-        Ok(json!({"note":note.view(account, false),"may_shift_color":prepared.may_shift_color}))
+        Ok(
+            json!({"note":note.view(account, false),"digest":prepared.digest,"may_shift_color":prepared.may_shift_color}),
+        )
     }
 
     fn require_image_write(&self, profile: &Profile, db: &Connection) -> Result<()> {

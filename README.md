@@ -9,13 +9,13 @@
 <!-- UPDATE: Before each release, verify the supported platforms, tagline, badge, and download table against the current release assets. -->
 
 Write first, sync later.<br/>
-A local-first Markdown notebook for Windows, Linux and Android.
+A local-first Markdown notebook for Windows, Linux and Android, with an online Web client and the `mxm` command-line client.
 
 English | [简体中文](README.zh-CN.md)
 
 [![Release](https://img.shields.io/github/v/release/Koril33/djhx-memo?label=release)](https://github.com/Koril33/djhx-memo/releases/latest)
 [![License](https://img.shields.io/github/license/Koril33/djhx-memo)](LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android-blue)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android%20%7C%20Web-blue)
 
 [Website](https://memo.djhx.site/) · [Download](https://github.com/Koril33/djhx-memo/releases/latest)
 
@@ -23,7 +23,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## What is DJHX MEMO?
 
-DJHX MEMO is a Markdown notebook built around one idea: your notes belong on your own device first. Open the app and start writing; no account or network connection is required. When you want the same account-space notes on more than one device, connect to a sync server and sync them across Windows, Linux and Android.
+DJHX MEMO is a Markdown notebook built around one idea: your notes belong on your own device first. Open a native app and start writing; no account or network connection is required. When you want the same account-space notes on more than one device, connect to a sync server and sync them across Windows, Linux and Android.
 
 ## Highlights
 
@@ -42,10 +42,11 @@ DJHX MEMO is a Markdown notebook built around one idea: your notes belong on you
 ```mermaid
 flowchart LR
     P["Android<br/>local notes"] <-->|sync| S[("Server<br/>authoritative account-space state")]
+    W["Web<br/>account notes"] <-->|online access| S
     D["Windows / Linux<br/>local notes"] <-->|sync| S
 ```
 
-Each device reads and writes its local data, so notes remain available offline. When connected, devices exchange changes with the server, which makes account-space changes available to your other devices and keeps the authoritative state.
+Each native client reads and writes its local data, so notes remain available offline. When connected, devices exchange changes with the server, which makes account-space changes available to your other devices and keeps the authoritative state.
 
 ### Local space and account space
 
@@ -90,10 +91,11 @@ Get the latest available installers from [GitHub Releases](https://github.com/Ko
 | Windows (x64) | Installer (`.exe`) |
 | Linux (amd64) | Debian package (`.deb`) |
 | Android | APK |
+| Command line (Windows x64 / Linux x86_64) | Standalone ZIP / tar.gz with a launcher |
 
-<!-- UPDATE: Review client availability before each release; revise this sentence if macOS, iOS, or web clients become available. -->
+<!-- UPDATE: Review platform availability and the Web entry point before release. -->
 
-There are currently no macOS, iOS or web clients.
+Sign in to the [Web client](https://memo.djhx.site/app/) to edit account notes online. Self-hosted instances can enable their own `/app/` entry point. Native macOS and iOS clients are unavailable.
 
 ## Cloud sync and self-hosting
 

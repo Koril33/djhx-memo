@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 from deploy.common import (DeployError, MAX_BUNDLE, VERSION, atomic_bytes, atomic_json,
-                           canonical, checked_file, copy_tree, digest, extract,
+                           canonical, check_publication_inventory, checked_file, copy_tree, deployed_asset_names, digest, extract,
                            identity, loads, public_tree, require, sync_dir, valid_id)
 
 PHASES = ["RESERVED", "CATALOG_READY", "SERVICE_READY", "RELEASE_PUBLIC",
@@ -290,10 +290,11 @@ class Controller:
         entries = set(p.name for p in target.iterdir())
         require({"manifest.json", "assets", "site", "downloads", "updates"} <= entries <= {"manifest.json", "assets", "site", "downloads", "updates", "server", "web", ".server-prepare", ".web-prepare"}, "BUNDLE_CONTENTS")
         require(loads((target / "manifest.json").read_bytes()) == state["manifest"], "MANIFEST_MISMATCH")
-        for name, item in state["manifest"]["files"].items():
-            checked_file(target / "assets" / name, item)
-        self.save(state, "STAGED")
         version = state["manifest"]["version"]
+        files = state["manifest"]["files"]
+        for name in deployed_asset_names(version):
+            checked_file(target / "assets" / name, files[name])
+        self.save(state, "STAGED")
         for name, archive in [("server", f"djhx-memo-server-{version}-linux-amd64.tar.gz"), ("web", f"djhx-memo-{version}-web.tar.gz")]:
             if not (target / name).exists():
                 pending = target / ("." + name + "-prepare")
@@ -318,6 +319,10 @@ class Controller:
         require(run(["runuser", "-u", self.c["service_user"], "--", binary, "version"]).decode().strip() == expected, "SERVER_IDENTITY_MISMATCH")
         tools = Path(self.c["tools_root"])
         run(["python3", "-I", tools / "prepare-download-assets.py", "--verify", target / "downloads"])
+        if "SHA256SUMS" in files:
+            mirror = loads((target / "downloads/manifest.json").read_bytes())
+            require(mirror["tag"] == state["manifest"]["tag"] and
+                    all(files.get(name) == item for name, item in mirror["files"].items()), "MIRROR_RELEASE_MISMATCH")
         run(["python3", "-I", tools / "check-deploy-site.py", target / "site", state["manifest"]["tag"]])
         self.validate_catalog(state)
         version_db, prefix = self.schema()
@@ -527,7 +532,9 @@ class Controller:
         self.health(state)
         tag = state["manifest"]["tag"]
         info = loads(fetch(f"https://api.github.com/repos/{self.c['repository']}/releases/tags/{tag}"), 4 * 1024 * 1024)
-        require(not info["draft"] and not info["prerelease"] and info["tag_name"] == tag, "RELEASE_NOT_PUBLIC")
+        require(info.get("draft") is False and info.get("prerelease") is False and info.get("tag_name") == tag, "RELEASE_NOT_PUBLIC")
+        if "SHA256SUMS" in state["manifest"]["files"]:
+            check_publication_inventory(state["manifest"], info.get("assets"))
         for name, expected in state["manifest"]["files"].items():
             fetch(f"https://github.com/{self.c['repository']}/releases/download/{tag}/{name}", expected)
 

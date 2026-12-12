@@ -26,7 +26,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from deploy import controller as module
-from deploy.common import DeployError, atomic_bytes, atomic_json, canonical, digest, require
+from deploy.common import (DeployError, atomic_bytes, atomic_json, canonical, deployed_asset_names,
+                           digest, release_asset_names, require)
 from deploy.manifest import build
 
 
@@ -140,16 +141,20 @@ http {{
                 archive.add(p, arcname=p.relative_to(web).as_posix(), recursive=False)
         for suffix in ["windows-x64-setup.exe", "windows-x64-setup.exe.sig", "android.apk", "linux-amd64.deb"]:
             (assets / f"djhx-memo-{version}-{suffix}").write_bytes(b"isolated-native-fixture")
+        alias = "djhx-memo-linux-amd64.deb"
+        shutil.copyfile(assets / f"djhx-memo-{version}-linux-amd64.deb", assets / alias)
+        for name in release_asset_names(version) - deployed_asset_names(version) - {alias, "SHA256SUMS"}:
+            (assets / name).write_bytes(b"isolated-cli-fixture")
+        (assets / "SHA256SUMS").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(assets.iterdir())), encoding="utf-8")
         manifest = build(self.source, assets, self.commit, "12345")
         self.state = self.ctrl.reserve({"op": "reserve", "manifest": manifest, "manifest_sha256": hashlib.sha256(canonical(manifest)).hexdigest(), "expected_phase": "DRAFT_READY"})
         full = self.ctrl.read(self.state["release"])
         tree = b / "bundle"
-        shutil.copytree(assets, tree / "assets")
+        (tree / "assets").mkdir(parents=True)
+        for name in deployed_asset_names(version):
+            shutil.copyfile(assets / name, tree / "assets" / name)
         atomic_json(tree / "manifest.json", manifest)
         # Generate a real mirror manifest and a minimal page satisfying the normal checker.
-        alias = "djhx-memo-linux-amd64.deb"
-        shutil.copyfile(assets / f"djhx-memo-{version}-linux-amd64.deb", assets / alias)
-        (assets / "SHA256SUMS").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(assets.iterdir()) if p.is_file()), encoding="utf-8")
         module_original_run(["python3", self.source / "scripts/prepare-download-assets.py", "--tag", manifest["tag"], "--assets", assets, "--output", tree / "downloads"])
         site = tree / "site"
         site.mkdir()

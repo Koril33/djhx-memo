@@ -5,6 +5,43 @@ import { DocumentStates } from './document-states';
 
 const state = (doc: string) => EditorState.create({ doc, extensions: [history()] });
 describe('document history and viewport cache', () => {
+  it('keeps the active selection and history when a draft acquires its saved ID', () => {
+    const cache = new DocumentStates();
+    const draft = 'local:draft:request-a';
+    const empty = state('');
+    cache.activate(draft, 'draft', '', false, empty, 0, 0);
+    const typed = empty.update({
+      changes: { from: 0, insert: 'A中文Z' },
+      selection: { anchor: 3, head: 1 },
+    }).state;
+    expect(
+      cache.activate('local:a', '1', 'A中文Z', true, typed, 120, 4, undefined, draft),
+    ).toBeUndefined();
+    cache.activate('local:b', '1', 'A中文Z', true, typed, 120, 4);
+    const restored = cache.activate('local:a', '1', 'A中文Z', true, state('A中文Z'), 0, 0);
+    expect(restored?.state).toBe(typed);
+    expect(restored?.top).toBe(120);
+    expect(restored?.left).toBe(4);
+    expect(typed.selection.main.anchor).toBe(3);
+    expect(typed.selection.main.head).toBe(1);
+    let undone = typed;
+    expect(undo({ state: typed, dispatch: (tr) => (undone = tr.state) })).toBe(true);
+    expect(undone.doc.toString()).toBe('');
+  });
+
+  it('does not adopt another draft with identical text or a draft from another profile', () => {
+    const cache = new DocumentStates();
+    const text = state('same');
+    cache.activate('local:draft:b', 'draft', 'same', false, text, 0, 0);
+    expect(
+      cache.activate('local:a', '1', 'same', true, text, 0, 0, undefined, 'local:draft:a'),
+    ).toBeNull();
+    cache.activate('local:draft:b', 'draft', 'same', false, text, 0, 0);
+    expect(
+      cache.activate('account:b', '1', 'same', true, text, 0, 0, undefined, 'account:draft:b'),
+    ).toBeNull();
+  });
+
   it('restores only matching document content and generation, keeping histories separate', () => {
     const cache = new DocumentStates();
     let a = state('a');
