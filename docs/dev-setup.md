@@ -65,6 +65,6 @@ SDK/JDK 绝对路径、`.local/`、`android/local.properties`、签名材料、�
 以下材料保留当时的安装路径、探针组合和处理过程，供追溯使用；不作为新主机配置步骤，也不表示当前设备矩阵已完成：
 
 - [M0 UniFFI 绑定探针](../tools/native-probe/README.md)。
-- [桌面实现验证](desktop-validation.md)、[0.1.1 界面验证](desktop-ui-preview-validation.md)及[0.1.2 修正验证](client-fixes-0.1.2-validation.md)。
+- [桌面实现验证](desktop-validation.md)、[0.1.1 界面验证](verification/desktop-ui-preview-validation.md)及[0.1.2 修正验证](verification/client-fixes-0.1.2-validation.md)。
 
 完整三端矩阵与物理 arm64 Android 仍以[验收清单](validation.md)的实际状态为准；连续 7 天试用已由维护者确认完成。

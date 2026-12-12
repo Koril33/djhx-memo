@@ -1,10 +1,6 @@
-# 0.3.0 存储 S0：文件、归档与事务契约
+# 存储文件、归档与事务
 
-## 1. 状态与规范层级
-
-本文件细化[存储行为规范](client-storage.md)，与[接口契约](client-storage-api.md)、[JSON Schema](schemas/client-storage-v1.schema.json)及[依赖决策](../docs/adr/0031-storage-contract-dependencies.md)共同构成 S0。目标发行 0.3.0；本批仅文档、声明式 schema/样例与隔离调查，不修改功能代码、锁文件或版本元数据。独立复核及实际验证见[本轮记录](../docs/reviews/client-storage-s0-review.md)。
-
-文件格式 `format_version=1`、布局 `layout_version=1`、接口格式 1 各自演进，不等于 SQLite schema 或软件版本。JSON Schema 2020-12 负责结构；本文件的字节限制、归属、路径、唯一性和事务规则也必须同时满足。不能用“schema 通过”代替运行时安全校验。
+文件结构见 [JSON Schema](schemas/client-storage-v1.schema.json) 和[正反例](schemas/client-storage-v1.examples.json)。
 
 ## 2. JSON 编码与解析
 
@@ -171,10 +167,8 @@ Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF
 
 默认 memo 和 GitHub 沿既有来源；custom 只接受用户在可信设置中选择的 HTTPS 基址：无 userinfo、query、fragment，使用 IDNA 规范主机和有效端口，路径由标准 URL 库拼接固定 `v<version>/<产品文件名>`。拒绝 `.`/`..`、编码分隔符、控制字符与 scheme-relative URL；不从目录的任意字段拼接目标路径。镜像请求不发账号 token/cookie，不复用账号 HTTP 客户端，不跟随镜像重定向。
 
-签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。0.3.0–0.3.1 的 Linux 浏览器适配器在使用自定义镜像时，取已签名的统一发行版本号拼接 DEB 地址。该目录的 Windows 条目只绑定 Windows 制品。0.3.2 的受支持 DEB 使用独立签名目标绑定 Linux 包摘要和大小，其余镜像路径约束继续适用。见 [Linux DEB 更新](linux-deb-updates.md)。
+签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。正式 DEB 使用独立的签名目标绑定包摘要和大小。其他安装渠道可以打开浏览器手动下载。[Linux DEB 更新](linux-deb-updates.md)
 
-## 9. 声明式验证与实施边界
+## 声明式验证
 
-Schema 与[契约样例](schemas/client-storage-v1.examples.json)必须通过开发期离线校验；示例中无真实路径/账号/凭据。日期、URI、重复键、u64、跨文件映射和文件 hash 另按本文规则验证。校验工具不启用网络 `$ref` 或隐式可选 format 依赖；Schema format 不是自动执行的安全策略。
-
-本批可完成结构、样例及静态契约一致性检查。S1/S2/S4 仍须验证真实平台原子性/编译、故障注入、库归属/恢复转换、RSS/KDF预算、age 互操作和三端矩阵；没有这些证据不能声称功能已实现或风险已由运行测试消除。
+开发期离线校验 Schema 和[契约样例](schemas/client-storage-v1.examples.json)。日期、URI、重复键、u64、跨文件映射和文件摘要还须按本文规则核验。校验器不联网解析引用。

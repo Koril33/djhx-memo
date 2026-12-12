@@ -1,6 +1,6 @@
 # ADR-0027：统一产品发行版本
 
-- 决策：维护者已确认并审阅首轮实现；测试授权及实际结果见[验证记录](../release-versioning-validation.md)。
+- 决策：维护者已确认并审阅首轮实现；测试授权及实际结果见[验证记录](../verification/release-versioning-validation.md)。
 - 规范：[统一发行版本](../../spec/release-versioning.md)。
 
 ## 背景与决策

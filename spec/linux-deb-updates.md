@@ -1,6 +1,6 @@
 # Linux DEB 应用内更新契约
 
-状态：候选实现进入验收。目标发行已确定为 [0.3.2](client-0.3.2.md)，版本准备沿用[统一发行规则](release-versioning.md)。本文补充[更新通用契约](automatic-updates.md)。0.3.1 及此前的 Linux 客户端按[浏览器下载契约](client-0.2.2.md#5-linux-最新-deb)运行。
+本页定义 Linux 系统授权、安装归属和中断恢复。签名目录及传输规则见[客户端更新](automatic-updates.md)。
 
 ## 1. 适用范围与用户操作
 

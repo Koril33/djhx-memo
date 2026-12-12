@@ -4,4 +4,4 @@
 
 只复用查找/高亮/跳转引擎（`SearchQuery`、`setSearchQuery`、`findNext`、`findPrevious`、`matchHighlighter` 经 `highlightSelectionMatches()` 暴露），面板外壳通过 `search({ createPanel, top: true })` 自绘，关闭默认 `searchPanel` 自带的替换框与无隐藏开关的约束。默认语义为字面匹配 + 大小写不敏感（`literal:true, caseSensitive:false`），与全局搜索契约一致，不启用正则/整词/替换。
 
-键位与交互行为见 [快捷键设计](../shortcuts-design.md) 与 [搜索功能详细设计](../search-design.md)。
+键位与交互行为见 [快捷键设计](../research/shortcuts-design.md) 与 [搜索功能详细设计](../search-design.md)。

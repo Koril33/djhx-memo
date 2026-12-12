@@ -29,7 +29,7 @@
 - 初版不做 ICC 转换。解码可用时去除描述并返回可能色偏的标志，拒绝不支持的颜色模式；输出 PNG 保持 PNG（包括透明度），不做可选的 PNG→JPEG 试编码。JPEG 渐进输入可解码，输出由编码器产生 8 位 baseline。Go 只走标准库验证包络、元数据边界和尺寸，不承担解码成本，也不把结构通过当作像素有效。
 - 输入字节数、头部维度/面积与保守的每作业内存估算先于像素分配；平台仍须有总预留和后台任务限制。估算不能替代真机 RSS/PSS 测量。Go Markdown 提取器、实际平台预算与编码性能须另行选型/实测。
 
-见[基础实现与验证记录](../image-attachments-foundation-validation.md)。发布门槛仍以[附件验收场景](../../spec/conformance/attachments.md)为准。
+见[基础实现与验证记录](../verification/image-attachments-foundation-validation.md)。发布门槛仍以[附件验收场景](../../spec/conformance/attachments.md)为准。
 
 ## 本机代次文件的原生设施
 

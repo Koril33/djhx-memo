@@ -23,4 +23,4 @@
 
 图标从一份可编辑 SVG 生成，设计板、尺寸、ICO、Android 分层 XML 与哈希清单一并提交；生成器检查不能替代设备上的启动器验收。NSIS 模板来源和 MIT 原文已保留，开发期图标工具版本与许可证见 [ADR-0010](../adr/0010-brand-assets.md)。
 
-实际构建、最终包哈希、覆盖安装和各系统 GUI 结果以 [桌面验证](../desktop-validation.md) 与 [Android 验证](../android-validation.md) 为准。物理 arm64、API 29、Windows 11、完整输入法/系统组合、三端同账号 GUI 矩阵与连续 7 天试用仍未完成，不据本次展示评审宣称 v1 已发布。
+实际构建、最终包哈希、覆盖安装和各系统 GUI 结果以 [桌面验证](../desktop-validation.md) 与 [Android 验证](../verification/android-validation.md) 为准。物理 arm64、API 29、Windows 11、完整输入法/系统组合、三端同账号 GUI 矩阵与连续 7 天试用仍未完成，不据本次展示评审宣称 v1 已发布。

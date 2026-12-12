@@ -1,5 +1,7 @@
 # 生产发行操作
 
+服务账户、固定目录和锁的位置见[生产实例布局](operations/production-layout.md)。
+
 行为以[自动发行与部署规范](../spec/automated-release-deployment.md)为准。日常入口读取[公开实例配置](../config/deploy-production.json)，不再要求每次填写域名、WWW目录或sudo密码。
 
 ## 正常发行

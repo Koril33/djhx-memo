@@ -1,6 +1,5 @@
 # 错误码与恢复行为
 
-> 0.3.0 待实施的特权存储桥接、成功/失败信封及 STORAGE_* 稳定错误以[存储 API](client-storage-api.md)和[S0 格式](client-storage-s0.md)为准，不复用普通笔记 action 取得本机文件权限。
 HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},"request_id":"..."}`。message 供展示，可本地化，不参与程序分支。错误不得含正文或凭据。Push 内部错误使用同样的 code/retryable，但位于对应结果项，HTTP 仍可为 200。
 
 | code | HTTP（外层） | 自动重试 | 客户端行为 |
@@ -29,7 +28,7 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 
 所有未说明的 5xx 视为临时错误，网络超时视为结果未知，原 op_id 重试。冲突是成功保存副本的业务结果 `status=conflict`，不作为 HTTP 409。already_deleted 是成功确认。
 
-## 首次引导增量错误（定稿，未发布）
+## 首次引导增量错误
 
 | code | 范围 | 可重试 | 行为 |
 |---|---|---|---|
@@ -41,7 +40,7 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 
 `NOT_FOUND`、`AUTH_REQUIRED`、`SYNC_EPOCH_MISMATCH`、`RATE_LIMITED`、`SERVER_BUSY` 和本地存储错误仍按既有格式与[首次引导契约](sync-bootstrap.md)处理。错误消息不应用于判断是否回退。
 
-## 分享增量错误（默认关闭，待试点）
+## 分享增量错误
 
 | code | HTTP | retryable | 行为 |
 | --- | --- | --- | --- |

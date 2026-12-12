@@ -4,7 +4,7 @@
 
 行为唯一来源为[客户端存储规范](../spec/client-storage.md)，设计取舍见[ADR-0030](adr/0030-client-storage.md)。维护者已接受 `site.djhx.memo`、profiles 保留 JSON、三端目录分层与用户控制方向。设计见[交叉评审](reviews/client-storage-0.3.0-review.md)，S0 见[格式/预算](../spec/client-storage-s0.md)、[接口](../spec/client-storage-api.md)、[Schema/样例](../spec/schemas/client-storage-v1.schema.json)、[ADR-0031](adr/0031-storage-contract-dependencies.md)及[独立复核](reviews/client-storage-s0-review.md)。S1 已接入默认路径和新身份，测试范围及剩余制品关口见[S1 记录](reviews/client-storage-s1-review.md)。
 
-本专项归入 **0.3.0**。同版编辑器专项及最终候选的联合关口见[开发与验收计划](client-0.3.0-development.md)。源码版本见[统一来源](../config/release.json)。发行准备时按[统一版本流程](client-release.md)更新唯一来源及副本，Android code 从当时来源选严格递增值。
+本专项归入 **0.3.0**。同版编辑器专项及最终候选的联合关口见[开发与验收计划](history/plans/client-0.3.0-development.md)。源码版本见[统一来源](../config/release.json)。发行准备时按[统一版本流程](client-release.md)更新唯一来源及副本，Android code 从当时来源选严格递增值。
 
 从已审阅 main 的独立分支推进；私人分支推 Gitea，GitHub 只同步审阅后的 main 和指定 tag。0.3.0 无旧版兼容层不代表已授权真实数据删除、正式安装、公开或生产部署。
 

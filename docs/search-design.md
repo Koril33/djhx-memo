@@ -1,7 +1,7 @@
 # 搜索功能详细设计（0.1.11）
 
 - 状态：§1–14 保留 0.1.11 设计与当时决定；功能已随 0.1.11 实现，当前代码为 0.1.12，实际验证边界见 [0.1.11 记录](releases/0.1.11-validation.md)和[0.1.13 记录](releases/0.1.13-validation.md)。**0.1.13 的定稿增量见 §15，未实施。** 本文为详细设计入口，产品行为以 spec 为准，后续变更同步维护两者。
-- 关联文档：[快捷键设计](shortcuts-design.md)、[0.1.11 目标规范](../spec/client-0.1.11.md)、[v1 产品行为](../spec/product-v1.md)、[数据模型](../spec/data-model.md)、[UI 与 core 接口边界](../spec/core-api.md)。
+- 关联文档：[快捷键设计](research/shortcuts-design.md)、[0.1.11 目标规范](../spec/client/search.md)、[v1 产品行为](../spec/product-v1.md)、[数据模型](../spec/data-model.md)、[UI 与 core 接口边界](../spec/core-api.md)。
 - 范围：桌面（Windows/Linux，键盘快捷键主战场）与 Android（本版补充笔记内查找/全局搜索 UI，无键盘快捷键）；Android 侧范围见 §11。
 
 ## 1. 目标与非目标
@@ -328,7 +328,7 @@ search_notes {
 
 三份"字面 + ASCII 大小写不敏感"实现（Rust core / CodeMirror JS / Kotlin）需以 [product-v1 §7](../spec/product-v1.md) 的"仅 ASCII 折叠、其他 Unicode 按原字符"为唯一口径对齐，并在一致性测试中覆盖（§9），避免三端在非 ASCII 大小写上的隐性分叉。
 
-与桌面侧共用同一份 [0.1.11 规范](../spec/client-0.1.11.md) 的搜索契约；Android 全局搜索与桌面全局搜索的排序/片段/范围语义必须一致（core 保证），两端只差 UI 载体。三端均属 v1，Android 需在 AVD/真机验收（见 [validation](../docs/validation.md)），不以桌面单端通过代替。
+与桌面侧共用同一份 [0.1.11 规范](../spec/client/search.md) 的搜索契约；Android 全局搜索与桌面全局搜索的排序/片段/范围语义必须一致（core 保证），两端只差 UI 载体。三端均属 v1，Android 需在 AVD/真机验收（见 [validation](../docs/validation.md)），不以桌面单端通过代替。
 
 ## 12. 实施计划（分阶段）
 
@@ -355,7 +355,7 @@ search_notes {
 | Ctrl+F 无打开笔记 | **无动作**（用 Ctrl+Shift+F 显式全局搜索） | 已定 |
 | Ctrl+W 模态框内 | **不触发** | 已定 |
 | Ctrl+W 产品语义 | **窗口级关闭到托盘**（本项目不做多笔记 tab） | 已定（评审 R6） |
-| Linux 关闭行为 | **维持 `hide()`**；`minimize()` 加固方案与理由保留在 [shortcuts-design §3.4](shortcuts-design.md) 供未来参考 | 已定 |
+| Linux 关闭行为 | **维持 `hide()`**；`minimize()` 加固方案与理由保留在 [shortcuts-design §3.4](research/shortcuts-design.md) 供未来参考 | 已定 |
 | Escape 优先级链 | **接受**"面板 > 编辑器失焦 > 关菜单/取消多选" | 已定（评审 R7） |
 | 替换功能 | 0.1.11 不启用（`createPanel` 自绘面板不含替换框） | 已定 |
 | Ctrl+F 实现路线 | `@codemirror/search` + `createPanel` 自绘外壳（关替换 + 守 IME Enter）；**窗口级绑定 Ctrl+F**（守卫 1 让编辑器聚焦时不重复处理） | 已定（评审 A6/A7） |
@@ -397,10 +397,10 @@ search_notes {
 
 ## 15. 0.1.13 定稿增量（未实施）
 
-维护者已确认 [0.1.13 目标规范](../spec/client-0.1.13.md)及[开发文档 §4–5](client-0.1.13-development.md#4-w2固定搜索范围与接口)。本节替代历史设计中的可选过滤、默认当前空间且不含回收站的目标口径，不追溯改变 0.1.11/0.1.12 行为。
+维护者已确认 [0.1.13 目标规范](../spec/client/desktop-session.md)及[开发文档 §4–5](history/plans/client-0.1.13-development.md#4-w2固定搜索范围与接口)。本节替代历史设计中的可选过滤、默认当前空间且不含回收站的目标口径，不追溯改变 0.1.11/0.1.12 行为。
 
 - 两端去掉范围与回收站开关，固定搜索全部本机空间＋selected 恰为账号时的该一个账号，均含普通回收站。selected 为本机/恢复空间时只搜本机，不带入上次或其他账号。此前评估中的“所有账号”不实施。
-- 新增 core 范围模式 `local_and_current_account`，新模式根 `profile_id` 作为必填锚点，与枚举用同一 registry 快照校验；不与 `space_ids` 混用。字段/错误与兼容要求以 [core-api](../spec/core-api.md#0113-搜索目标扩展) 为准。
+- 新增 core 范围模式 `local_and_current_account`，新模式根 `profile_id` 作为必填锚点，与枚举用同一 registry 快照校验；不与 `space_ids` 混用。字段/错误与兼容要求以 [core-api](../spec/core-api.md#搜索目标扩展) 为准。
 - 纯本地、恢复归档排除、彻底删除规则、字面匹配与合并后 top 50 保持。空 query 显示输入提示，不显示全量/最近编辑。两端固定发送 `include_deleted=true`，旧接口默认值不变。
 - 账号/服务器来源与回收站状态分别展示；安全来源快照和 `(profile_id,note_id)` key 保证身份一致。失败整次可重试，不提供部分成功或分页；迟到回执按请求/范围身份作废。
 - 桌面修复结果行 Flex 收缩，列表滚动、选中项可见；Android 验证长标签/大字/键盘布局。先限制参与空间再召回，不能全账号搜索后由 UI 过滤。

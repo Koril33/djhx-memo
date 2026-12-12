@@ -1,6 +1,6 @@
 # 阳墨随记 / DJHX MEMO 品牌规范
 
-2026-11-21更新：维护者已确认jade-ivory-v1母版，三端/官网受管资源已替换并完成[本地检查](brand-jade-ivory-validation.md)，未发布新安装包或部署线上。当前目标见[0.2.0](../spec/client-0.2.0.md)，0.1.10/sunrise记录保留历史；每次更换执行[固定流程](brand-change-workflow.md)。
+2026-11-21更新：维护者已确认jade-ivory-v1母版，三端/官网受管资源已替换并完成[本地检查](verification/brand-jade-ivory-validation.md)，未发布新安装包或部署线上。当前目标见[0.2.0](../spec/client/editor.md)，0.1.10/sunrise记录保留历史；每次更换执行[固定流程](brand-change-workflow.md)。
 
 ## 唯一配置与输入
 

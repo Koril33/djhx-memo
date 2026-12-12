@@ -1,10 +1,6 @@
 # HTTP 与 SSE 接口说明
 
-0.1.4 增量以[单条彻底删除与协议 2 契约](permanent-deletion.md)为准，替代下文旧基线中不提供永久删除及保留正文的对应范围。普通删除/恢复行为不变；永久删除不生成冲突副本。
-
-机器可读定义见 [openapi.yaml](openapi.yaml)，使用 OpenAPI 3.1；该文件采用 JSON 语法（兼容 YAML 1.2），可用标准 JSON 工具检查。标为 `x-djhx-status: not-released` 的 [首次引导端点](sync-bootstrap.md)已定稿但未发布，不能假定在 0.1.4 服务端可用。
-
-拟议的 [0.2.10 图片附件 API](attachment-api.md) 是协议 2 的独立扩展，复用 0.2.9 的 `sync/status.capabilities`，尚未实现或广告。落地时同步更新 OpenAPI、鉴权和错误码。
+字段定义见 [OpenAPI](openapi.yaml)。登录后从 `sync/status` 读取账号的能力，再使用[快照初始化](sync-bootstrap.md)及[附件接口](attachment-api.md)。
 
 ## 1. 通用约定
 
@@ -30,9 +26,9 @@
 | GET /v1/events | 200，text/event-stream | 更新信号，不能代替 Pull |
 | GET /v1/export | 200，application/zip | 服务端当前快照，不包含客户端尚未上传内容 |
 
-首次引导扩展（**已定稿，未发布**）：status 增加可选 `capabilities`；只有广告 `bootstrap_snapshot_v1` 才能调用 `POST /v1/sync/bootstrap` 和 `GET /v1/sync/bootstrap/{snapshot_id}/pages/{page}?epoch={epoch}`。相应的会话绑定、分页、临时预算和错误见[首次引导 §2](sync-bootstrap.md#2-http能力创建与分页)。
+首次初始化：status 增加可选 `capabilities`；只有广告 `bootstrap_snapshot_v1` 才能调用 `POST /v1/sync/bootstrap` 和 `GET /v1/sync/bootstrap/{snapshot_id}/pages/{page}?epoch={epoch}`。相应的会话绑定、分页、临时预算和错误见[首次引导 §2](sync-bootstrap.md#2-http能力创建与分页)。
 
-笔记分享扩展（**默认关闭，待试点**）：status 广告 `note_share_v1` 后，设备会话可以调用 `GET/POST /v1/notes/{note_id}/share` 和 `GET /v1/shares`。管理请求携带预期 epoch，公开访客路由 `GET/HEAD /s/{token}` 使用持有者凭据，自成认证边界。请求、回执、失效和公开响应见[分享契约](share.md)。
+笔记分享：status 广告 `note_share_v1` 后，设备会话可以调用 `GET/POST /v1/notes/{note_id}/share` 和 `GET /v1/shares`。管理请求携带预期 epoch，公开访客路由 `GET/HEAD /s/{token}` 使用持有者凭据，自成认证边界。请求、回执、失效和公开响应见[分享契约](share.md)。
 
 客户端常用导出来自本地 core，离线可用；云端导出只是额外救援接口。云导出默认不含墓碑，include_deleted=true 时包含，使用 ID 文件名、manifest 和一致读取事务。导出过大或失败不得把不完整 ZIP 当成功文件；客户端先写临时文件，验证成功后改名。
 
@@ -56,4 +52,4 @@ JSON 响应可以新增可选字段，客户端忽略未知响应字段；服务
 
 ## 已吊销设备记录移除
 
-`DELETE /v1/devices/{id}/record` 无正文，204 幂等成功；活跃目标409 DEVICE_NOT_REVOKED，跨账号/不存在/非法ID404，失效操作者401。设备 JSON 可选 `can_remove`，缺字段不显示入口。完整事务和兼容语义见 [修复契约](client-fixes-0.2.13.md#2-删除已吊销设备记录)。
+`DELETE /v1/devices/{id}/record` 无正文，204 幂等成功；活跃目标409 DEVICE_NOT_REVOKED，跨账号/不存在/非法ID404，失效操作者401。设备 JSON 可选 `can_remove`，缺字段不显示入口。完整事务和兼容语义见 [修复契约](auth.md)。

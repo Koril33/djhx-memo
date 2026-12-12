@@ -1,6 +1,6 @@
 # 统一产品发行
 
-> 0.3.0 正在进行[候选验证](releases/0.3.0-validation.md)。新 ID 和目录的安装及数据保全按[存储专项](../spec/client-storage.md)执行，同版编辑器验收见[开发与验收计划](client-0.3.0-development.md)。实际发行仍按下述版本、签名与授权流程。
+> 0.3.0 正在进行[候选验证](releases/0.3.0-validation.md)。新 ID 和目录的安装及数据保全按[存储专项](../spec/client-storage.md)执行，同版编辑器验收见[开发与验收计划](history/plans/client-0.3.0-development.md)。实际发行仍按下述版本、签名与授权流程。
 
 版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行。日常操作见[生产发行入口](production-release.md)：维护者审阅合并后执行publish，以正式tag授权本次公开与部署。
 
@@ -41,13 +41,13 @@ workflow 修改须经维护者审阅后再打 tag。测试、签名包验收、�
 
 ## 本轮交付边界
 
-版本治理的首次交付与测试事实保留在[治理验证记录](release-versioning-validation.md)。自动生产发行的契约见[spec](../spec/automated-release-deployment.md)，操作见[生产发行](production-release.md)；实施与首次真实发行分别验收。本轮自动化实施不代替维护者首次正式publish。
+版本治理的首次交付与测试事实保留在[治理验证记录](verification/release-versioning-validation.md)。自动生产发行的契约见[spec](../spec/automated-release-deployment.md)，操作见[生产发行](production-release.md)；实施与首次真实发行分别验收。本轮自动化实施不代替维护者首次正式publish。
 
 ## 历史发行记录
 
 以下是原有按版本追加的流程和事实，保留当时编号与上下文；与统一发行操作不同的旧编号方式不再用于新发行。
 
-> 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。
+> 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](operations/download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。
 
 0.1.10统一发布Windows EXE、Linux DEB、原证书Android APK（code11），以及Windows更新签名和SHA256SUMS。实际分发、官网签名目录及升级结果以[0.1.10记录](releases/0.1.10-validation.md)为准；图形与名称的固定变更入口见[品牌流程](brand-change-workflow.md)。Windows/Linux跳过0.1.9，Android保留0.1.9系统安装器兼容入口。
 
@@ -110,4 +110,4 @@ Android 核验 `app.djhx.memo`、`versionCode=5`、两种 ABI 和原发布证书
 
 Windows 核验安装、启动和版本，Linux 核验 DEB 架构、安装和启动，Android 核验 `app.djhx.memo`、`versionCode=4`、两种 ABI 与原发布证书。随 Release 提供 `SHA256SUMS`，每行由小写 SHA-256、两个空格和附件名组成。追加平台时一并更新校验文件与版本说明，再从公开链接核对下载。
 
-2026-11-09已补齐三个平台附件和统一校验清单，Windows保留原上传文件；实际来源、哈希及公开下载验证见[发布记录](website-deployment.md#github-release-附件)，本机构建验证见[Android](releases/0.1.3-android-validation.md)和[Linux](releases/0.1.3-linux-validation.md)。GitHub CLI/API登录与Git SSH推送是两种凭据能力，上传附件需要相应仓库的Contents写权限；令牌保存在系统keyring或仓库外私有配置，不写入命令示例、日志和源码。
+2026-11-09已补齐三个平台附件和统一校验清单，Windows保留原上传文件；实际来源、哈希及公开下载验证见[发布记录](operations/website-deployment.md#github-release-附件)，本机构建验证见[Android](releases/0.1.3-android-validation.md)和[Linux](releases/0.1.3-linux-validation.md)。GitHub CLI/API登录与Git SSH推送是两种凭据能力，上传附件需要相应仓库的Contents写权限；令牌保存在系统keyring或仓库外私有配置，不写入命令示例、日志和源码。

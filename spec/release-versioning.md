@@ -1,7 +1,5 @@
 # 统一发行版本
 
-> 客户端身份和存储的重设计归入 [0.3.0 发行范围](client-0.3.0.md)。v1 前的安装、数据与格式边界遵循[客户端存储规范](client-storage.md)，版本递增、历史制品和发行授权仍按本规范执行。
-
 ## 范围与来源
 
 Windows、Linux、Android、Web、core 和 Go 服务端属于同一个发行单元，共用 [config/release.json](../config/release.json) 中的稳定 SemVer `version`。Android 使用同文件的正整数 `android_version_code`，新发行严格递增。官网、开发工具和第三方依赖不在统一编号范围内。
@@ -16,7 +14,7 @@ Windows、Linux、Android、Web、core 和 Go 服务端属于同一个发行单�
 - 普通 Go 构建显示 `<version>-dev`；正式打包从唯一来源读取版本，通过 `-ldflags -X main.version=… -X main.commit=…` 覆盖开发默认值。提交号标识构建来源，不作为另一套发行版本。Android debug 后缀及显式隔离测试覆盖值保留。
 - `check` 只读核对全部受管理副本；`check --base REF` 另比较基线：版本不变时 code 必须不变，版本增加时 code 必须增加，二者均不得回退。首次引入来源时，基线从桌面清单及 Android 正式默认值读取。
 - tag 必须是 `v<version>`。正式发行另以 `--previous-tag` 指定最近一次既有产品发行标签，确认版本和 code 都严格增加；CI 用 `previous-tag` 从祖先标签中选择该基线，不能用无关工具标签替代。
-- 同一 tag 的源码构建全部发行组件。Web 静态包也必须构建、检查、归档，随草稿 Release 提供；不自动部署或公开。版本相同不代表各设备同时安装或服务器已经部署。
+- 同一 tag 的源码构建全部发行组件。Web 静态包也必须构建、检查、归档，随草稿 Release 提供。正式 tag 授权的部署和推广顺序见[自动发行](automated-release-deployment.md)。版本相同不代表各设备同时安装或服务器已经部署。
 
 ## 文档与检查
 
@@ -25,5 +23,3 @@ AGENTS 和索引只链接版本来源与发行记录，不手写滚动版本元�
 日常 CI 调用只读版本检查和文档链接检查；发行 CI 先检查版本、基线及 tag，再构建和核对实际制品。具体命令见 [发行流程](../docs/client-release.md)。检查通过不替代设备验收；workflow 修改须由维护者审阅后再用于发版。
 
 Windows 制品分别校验 PE 字符串版本与固定版本字段：字符串允许发行 SemVer 或其补零四段形式，固定字段必须为发行号三段加末尾零；不能以显示形式不同判定软件版本不同。
-
-首次采用本规则不改写既有 tag、制品、数据库及签名身份；统一编号从下一次新发行开始。

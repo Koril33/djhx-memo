@@ -1,6 +1,6 @@
 # 0.2.2 实施自查与发行边界
 
-2026-11-22，实施者自查记录，**不是独立交叉评审，也不替代维护者workflow审阅**。规范见[0.2.2](../../spec/client-0.2.2.md)，实际命令/设备结果见[验证记录](../releases/0.2.2-validation.md)，代码见[PR #34](https://git.djhx.site/koril/djhx-memo/pulls/34)。本版不改笔记同步、迁移、鉴权、schema或安装身份。
+2026-11-22，实施者自查记录，**不是独立交叉评审，也不替代维护者workflow审阅**。规范见[0.2.2](../history/release-scopes/client-0.2.2.md)，实际命令/设备结果见[验证记录](../releases/0.2.2-validation.md)，代码见[PR #34](https://git.djhx.site/koril/djhx-memo/pulls/34)。本版不改笔记同步、迁移、鉴权、schema或安装身份。
 
 ## 已核对和修正
 

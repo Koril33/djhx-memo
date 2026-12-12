@@ -1,13 +1,13 @@
-# 一致性与可靠性场景
+# 一致性场景
 
-[scenarios.md](scenarios.md) 是 v1 验收场景目录；逐项覆盖以模块验证记录为准，不能认定整份目录已经通过。已建立 [fixtures.json](fixtures.json)（schema_version=1）的 11 项共享声明式同步裁决数据，由 Go `TestSharedConformance` 与 Rust `shared_fixtures_over_real_http` 分别执行，并保留真正多库/故障联调。
+| 范围 | 输入与断言 |
+|---|---|
+| 同步、冲突、回执、首次初始化 | [场景表](scenarios.md) · [同步夹具](fixtures.json) |
+| 图片解析、传输与回收 | [附件场景](attachments.md) · [引用夹具](attachment-references.json) · [图片夹具](attachment-images.json) |
+| 隐藏已吊销设备记录 | [设备夹具](device-removal.json) |
 
-数据文件使用 case_id、初始实体、设备操作及最终断言。符号 A/B/N/O 在适配器中映射为合法 UUID；故障通过事务注入或受控 HTTP 代理的请求屏障确定，禁止靠真实 sleep 猜测执行顺序。性能测量中的等待只用于观测真实异步完成，并设置期限。
+每例使用独立数据库。适配器将符号账号、笔记和操作映射到有效 UUID。
+服务端断言权威版本、变化日志、账号隔离和幂等性。core 断言本地持久化、冻结操作、游标与恢复。联调使用真实 HTTP 和独立的本地数据库。
+故障用受控屏障或事务注入触发。平台输入法、托盘和安装交接由对应平台验证。
 
-执行命令：`bash scripts/validate-local.sh server`、`bash scripts/validate-local.sh integration`。后者构建真实 Go 二进制并显式运行默认 ignored 的集成项。实际证据见 [核心](../../docs/core-validation.md)、[服务端](../../docs/server-validation.md) 与 [交叉评审](../../docs/reviews/core-review.md)。
-
-server 适配器断言权威实体、变化日志、账号隔离和幂等；core 适配器断言本地持久性、基准版本、待发操作与恢复；集成适配器通过真实 HTTP 和多个独立本地数据库验证最终结果。UI/平台场景另用对应测试或人工验收，不能要求服务端 runner 验证托盘或输入法。
-
-每个用例独立数据库，记录实际失败位置；重复执行、重启后执行均应可复现。增加或修改同步行为时，先更新相关场景，再修改实现。
-
-[图片附件验收](attachments.md) 为后续附件功能的独立目录，所有场景尚待实施和验证。
+运行方式与实测记录见[验证指南](../../docs/validation.md)。
