@@ -124,18 +124,21 @@ func (s *Server) exportText(w http.ResponseWriter, r *http.Request, a identity, 
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer func() { reportCleanupError(db.Close()) }()
 	}
 	f, e := os.CreateTemp("", "djhx-export-*.zip")
 	if e != nil {
 		return e
 	}
-	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	defer func() {
+		reportCleanupError(f.Close())
+		reportCleanupError(os.Remove(f.Name()))
+	}()
 	tx, e := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return e
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackIfOpen(tx)
 	rows, e := selection.rows(ctx, tx, a.UserID)
 	if e != nil {
 		return e
@@ -169,15 +172,15 @@ func (s *Server) exportText(w http.ResponseWriter, r *http.Request, a identity, 
 	if e == nil {
 		e = rows.Err()
 	}
+	finishRead(rows, &e)
 	if e == nil && !selection.complete(len(m.Notes)) {
 		e = apiError("NOT_FOUND")
 	}
-	_ = rows.Close()
 	if e == nil {
 		e = tx.Commit()
 	}
 	if e != nil {
-		_ = zw.Close()
+		reportCleanupError(zw.Close())
 		return e
 	}
 	entry, e := zw.Create("manifest.json")
@@ -187,7 +190,7 @@ func (s *Server) exportText(w http.ResponseWriter, r *http.Request, a identity, 
 	if e == nil {
 		e = zw.Close()
 	} else {
-		_ = zw.Close()
+		reportCleanupError(zw.Close())
 	}
 	if e == nil {
 		e = f.Sync()

@@ -174,7 +174,7 @@ func (s *Server) markAttachmentInvalid(ctx context.Context, owner identity, m at
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackIfOpen(tx)
 	if err = validIdentity(ctx, tx, owner, stamp(s.store.now())); err != nil {
 		return err
 	}
@@ -234,8 +234,8 @@ func (s *Server) attachmentExists(w http.ResponseWriter, r *http.Request, owner 
 
 // Gather metadata in one bounded statement and release the only SQLite
 // connection before checking files. HTTP preserves the caller's input order.
-func (s *Server) attachmentCandidates(ctx context.Context, user string, digests []string) (map[string]attachmentObject, error) {
-	out := make(map[string]attachmentObject)
+func (s *Server) attachmentCandidates(ctx context.Context, user string, digests []string) (out map[string]attachmentObject, err error) {
+	out = make(map[string]attachmentObject)
 	if len(digests) == 0 {
 		return out, nil
 	}
@@ -249,7 +249,7 @@ func (s *Server) attachmentCandidates(ctx context.Context, user string, digests 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer finishRead(rows, &err)
 	for rows.Next() {
 		var m attachmentObject
 		if err = rows.Scan(&m.Digest, &m.gen, &m.Size); err != nil {
@@ -338,8 +338,12 @@ type attachmentStage interface {
 // staging handle before creating any link or recording a published generation.
 func prepareAttachment(f attachmentStage, stream io.Reader, m *attachmentObject) (err error) {
 	defer func() {
-		if closeErr := f.Close(); closeErr != nil && err == nil {
-			err = apiError("ATTACHMENT_STORAGE_FULL")
+		if closeErr := f.Close(); closeErr != nil {
+			if err == nil {
+				err = apiError("ATTACHMENT_STORAGE_FULL")
+			} else {
+				reportCleanupError(closeErr)
+			}
 		}
 	}()
 	h := sha256.New()
@@ -441,7 +445,7 @@ func (s *Server) commitAttachment(ctx context.Context, owner identity, m, observ
 	if err != nil {
 		return 0, false, false, err
 	}
-	defer tx.Rollback()
+	defer rollbackIfOpen(tx)
 	if err = validIdentity(ctx, tx, owner, stamp(s.store.now())); err != nil {
 		return 0, false, false, err
 	}

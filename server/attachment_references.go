@@ -94,7 +94,7 @@ AND (n.user_id,n.id)>(?,?) ORDER BY n.user_id,n.id LIMIT 16`, user, noteID)
 		if err == nil {
 			err = rows.Err()
 		}
-		rows.Close()
+		finishRead(rows, &err)
 		if err != nil {
 			return indexed, incomplete, err
 		}
@@ -130,7 +130,7 @@ AND (n.user_id,n.id)>(?,?) ORDER BY n.user_id,n.id LIMIT 16`, user, noteID)
 		if err == nil {
 			err = tx.Commit()
 		}
-		_ = tx.Rollback()
+		rollbackIfOpen(tx)
 		if err != nil {
 			return indexed, incomplete, err
 		}
@@ -212,11 +212,11 @@ VALUES(?,?,?,?) ON CONFLICT(user_id,note_id) DO UPDATE SET revision=excluded.rev
 	if err != nil {
 		return err
 	}
-	defer insert.Close()
 	for digest := range refs.digests {
 		if _, err = insert.ExecContext(ctx, user, note.ID, digest); err != nil {
+			reportCleanupError(insert.Close())
 			return err
 		}
 	}
-	return nil
+	return insert.Close()
 }

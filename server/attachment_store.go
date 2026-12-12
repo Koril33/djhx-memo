@@ -106,9 +106,9 @@ func lockAttachmentFiles(dir string) (*os.Root, *os.File, error) {
 	}
 	if err != nil {
 		if rootLock != nil {
-			_ = rootLock.Close()
+			reportCleanupError(rootLock.Close())
 		}
-		_ = root.Close()
+		reportCleanupError(root.Close())
 		return nil, nil, errors.New("attachment root is locked or unsafe")
 	}
 	return root, rootLock, nil
@@ -128,8 +128,8 @@ func (a *attachmentLab) closeIfIdle() {
 		return
 	}
 	a.closeOnce.Do(func() {
-		_ = a.root.Close()
-		_ = a.rootLock.Close()
+		reportCleanupError(a.root.Close())
+		reportCleanupError(a.rootLock.Close())
 	})
 }
 
@@ -166,23 +166,18 @@ func (a *attachmentLab) syncDir() error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func (a *attachmentLab) bind(s *Store) error {
-	const marker = ".attachment-root"
-	var dbID string
-	if err := s.db.QueryRow("SELECT root_id FROM attachment_storage WHERE singleton=1").Scan(&dbID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
+func (a *attachmentLab) inspectRoot(dbID, marker string) (markerPresent bool, err error) {
 	f, err := a.root.Open(".")
 	if err != nil {
-		return err
+		return false, err
 	}
-	defer f.Close()
-	entries, markerPresent := 0, false
+	defer finishRead(f, &err)
+	entries := 0
 	for {
 		batch, err := f.Readdir(128)
 		for _, info := range batch {
 			if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-				return errors.New("invalid files in attachment lab directory")
+				return false, errors.New("invalid files in attachment lab directory")
 			}
 			name := info.Name()
 			if name == gcBindingName || name == gcBindingName+".next" {
@@ -190,7 +185,7 @@ func (a *attachmentLab) bind(s *Store) error {
 			}
 			entries++
 			if entries > attachmentFileBudget {
-				return errors.New("attachment root file budget exceeded")
+				return false, errors.New("attachment root file budget exceeded")
 			}
 			if name == ".attachment-lab.lock" {
 				continue
@@ -201,21 +196,34 @@ func (a *attachmentLab) bind(s *Store) error {
 			}
 			prefix, id, found := strings.Cut(name, "-")
 			if dbID == "" || !found || (prefix != "blob" && prefix != "stage") || !uuidPattern.MatchString(id) || info.Size() > attachmentMaxBytes {
-				return errors.New("unbound file in attachment lab directory")
+				return false, errors.New("unbound file in attachment lab directory")
 			}
 			a.bytes += info.Size()
 			if a.bytes > a.capacity {
-				return errors.New("attachment lab directory exceeds physical budget")
+				return false, errors.New("attachment lab directory exceeds physical budget")
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	a.files = entries
+	return markerPresent, nil
+}
+
+func (a *attachmentLab) bind(s *Store) error {
+	const marker = ".attachment-root"
+	var dbID string
+	if err := s.db.QueryRow("SELECT root_id FROM attachment_storage WHERE singleton=1").Scan(&dbID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	markerPresent, err := a.inspectRoot(dbID, marker)
+	if err != nil {
+		return err
+	}
 	if dbID != "" && !markerPresent {
 		return errors.New("attachment lab root missing its database binding")
 	}
@@ -335,7 +343,7 @@ func (a *attachmentLab) open(m attachmentObject) (*os.File, error) {
 	}
 	after, err := f.Stat()
 	if err != nil || !os.SameFile(before, after) || after.Size() != m.Size {
-		f.Close()
+		reportCleanupError(f.Close())
 		if err != nil {
 			return nil, err
 		}
@@ -349,8 +357,8 @@ func (a *attachmentLab) check(m attachmentObject) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, m.Size+1))
+	finishRead(f, &err)
 	if err != nil {
 		return nil, err
 	}

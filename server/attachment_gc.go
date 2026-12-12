@@ -86,7 +86,7 @@ func CollectAttachmentsOffline(ctx context.Context, database, epochFile, blobs, 
 	if err != nil {
 		return 0, 0, err
 	}
-	defer lock.Close()
+	defer func() { reportCleanupError(lock.Close()) }()
 	epoch, err := LoadEpoch(epochFile, true)
 	if err != nil {
 		return 0, 0, err
@@ -104,7 +104,8 @@ func CollectAttachmentsOffline(ctx context.Context, database, epochFile, blobs, 
 	if err != nil {
 		return 0, 0, err
 	}
-	defer s.Close()
+	// The retirement may already be committed when the maintenance handles close.
+	defer func() { reportCleanupError(s.Close()) }()
 	return s.collectOffline(ctx, a, epoch, archive, s.now())
 }
 
@@ -147,7 +148,7 @@ func (s *Store) collectOffline(ctx context.Context, a *attachmentLab, epoch, arc
 	if err != nil {
 		return 0, 0, err
 	}
-	defer tx.Rollback()
+	defer rollbackIfOpen(tx)
 	if prev != epoch {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM attachment_gc_observations"); err != nil {
 			return 0, 0, err
@@ -163,17 +164,18 @@ func (s *Store) collectOffline(ctx context.Context, a *attachmentLab, epoch, arc
 	for rows.Next() {
 		var o gcObject
 		if err = rows.Scan(&o.user, &o.digest, &o.gen, &o.size, &o.since); err != nil {
-			rows.Close()
-			return 0, 0, err
+			break
 		}
 		objects = append(objects, o)
 		if len(objects) > attachmentFileBudget {
-			rows.Close()
-			return 0, 0, errors.New("GC object budget exceeded")
+			err = errors.New("GC object budget exceeded")
+			break
 		}
 	}
-	err = rows.Err()
-	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	finishRead(rows, &err)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -192,8 +194,7 @@ func (s *Store) collectOffline(ctx context.Context, a *attachmentLab, epoch, arc
 			var user, body string
 			var trusted bool
 			if err = rows.Scan(&user, &body, &trusted); err != nil {
-				rows.Close()
-				return 0, 0, err
+				break
 			}
 			if !trusted || blocked[user] {
 				blocked[user] = true
@@ -208,8 +209,10 @@ func (s *Store) collectOffline(ctx context.Context, a *attachmentLab, epoch, arc
 				delete(possible, gcKey{user, d})
 			}
 		}
-		err = rows.Err()
-		rows.Close()
+		if err == nil {
+			err = rows.Err()
+		}
+		finishRead(rows, &err)
 		if err != nil {
 			return 0, 0, err
 		}

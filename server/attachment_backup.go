@@ -73,7 +73,7 @@ func backupAttachmentLab(ctx context.Context, store *Store, a *attachmentLab, de
 	complete := false
 	defer func() {
 		if !complete {
-			_ = os.RemoveAll(abs)
+			reportCleanupError(os.RemoveAll(abs))
 		}
 	}()
 	if err = store.backupSQLite(ctx, filepath.Join(abs, archiveDB)); err != nil {
@@ -149,21 +149,20 @@ func syncArchivePath(name string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
-func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, error) {
-	var out attachmentArchive
+func attachmentArchiveDB(ctx context.Context, dir string) (out attachmentArchive, err error) {
 	path := filepath.Join(dir, archiveDB)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return out, err
 	}
-	defer root.Close()
+	defer finishRead(root, &err)
 	f, err := privateArchiveInput(root, archiveDB)
 	if err != nil {
 		return out, err
 	}
 	h := sha256.New()
 	_, err = io.Copy(h, archiveContextReader{ctx, f})
-	_ = f.Close()
+	finishRead(f, &err)
 	if err != nil {
 		return out, err
 	}
@@ -176,7 +175,7 @@ func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, er
 	if err != nil {
 		return out, err
 	}
-	defer db.Close()
+	defer finishRead(db, &err)
 	var version, latest int
 	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil ||
 		version < attachmentSchemaVersion || version > len(migrationNames) {
@@ -207,7 +206,7 @@ func attachmentArchiveDB(ctx context.Context, dir string) (attachmentArchive, er
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
+	defer finishRead(rows, &err)
 	for rows.Next() {
 		var m archivedAttachment
 		var invalid bool
@@ -229,7 +228,7 @@ func privateArchiveInput(root *os.Root, name string) (*os.File, error) {
 	}
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-		_ = f.Close()
+		reportCleanupError(f.Close())
 		return nil, errors.New("archive input must be a private regular file")
 	}
 	return f, nil
@@ -260,9 +259,8 @@ func openPrivateArchiveDir(path string) (*os.Root, error) {
 	return os.OpenRoot(path)
 }
 
-func inspectAttachmentArchive(ctx context.Context, dir string) (attachmentArchive, error) {
-	var recorded attachmentArchive
-	dir, err := filepath.Abs(dir)
+func inspectAttachmentArchive(ctx context.Context, dir string) (recorded attachmentArchive, err error) {
+	dir, err = filepath.Abs(dir)
 	if err != nil {
 		return recorded, err
 	}
@@ -270,15 +268,18 @@ func inspectAttachmentArchive(ctx context.Context, dir string) (attachmentArchiv
 	if err != nil {
 		return recorded, err
 	}
-	defer archive.Close()
+	defer finishRead(archive, &err)
 	marker, err := privateArchiveInput(archive, archiveManifest)
 	if err != nil {
 		return recorded, err
 	}
 	const maxManifest = 8 << 20
 	raw, err := io.ReadAll(io.LimitReader(marker, maxManifest+1))
-	marker.Close()
-	if err != nil || len(raw) > maxManifest || decode(raw, &recorded) != nil || recorded.Format != 1 {
+	finishRead(marker, &err)
+	if err != nil {
+		return recorded, err
+	}
+	if len(raw) > maxManifest || decode(raw, &recorded) != nil || recorded.Format != 1 {
 		return recorded, errors.New("invalid attachment backup completion marker")
 	}
 	actual, err := attachmentArchiveDB(ctx, dir)
@@ -292,7 +293,7 @@ func inspectAttachmentArchive(ctx context.Context, dir string) (attachmentArchiv
 	if err != nil {
 		return recorded, err
 	}
-	defer root.Close()
+	defer finishRead(root, &err)
 	if err = verifyRootID(root, actual.RootID); err != nil {
 		return recorded, err
 	}
@@ -311,9 +312,12 @@ func inspectAttachmentArchive(ctx context.Context, dir string) (attachmentArchiv
 	if err != nil {
 		return recorded, err
 	}
-	defer dirFile.Close()
+	defer finishRead(dirFile, &err)
 	names, err := dirFile.Readdirnames(len(actual.Objects) + 2)
-	if (err != nil && !errors.Is(err, io.EOF)) || len(names) != len(actual.Objects)+1 {
+	if err != nil && !errors.Is(err, io.EOF) {
+		return recorded, err
+	}
+	if len(names) != len(actual.Objects)+1 {
 		return recorded, errors.New("attachment backup does not contain the exact published file set")
 	}
 	return actual, nil
@@ -325,8 +329,11 @@ func verifyRootID(root *os.Root, expected string) error {
 		return err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 37))
-	f.Close()
-	if err != nil || string(data) != expected {
+	finishRead(f, &err)
+	if err != nil {
+		return err
+	}
+	if string(data) != expected {
 		return errors.New("attachment backup root marker mismatch")
 	}
 	return nil

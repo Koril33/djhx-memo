@@ -27,7 +27,7 @@ func BackupAttachmentsOffline(ctx context.Context, database, epochFile, blobs, d
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { reportCleanupError(lock.Close()) }()
 	if _, err = LoadEpoch(epochFile, true); err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func BackupAttachmentsOffline(ctx context.Context, database, epochFile, blobs, d
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { reportCleanupError(store.Close()) }()
 	return backupAttachmentLab(ctx, store, a, destination)
 }
 
@@ -76,7 +76,7 @@ func RestoreAttachmentsOffline(ctx context.Context, archive, destination string)
 	complete := false
 	defer func() {
 		if !complete {
-			_ = os.RemoveAll(destination)
+			reportCleanupError(os.RemoveAll(destination))
 		}
 	}()
 
@@ -84,20 +84,53 @@ func RestoreAttachmentsOffline(ctx context.Context, archive, destination string)
 	if err != nil {
 		return err
 	}
-	defer input.Close()
-	if err = copyArchiveDB(ctx, input, destination); err != nil {
+	err = copyArchiveDB(ctx, input, destination)
+	finishRead(input, &err)
+	if err != nil {
 		return err
 	}
 	// Verify the target copy, not just the original database checked earlier.
 	copied, err := attachmentArchiveDB(ctx, destination)
-	if err != nil || copied.DatabaseDigest != manifest.DatabaseDigest || copied.RootID != manifest.RootID || !slices.Equal(copied.Objects, manifest.Objects) {
+	if err != nil {
+		return err
+	}
+	if copied.DatabaseDigest != manifest.DatabaseDigest || copied.RootID != manifest.RootID || !slices.Equal(copied.Objects, manifest.Objects) {
 		return errors.New("restored database does not match the verified archive")
 	}
+	// Finish all source reads before publishing restore.ready.
+	if err = restoreArchiveBlobs(ctx, archive, destination, manifest); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	epoch := filepath.Join(destination, "runtime", "epoch")
+	lock, err := LockEpoch(epoch)
+	if err != nil {
+		return err
+	}
+	defer func() { reportCleanupError(lock.Close()) }()
+	if _, err = RotateEpoch(epoch); err != nil {
+		return err
+	}
+	if err = durableArchiveFile(filepath.Join(destination, "restore.ready"), []byte("djhx-memo attachment restore v1\n")); err != nil {
+		return err
+	}
+	for _, dir := range []string{destination, parent} {
+		if err = syncArchivePath(dir); err != nil {
+			return err
+		}
+	}
+	complete = true
+	return nil
+}
+
+func restoreArchiveBlobs(ctx context.Context, archive, destination string, manifest attachmentArchive) (err error) {
 	root, err := openPrivateArchiveDir(filepath.Join(archive, archiveBlobs))
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer finishRead(root, &err)
 	attachmentSource := &attachmentLab{root: root}
 	destBlobs := filepath.Join(destination, archiveBlobs)
 	if err = os.Mkdir(destBlobs, 0700); err != nil {
@@ -118,39 +151,15 @@ func RestoreAttachmentsOffline(ctx context.Context, archive, destination string)
 			return err
 		}
 	}
-	if err = syncArchivePath(destBlobs); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	epoch := filepath.Join(destination, "runtime", "epoch")
-	lock, err := LockEpoch(epoch)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if _, err = RotateEpoch(epoch); err != nil {
-		return err
-	}
-	if err = durableArchiveFile(filepath.Join(destination, "restore.ready"), []byte("djhx-memo attachment restore v1\n")); err != nil {
-		return err
-	}
-	for _, dir := range []string{destination, parent} {
-		if err = syncArchivePath(dir); err != nil {
-			return err
-		}
-	}
-	complete = true
-	return nil
+	return syncArchivePath(destBlobs)
 }
 
-func copyArchiveDB(ctx context.Context, root *os.Root, destination string) error {
+func copyArchiveDB(ctx context.Context, root *os.Root, destination string) (err error) {
 	f, err := privateArchiveInput(root, archiveDB)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer finishRead(f, &err)
 	out, err := os.OpenFile(filepath.Join(destination, archiveDB), os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err

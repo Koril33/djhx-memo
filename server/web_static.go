@@ -48,13 +48,13 @@ func (s *Server) serveWebAssets(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer root.Close()
+	defer func() { reportCleanupError(root.Close()) }()
 	file, err := root.Open(name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	defer file.Close()
+	defer func() { reportCleanupError(file.Close()) }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, r)
