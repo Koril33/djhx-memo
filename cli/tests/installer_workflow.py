@@ -112,6 +112,14 @@ def exercise(engine, launcher, work):
             assert b"Name conflict" in msg and str(decoy_dir).encode() in msg
             app = dest / ("mxm" + ext)
             root = work / "private notes"
+            for args, usage, rc in [
+                (["--help"], b"Usage: mxm ", 0),
+                (["update", "--help"], b"Usage: mxm update ", 0),
+                (["update", "--not-an-option"], b"Usage: mxm update ", 2),
+            ]:
+                run = subprocess.run([app, *args], capture_output=True, env=env, timeout=30)
+                output = run.stdout + run.stderr
+                assert run.returncode == rc and usage in output and b"mxm-bin-" not in output, args
             def doctor():
                 return json.loads(subprocess.check_output([app, "--root", root, "doctor", "--json"], env=env))
             diag = doctor()

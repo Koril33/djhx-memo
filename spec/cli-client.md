@@ -23,7 +23,7 @@ CLI 身份为 `site.djhx.memo.cli`，默认路径按原生存储规范的 Known 
 | 图片 | `image add/list/usage` 支持从文件插图、查看笔记引用和缺失状态、查看本机占用及账号配额。格式、尺寸、摘要、引用语法和上传沿用[附件规范](attachments.md)与[接口](attachment-api.md)。本地插入和云端传输分别报告；配额不足、能力关闭、代次变化不得覆盖已有正文。 |
 | 分享 | `share list/show/create/rotate/revoke`。创建或轮换绑定所见的已同步 rev、分享版本和有效期，确认当前及后续同步的内容对持链接者可见。收到冲突、版本变化或结果未知时重查权威状态。仅在明确请求链接的业务输出中返回 URL，诊断隐藏访问凭据。禁用实例给出能力反馈。[分享契约](share.md) |
 | 数据保全 | `storage overview`、`backup create/verify/restore` 提供占用、完整数据集备份、校验及新数据集恢复，行为见第 4 节。 |
-| 工具与分发 | `help`、`--version`、`doctor`、`completions SHELL`、`update [--check]`。doctor 提供脱敏的路径、权限、凭据可用性和同步诊断。PowerShell、Bash、Zsh、Fish 补全与帮助从同一命令定义生成，输出脚本由用户选择安装位置。 |
+| 工具与分发 | `help`、`--version`、`doctor`、`completions SHELL`、`update [--check]`。doctor 提供脱敏的路径、权限、凭据可用性和同步诊断。PowerShell、Bash、Zsh、Fish 补全与帮助从同一命令定义生成，输出脚本由用户选择安装位置。通过独立安装的启动器查看帮助或参数错误时，用法中的命令名始终是 `mxm`，不能展示带摘要的内部程序名。 |
 
 本地写入的 JSON 回执包含 `note_id`、`generation`、`local: saved` 和 `sync: local`。新建纯空白失败并保留原数据，已有笔记可清空正文。阶段 1 的 `--space` 可使用 local 或本机空间的真实 UUID；其他空间不会自动创建。交互编辑产生的恢复稿仅存于 CLI 私有目录；管道编辑不打开外部编辑器。export 创建新输出文件，遇已有路径返回错误，避免破坏原有归档。doctor 可在首次打开数据集前读取状态。
 

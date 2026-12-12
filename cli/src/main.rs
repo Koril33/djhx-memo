@@ -24,7 +24,9 @@ use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Parser)]
-#[command(version, about = "阳墨随记本地笔记")]
+// The standalone launcher starts a digest-named engine. Usage examples must
+// remain valid on PATH after the engine is replaced.
+#[command(bin_name = "mxm", version, about = "阳墨随记本地笔记")]
 struct Cli {
     /// 以 JSON 输出业务结果
     #[arg(long, global = true)]
