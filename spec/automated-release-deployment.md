@@ -37,7 +37,7 @@
 ### 0.3.3 起的发行附件与中断恢复
 
 - 签发 CLI 前，两端分别运行 CLI 回归。对同一产品提交和原始 Actions run，首次成功准备的整套草稿附件只冻结一次。两个平台归档、独立制品签名、`mxm-current.json`、`install.sh`、`install.ps1` 和 `SHA256SUMS` 在恢复时沿用冻结字节。发布页的校验清单覆盖安装脚本和目录。
-- CLI 目录使用同一 `release.yml` 的递增运行编号，每次签发的序号为 `GITHUB_RUN_NUMBER × 65536 + GITHUB_RUN_ATTEMPT`。运行编号取 1 到 2⁴⁸−1，尝试编号取 1 到 65535，超出任一范围即停止签发。若签发后、冻结前中断，原 run 在查明确无冻结制品且无草稿后，使用下次尝试的更高序号重新签发。冻结成功后即按原制品 ID 恢复，任何重跑都沿用首次冻结的目录。替换或重置该工作流前须迁移已分配的序号范围，避免与历史签发重叠。[GitHub Actions 变量](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+- CLI 目录使用同一 `release.yml` 的递增运行编号，每次签发的序号为 `GITHUB_RUN_NUMBER × 65536 + GITHUB_RUN_ATTEMPT`。运行编号取 1 到 2⁴⁸−1，尝试编号取 1 到 65535，超出任一范围即停止签发。若签发后、冻结前中断，原 run 在查明确无冻结制品且无草稿后，使用下次尝试的更高序号重新签发。冻结成功后即按原制品 ID 恢复，任何重跑都沿用首次冻结的目录。替换或重置该工作流前须保留历史序号高水位，计入冻结前中断的尝试。新工作流首次签发的序号必须严格高于该值。[GitHub Actions 变量](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
 - 上传草稿时先逐个核对制品，再上传 `deployment-manifest.json` 作为附件齐备的标记。若标记尚未写入，原 run 可以继续补传缺件。已有同名附件须与冻结字节一致。上传失败留下的零字节 `starter` 可在核对原草稿和数值资产 ID 后补传；已固定的附件及完整标记均不得替换。已有草稿却无法取得冻结制品、GitHub 查询失败或附件摘要冲突时停止恢复。
 - 从 0.3.3 起，部署清单将六个既有产品附件、DEB 别名、七个 CLI 附件以及 `SHA256SUMS` 的大小和 SHA-256 绑定到发行身份。恢复时及公开前核对 GitHub 草稿，公开后按清单核对可下载的文件，全部通过后方可继续推广。CLI 使用 GitHub Release 分发。官网镜像继续维护约定的原生客户端下载。
 - 公开前重新读取草稿，核实附件恰为清单中的 15 个文件、部署清单和该发行的冻结部署包。公开后通过匿名 API 复核附件集合，并按 SHA-256 验证 15 个文件。额外附件、草稿身份变化或缺失附件都会中止推广。
