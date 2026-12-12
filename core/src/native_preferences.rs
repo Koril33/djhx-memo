@@ -284,8 +284,144 @@ impl NativePreferences {
 
     /// Revalidates and atomically replaces only preferences, preserving an invalid previous file.
     pub fn import_document(&self, bytes: Vec<u8>) -> Result<PresentationPreferences, CoreError> {
+        self.import_checked(bytes, None)
+    }
+}
+
+impl NativePreferences {
+    fn original(&self) -> Result<(String, Option<Document>), CoreError> {
+        use sha2::{Digest, Sha256};
+        if !file_exists(&self.0).map_err(|_| CoreError::Storage)? {
+            return Ok(("missing".to_string(), None));
+        }
+        let bytes = Self::read_selected_file(&self.0)?;
+        Ok((
+            format!("{:x}", Sha256::digest(&bytes)),
+            Document::parse(&bytes).ok(),
+        ))
+    }
+
+    /// Produce a local, non-secret description of exactly the proposed bytes.
+    /// The opaque revision also binds missing and malformed destination files.
+    pub fn review_import(&self, bytes: &[u8], zh: bool) -> Result<(String, String), CoreError> {
+        let proposed = Document::parse(bytes)?;
+        let _lock = PREFERENCES_LOCK.lock().map_err(|_| CoreError::Storage)?;
+        let (revision, current) = self.original()?;
+        let mut lines = Vec::new();
+        let label = |cn: &'static str, en: &'static str| if zh { cn } else { en };
+        if current.is_none() {
+            lines.push(
+                if revision == "missing" {
+                    label("当前没有偏好文件。", "No current preferences file.")
+                } else {
+                    label(
+                        "将保留无法读取的旧文件副本。",
+                        "The damaged file will be preserved.",
+                    )
+                }
+                .to_string(),
+            );
+        }
+        let fields = |d: &Document| {
+            let yn = |b| {
+                if b {
+                    label("开", "On")
+                } else {
+                    label("关", "Off")
+                }
+            };
+            let policy = match d.updates.download_policy.as_str() {
+                "any" => label(
+                    "允许计费和未知网络",
+                    "Including metered and unknown networks",
+                ),
+                "notify" => label("仅提醒", "Notify only"),
+                _ => label("仅非计费网络", "Unmetered only"),
+            };
+            let mirror = match d.updates.custom_base_url.as_deref() {
+                Some(s) => reqwest::Url::parse(s)
+                    .map(|u| u.origin().ascii_serialization())
+                    .unwrap_or_default(),
+                None => d.updates.source.clone(),
+            };
+            [
+                (label("语言", "Language"), d.language.clone()),
+                (label("主题", "Theme"), d.theme.clone()),
+                (label("时区", "Time zone"), d.time_zone.clone()),
+                (
+                    label("格式检查", "Markdown lint"),
+                    yn(d.markdown_lint_enabled).into(),
+                ),
+                (
+                    label("同步滚动", "Sync scrolling"),
+                    yn(d.split_scroll_sync).into(),
+                ),
+                (label("编辑模式", "Editor mode"), d.editor_mode.clone()),
+                (label("大纲", "Outline"), yn(d.outline_visible).into()),
+                (
+                    label("笔记列表", "Note list"),
+                    yn(d.note_list_visible).into(),
+                ),
+                (
+                    label("自动检查", "Auto check"),
+                    yn(d.updates.auto_check).into(),
+                ),
+                (label("下载策略", "Download policy"), policy.into()),
+                (label("来源", "Source"), mirror),
+            ]
+        };
+        let previous = current.as_ref().map(fields);
+        for (i, (name, value)) in fields(&proposed).into_iter().enumerate() {
+            let old = previous.as_ref().map(|a| a[i].1.as_str()).unwrap_or("—");
+            if old != value {
+                lines.push(format!("{name} · {old} → {value}"));
+            }
+        }
+        if current
+            .as_ref()
+            .is_some_and(|old| old.updates.custom_base_url != proposed.updates.custom_base_url)
+        {
+            lines.push(
+                label(
+                    "自定义镜像地址改变，确认前请核对来源。",
+                    "Custom mirror address changed. Verify its source.",
+                )
+                .into(),
+            );
+        }
+        if proposed.updates.auto_check && proposed.updates.download_policy == "any" {
+            lines.push(
+                label(
+                    "将允许在计费和未知网络上自动下载。",
+                    "Automatic downloads will use metered and unknown networks.",
+                )
+                .into(),
+            );
+        }
+        if lines.is_empty() {
+            lines.push(label("偏好无变化。", "No changes.").into());
+        }
+        Ok((
+            revision,
+            lines.join(
+                "
+",
+            ),
+        ))
+    }
+
+    pub(crate) fn import_checked(
+        &self,
+        bytes: Vec<u8>,
+        expected: Option<&str>,
+    ) -> Result<PresentationPreferences, CoreError> {
         let document = Document::parse(&bytes)?;
         let _lock = PREFERENCES_LOCK.lock().map_err(|_| CoreError::Storage)?;
+        if let Some(expected) = expected
+            && expected != self.original()?.0
+        {
+            return Err(CoreError::PreferencesBusy);
+        }
         if file_exists(&self.0).map_err(|_| CoreError::Storage)? && Document::load(&self.0).is_err()
         {
             let original = Self::read_selected_file(&self.0)?;
@@ -352,6 +488,35 @@ pub(crate) fn change_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_cannot_overwrite_a_newly_repaired_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::storage_paths::fixture_paths(temp.path());
+        paths.initialize(crate::APPLICATION_ID).unwrap();
+        let store = NativePreferences::new(paths);
+        let original = store.export_document().unwrap();
+        let mut change: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        change["updates"]["download_policy"] = "any".into();
+        change["updates"]["source"] = "custom".into();
+        change["updates"]["custom_base_url"] = "https://mirror.example/private-path".into();
+        let bytes = serde_json::to_vec(&change).unwrap();
+        for damaged in [false, true] {
+            std::fs::remove_file(&store.0).unwrap();
+            if damaged {
+                std::fs::write(&store.0, b"{").unwrap();
+            }
+            let (revision, summary) = store.review_import(&bytes, false).unwrap();
+            assert!(summary.contains("metered and unknown"));
+            assert!(!summary.contains("private-path"));
+            std::fs::write(&store.0, &original).unwrap();
+            assert!(matches!(
+                store.import_checked(bytes.clone(), Some(&revision)),
+                Err(CoreError::PreferencesBusy)
+            ));
+            assert_eq!(store.export_document().unwrap(), original);
+        }
+    }
 
     #[test]
     fn portable_transfer_is_bounded_and_keeps_bad_originals_and_nonportable_state() {

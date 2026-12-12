@@ -78,6 +78,12 @@
     },
     {
       "$ref": "#/$defs/SecretCapability"
+    },
+    {
+      "$ref": "#/$defs/DesktopUpdateAttempt"
+    },
+    {
+      "$ref": "#/$defs/UpdateReturn"
     }
   ],
   "$defs": {
@@ -3604,6 +3610,69 @@
         "expires_at"
       ],
       "additionalProperties": false
+    },
+    "DesktopUpdateAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format_version",
+        "application_id",
+        "context_id",
+        "attempt_id",
+        "version",
+        "sha256"
+      ],
+      "properties": {
+        "format_version": {
+          "const": 1
+        },
+        "application_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "context_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "UpdateReturn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt",
+        "dataset_id",
+        "profile_id",
+        "note_id",
+        "created_at"
+      ],
+      "properties": {
+        "attempt": {
+          "$ref": "#/$defs/DesktopUpdateAttempt"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "note_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   }
 }

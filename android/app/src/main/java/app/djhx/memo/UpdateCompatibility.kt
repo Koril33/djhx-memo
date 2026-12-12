@@ -28,9 +28,6 @@ internal class UpdateCompatibility(private val context: Context) {
     val callbacks: Set<String> get() = journal.getStringSet("external_callbacks", emptySet()).orEmpty().toSet()
     val needsCleanup: Boolean get() = journal.contains("cleanup_attempt")
 
-    @Suppress("DEPRECATION") // Integer flags support Android 10.
-    fun installedTarget(): Boolean = pending && context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode >= target
-
     /** Rechecks copied bytes before granting another process access to this one APK. */
     fun stage(source: File, release: JSONObject): StagedUpdate {
         val id = UUID.randomUUID().toString()
@@ -99,7 +96,8 @@ internal class UpdateCompatibility(private val context: Context) {
     /** Must be durable before launching the system UI or accepting its result. */
     fun begin(staged: StagedUpdate, release: JSONObject) {
         if (pending || needsCleanup) updateFailure("UPDATE_BUSY")
-        if (!journal.edit().putLong("external_code", release.getJSONObject("android").getLong("version_code"))
+        if (!journal.edit().recordAttempt(staged.attempt, "external", release.updateIdentity())
+                .putLong("external_code", release.getJSONObject("android").getLong("version_code"))
                 .putString("external_attempt", staged.attempt)
                 .putStringSet("external_callbacks", callbacks + staged.attempt)
                 .putString(
@@ -118,6 +116,7 @@ internal class UpdateCompatibility(private val context: Context) {
         val uri = journal.getString("external_uri", null)
         val edit = journal.edit().remove("external_code").remove("external_uri").remove("external_attempt")
             .putStringSet("external_callbacks", callbacks - expectedAttempt)
+        if (expectedAttempt != null) edit.clearAttempt()
         if (uri != null && expectedAttempt != null) {
             edit.putString("cleanup_uri", uri).putString("cleanup_attempt", expectedAttempt)
         }

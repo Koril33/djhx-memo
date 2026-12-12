@@ -1,6 +1,6 @@
 # 0.3.5 计划交叉评审
 
-2026-12-12，以 Gitea main `1f89dd9` 为基线。三名独立子代理分别审查共享更新逻辑、平台安装和桌面交互。第一轮从已认可的用户路径反查代码及现行契约，第二轮交叉复核[更新提案](../../spec/proposals/0.3.5-automatic-updates.md)、[设置提案](../../spec/proposals/0.3.5-desktop-settings.md)和 [ADR-0036](../adr/0036-update-coordination.md)。主评审核对意见，修订提案并将场景编号写入[开发计划](../client-0.3.5-development.md#判定表)。
+2026-12-12，以 Gitea main `1f89dd9` 为基线。三名独立子代理分别审查共享更新逻辑、平台安装和桌面交互。第一轮从已认可的用户路径反查代码及现行契约，第二轮交叉复核[更新提案](../../spec/automatic-updates.md)、[设置提案](../../spec/client/native-settings.md)和 [ADR-0036](../adr/0036-update-coordination.md)。主评审核对意见，修订提案并将场景编号写入[开发计划](../client-0.3.5-development.md#判定表)。
 
 **结论为可进入 P1 与设置外壳开发。** 下表的处理是对设计和验收条件的修正。尚未验证新代码、平台接口、安装器、真实网络或视觉效果。发布前还需针对实际提交和制品独立评审。
 

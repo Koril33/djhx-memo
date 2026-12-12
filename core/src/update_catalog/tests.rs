@@ -368,8 +368,24 @@ fn replay_state_and_attempt_survive_reopen_without_changing_preferences() {
         trust,
     );
     let state = reopened.state.lock().unwrap();
+    assert_eq!(state.phase, "idle");
+    assert_eq!(state.saved.attempted.as_deref(), Some("0.1.6"));
+    drop(state);
+    let stale: Value =
+        serde_json::from_str(&reopened.finish_installation("0.1.5".into(), true)).unwrap();
+    assert_eq!(stale["outcome"], "failed");
+    reopened.finish_installation("0.1.6".into(), true);
+    let state = reopened.state.lock().unwrap();
     assert_eq!(state.phase, "completed");
+    assert_eq!(state.saved.attempted, None);
     assert_eq!(state.saved.sequence, 99);
     assert!(!state.saved.auto_check);
+    drop(state);
+    let saved: Saved = read_json(&root.join("state.json")).unwrap();
+    assert!(saved.attempted.is_none());
+    assert_eq!(saved.sequence, 99);
+    let repeated: Value =
+        serde_json::from_str(&reopened.finish_installation("0.1.6".into(), true)).unwrap();
+    assert_eq!(repeated["outcome"], "merged");
     fs::remove_dir_all(root).unwrap();
 }

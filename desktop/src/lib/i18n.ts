@@ -271,8 +271,8 @@ export const messages = {
     en: 'Your changes were kept as a conflict copy, now open.',
   },
   recoveryReadOnlyError: {
-    'zh-CN': '恢复空间只读，请在账号设置中复制需要保留的笔记。',
-    en: 'Recovery spaces are read-only. Copy the notes you need from account settings.',
+    'zh-CN': '恢复空间只读，请在“备份与恢复”中复制需要保留的笔记。',
+    en: 'Recovery spaces are read-only. Copy the notes you need under Backup & restore.',
   },
   profileSwitched: {
     'zh-CN': '已切换空间；各空间的数据相互独立。',

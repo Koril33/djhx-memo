@@ -9,7 +9,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import org.json.JSONObject
 import java.io.File
+import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.zip.ZipFile
 
 /** Prechecks identity; Android verifies the native APK signature when committing the session. */
@@ -45,15 +47,22 @@ internal class UpdateInstaller(private val context: Context) {
         }
     }
 
-    private fun writePackage(session: PackageInstaller.Session, file: File) {
-        session.openWrite("base.apk", 0, file.length()).use { output ->
-            file.inputStream().use { it.copyTo(output) }
+    private fun writePackage(session: PackageInstaller.Session, file: File, release: JSONObject) {
+        val size = release.getLong("size")
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (file.length() != size) updateFailure("UPDATE_PACKAGE")
+        session.openWrite("base.apk", 0, size).use { output ->
+            val written = DigestInputStream(file.inputStream(), digest).use { it.copyTo(output) }
+            if (written != size || digest.digest().joinToString("") { "%02x".format(it) } != release.getString("sha256")) {
+                updateFailure("UPDATE_PACKAGE")
+            }
             session.fsync(output)
         }
     }
 
     /** Streams a verified APK into the system and journals its callback identity before committing. */
-    fun submit(file: File): Int {
+    fun submit(file: File, release: JSONObject, requireHandoff: () -> Unit): Int {
+        val attempt = UUID.randomUUID().toString()
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -64,16 +73,18 @@ internal class UpdateInstaller(private val context: Context) {
         val callback = Intent(
             context,
             UpdateInstallReceiver::class.java
-        ).setAction("${context.packageName}.UPDATE_STATUS")
+        ).setAction("${context.packageName}.UPDATE_STATUS.$attempt")
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         val pending = PendingIntent.getBroadcast(context, id, callback, flags)
         var submitted = false
         try {
             installer.openSession(id).use { session ->
-                writePackage(session, file)
+                writePackage(session, file, release)
                 val saved = context.getSharedPreferences("updates-install", Context.MODE_PRIVATE).edit()
+                    .recordAttempt(attempt, "session", release.updateIdentity())
                     .putInt("session", id).remove("continuation").commit()
                 if (!saved) updateFailure("UPDATE_STORAGE")
+                requireHandoff()
                 session.commit(pending.intentSender)
                 submitted = true
             }

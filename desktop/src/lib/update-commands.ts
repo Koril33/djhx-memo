@@ -21,9 +21,11 @@ export async function installAfterSave(
 // Native work outlives a settings tab. Keep its receipt barrier across component remounts.
 export const updateCommandPending = writable(false);
 export const sourceChangePending = writable(false);
+export const policyChangePending = writable(false);
 let receipt: Promise<unknown> | undefined;
 export async function runUpdateCommand<T>(work: () => Promise<T>): Promise<T | undefined> {
-  if (get(updateCommandPending) || get(sourceChangePending)) return undefined;
+  if (get(updateCommandPending) || get(sourceChangePending) || get(policyChangePending))
+    return undefined;
   return execute(work);
 }
 async function execute<T>(work: () => Promise<T>): Promise<T> {
@@ -38,18 +40,24 @@ async function execute<T>(work: () => Promise<T>): Promise<T> {
   receipt = job.catch(() => undefined);
   return job;
 }
-/** A source edit may cancel an active transfer, but cannot overlap its receipt. */
-export async function runSourceChange<T>(
-  cancel: () => Promise<unknown>,
+/**
+ * Dispatch intent immediately, even during transfer. The native coordinator
+ * distinguishes a source change, a stop policy and a user cancellation. Do
+ * not synthesize a cancel here: it suppresses this version until restart.
+ */
+export async function runUpdateChange<T>(
+  kind: 'source' | 'preferences',
   work: () => Promise<T>,
 ): Promise<T | undefined> {
-  if (get(sourceChangePending)) return undefined;
-  sourceChangePending.set(true);
+  if (get(sourceChangePending) || get(policyChangePending)) return undefined;
+  const pending = kind === 'source' ? sourceChangePending : policyChangePending;
+  const previous = receipt;
+  pending.set(true);
   try {
-    await cancel();
-    await receipt;
-    return await execute(work);
+    return await work();
   } finally {
-    sourceChangePending.set(false);
+    // A newer native reply may arrive before the old IPC receipt.
+    await previous;
+    pending.set(false);
   }
 }

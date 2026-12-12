@@ -38,4 +38,4 @@
 - [ADR-0033：Linux 应用内使用 APT 安装已验证的 DEB](0033-linux-deb-in-app-updates.md)（0.3.2 候选采用）
 - [ADR-0034：mxm 独立包、补全及自更新](0034-cli-standalone-updates.md)
 - [ADR-0035：mxm 的设备凭据与一次性同步](0035-cli-account-credentials.md)
-- [ADR-0036：原生更新协调与桌面重开（提议）](0036-update-coordination.md)
+- [ADR-0036：原生更新协调与桌面重开](0036-update-coordination.md)

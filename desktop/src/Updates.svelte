@@ -1,137 +1,89 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import { brandNames } from './lib/brand';
-  import { native } from './lib/bridge';
   import {
-    runUpdateCommand,
-    runSourceChange,
+    updateStatus,
+    updateFeedback,
+    installingUpdate,
+    savedPackage,
+    phaseNames as names,
+    updateErrors as errors,
+    updateMode,
+    policyChange,
+    action,
+    exportPackage,
+    readyForInstall,
+  } from './lib/update-state';
+  import {
+    policyChangePending,
     updateCommandPending,
     sourceChangePending,
   } from './lib/update-commands';
   import { formatTime, type Preferences } from './lib/preferences';
   export let language: 'zh-CN' | 'en';
   export let timeZone: Preferences['timeZone'];
-  export let install: (version: string, sha256: string) => Promise<void>;
-  type Status = {
-    phase: string;
-    current_version: string;
-    target: string;
-    candidate?: { version: string; size: number; notes: string; sha256: string };
-    error?: string;
-    downloaded: number;
-    last_checked: number;
-    auto_check: boolean;
-    download_policy: string;
-    operation_pending?: boolean;
-    download_source?: string;
-    source_error?: string;
-    source_changing?: boolean;
-    downloaded_from?: string;
-    manual_download_supported?: boolean;
-    custom_base_url?: string;
-    browser_mirror_supported?: boolean;
-    browser_release_version?: string;
-    catalog_url?: string;
-    catalog_verified?: boolean;
-    selected_package_url?: string;
-    observed_package_url?: string;
-    cache_location?: string;
-    package_verified?: boolean;
+  export let install: () => Promise<void>;
+  $: status = $updateStatus;
+  $: installing = $installingUpdate;
+  $: installError = $updateFeedback;
+  $: packageSaved = $savedPackage;
+  $: mode = status ? updateMode(status) : 'manual';
+  $: policyDisabled =
+    installing ||
+    $sourceChangePending ||
+    $policyChangePending ||
+    ($updateCommandPending && status?.phase !== 'downloading') ||
+    !!status?.source_changing;
+  const networks: Record<string, [string, string]> = {
+    unmetered: ['非计费网络', 'Unmetered network'],
+    estimated: ['非计费网络（系统估计）', 'Unmetered (system estimate)'],
+    metered: ['计费网络', 'Metered network'],
+    offline: ['已离线', 'Offline'],
+    unknown: ['无法判断网络是否计费', 'Network cost unknown'],
   };
-  let status: Status | null = null;
-  let installing = false;
-  let preferencesPending = false;
-  let installError = '';
-  let polling = false;
+  const waiting: Record<string, [string, string]> = {
+    metered: [
+      '等待非计费网络，可手动下载一次。',
+      'Waiting for an unmetered network. You can download once now.',
+    ],
+    offline: ['等待联网', 'Waiting for a network connection'],
+    unknown: [
+      '无法判断是否计费，已暂停自动下载。',
+      'Automatic download paused. Network cost unknown.',
+    ],
+    notify: ['仅提醒，需手动下载。', 'Notify only. Download manually to continue.'],
+    manual: ['如需下载，请手动确认。', 'Start the download manually.'],
+    deferred: ['已选择稍后，此版本不会再次提醒。', 'Deferred. Reminders for this version are off.'],
+    canceled: ['已取消本次下载。', 'Download canceled.'],
+    disabled: ['已关闭自动检查。', 'Automatic checks are off.'],
+    inactive: ['等待应用回到前台。', 'Waiting for the app to return to the foreground.'],
+    busy: ['等待其他任务结束。', 'Waiting for another task to finish.'],
+    unsupported: ['此渠道不支持自动下载。', 'Automatic downloads are unavailable on this channel.'],
+    storage: ['请检查可用空间和写入权限。', 'Check available space and write access.'],
+    source: ['请检查当前下载源。', 'Check the download source.'],
+    interrupted: [
+      '下载中断，条件恢复后将再次尝试。',
+      'Download interrupted. Will retry when possible.',
+    ],
+    verification: [
+      '安装包校验未通过，请检查来源。',
+      'Package could not be verified. Check the download source.',
+    ],
+    retry: ['稍后自动重试。', 'Will retry automatically.'],
+  };
   let mirrorOpen = false;
-  let packageSaved = false;
+
   let mirrorBase = '';
   $: commandPending = $updateCommandPending;
-  $: managed = status?.target === 'system-managed' || status?.target === 'linux-browser-deb';
+  $: external = status?.target === 'system-managed';
+  $: managed = external || status?.target === 'linux-browser-deb';
+  $: downloadable = !!status?.can_download;
   $: errorCode = installError || (status?.error !== 'UPDATE_CANCELED' ? status?.error : '');
   $: phase = status?.phase ?? 'idle';
-  const names: Record<string, [string, string]> = {
-    unavailable: ['此渠道暂无可安装包', 'No package available for this channel'],
-    idle: ['尚未检查', 'Not checked'],
-    checking: ['正在检查', 'Checking'],
-    available: ['发现新版本', 'Update available'],
-    downloading: ['正在下载', 'Downloading'],
-    ready: ['已校验，等待安装', 'Verified and ready'],
-    up_to_date: ['已是最新可用版本', 'Up to date'],
-    failed: ['更新未完成', 'Update failed'],
-    canceled: ['下载已取消', 'Download canceled'],
-    preparing: ['正在准备安装', 'Preparing installation'],
-    completed: ['更新已完成', 'Update completed'],
-  };
-  const errors: Record<string, [string, string]> = {
-    UPDATE_SOURCE: ['下载源未能保存，请重试。', 'Could not save the download source. Try again.'],
-    UPDATE_BROWSER: ['无法打开浏览器，请重试。', 'Could not open your browser. Try again.'],
-    UPDATE_NETWORK: [
-      '更新服务暂时不可达，可稍后重试。',
-      'Update service unavailable. Try again later.',
-    ],
-    UPDATE_SIGNATURE: [
-      '更新签名验证失败，已阻止安装。',
-      'Invalid signature. Installation blocked.',
-    ],
-    UPDATE_PACKAGE: ['安装包校验失败，请重新下载。', 'Invalid package. Download it again.'],
-    UPDATE_EXPIRED: [
-      '发行目录已过期或系统时间异常。',
-      'Release catalog expired or system clock is incorrect.',
-    ],
-    UPDATE_REPLAY: [
-      '发行目录已过期或被替换，已阻止安装。',
-      'Older or conflicting catalog blocked.',
-    ],
-    UPDATE_STORAGE: [
-      '更新文件无法读写，请检查权限和磁盘空间。',
-      'Check update storage permissions and free space.',
-    ],
-    UPDATE_INCOMPATIBLE: [
-      '此版本涉及不兼容变更，请查看发布说明。',
-      'This update requires a compatibility change. Review release notes.',
-    ],
-    UPDATE_UNSUPPORTED: ['此安装渠道由系统管理。', 'This installation is managed externally.'],
-    UPDATE_CHANGED: [
-      '更新已变化或撤回，请重新检查。',
-      'Update changed or was withdrawn. Check again.',
-    ],
-    UPDATE_SAVE: [
-      '未能安全保存全部空间，已暂停安装。',
-      'Could not safely save all spaces. Installation paused.',
-    ],
-    UPDATE_LINUX_AUTH: [
-      '系统授权未完成。可以重试，或另存已验证的 DEB 后手动安装。',
-      'Authorization was not completed. Retry or save the verified DEB to install manually.',
-    ],
-    UPDATE_LINUX_BUSY: [
-      '系统包管理器正忙。请在当前事务完成后重试。',
-      'The package manager is busy. Retry after it finishes.',
-    ],
-    UPDATE_LINUX_STATE: [
-      '请通过系统包管理器检查安装状态。',
-      'Check the installation status in your system package manager.',
-    ],
-    UPDATE_LINUX_APT: [
-      '安装未完成。请检查系统包管理器中的依赖或安装记录。',
-      'Installation did not complete. Check package dependencies and the system package log.',
-    ],
-    UPDATE_INSTALL: [
-      '安装未完成，可以重试或手动安装。',
-      'Installation did not complete. Retry or install manually.',
-    ],
-    UPDATE_CATALOG: [
-      '发行目录格式不受支持，已阻止安装。',
-      'Unsupported release catalog. Installation blocked.',
-    ],
-    UPDATE_NOT_CONFIGURED: ['尚未配置正式更新签名。', 'Update signing is not configured.'],
-    UPDATE_UNAVAILABLE: ['此渠道暂无可安装包。', 'No package available for this channel.'],
-    UPDATE_BUSY: ['已有更新任务正在进行。', 'An update is already running.'],
-  };
   $: zh = language === 'zh-CN';
   $: busy =
     installing ||
+    $policyChangePending ||
     $sourceChangePending ||
     !!status?.source_changing ||
     !!status?.operation_pending ||
@@ -140,192 +92,345 @@
   function label(pair: [string, string] | undefined) {
     return pair?.[zh ? 0 : 1] ?? (zh ? '更新未完成，请重试。' : 'Update failed. Try again.');
   }
-  async function action(name: string, fields: Record<string, unknown> = {}) {
-    const ownsPending = name !== 'snapshot' && name !== 'cancel';
-    if (ownsPending && commandPending) return;
-    if (ownsPending) {
-      installError = '';
-    }
-    try {
-      const invoke = () => native<string>('update_invoke', { action: name, ...fields });
-      const result = ownsPending ? await runUpdateCommand(invoke) : await invoke();
-      if (result !== undefined) status = JSON.parse(result);
-    } catch {
-      if (name !== 'snapshot' || !status)
-        installError = name === 'snapshot' ? 'UPDATE_STORAGE' : 'UPDATE_INSTALL';
-    }
-  }
-  async function exportPackage() {
-    packageSaved = false;
-    installError = '';
-    try {
-      packageSaved = !!(await runUpdateCommand(() => native<boolean>('export_verified_update')));
-    } catch (error) {
-      installError = typeof error === 'string' ? error : 'UPDATE_STORAGE';
-    }
-  }
   function primaryAction() {
-    if (phase === 'ready') return apply();
-    return action(phase === 'available' ? 'download' : 'check');
-  }
-  async function apply() {
-    const approved = status?.candidate;
-    if (!approved) return;
-    await runUpdateCommand(async () => {
-      installing = true;
-      installError = '';
-      try {
-        await install(approved.version, approved.sha256);
-      } catch (e) {
-        installError = e instanceof Error ? e.message : String(e);
-      } finally {
-        installing = false;
-        await action('snapshot');
-      }
-    });
-  }
-  async function preferences(autoCheck: boolean, downloadPolicy: string) {
-    if (preferencesPending) return;
-    preferencesPending = true;
-    try {
-      await action('preferences', { autoCheck, downloadPolicy });
-    } finally {
-      preferencesPending = false;
-    }
+    if (phase === 'ready') return install();
+    return action(downloadable ? 'download' : 'check');
   }
   async function changeSource(source: string, customBaseUrl?: string) {
-    installError = '';
-    try {
-      const result = await runSourceChange(
-        () => native('update_invoke', { action: 'cancel' }),
-        () =>
-          native<string>('update_invoke', {
-            action: 'source',
-            downloadSource: source,
-            customBaseUrl,
-          }),
-      );
-      if (result !== undefined) status = JSON.parse(result);
-    } catch {
-      installError = 'UPDATE_SOURCE';
-    }
+    if (await action('source', { downloadSource: source, customBaseUrl })) mirrorOpen = false;
   }
-  onMount(() => {
-    void action('snapshot');
-    const poll = setInterval(() => {
-      if (polling) return;
-      polling = true;
-      void action('snapshot').finally(() => {
-        polling = false;
-      });
-    }, 1500);
-    return () => {
-      clearInterval(poll);
-    };
-  });
 </script>
 
 <section class="updates-page" aria-label={zh ? '软件更新' : 'Software updates'}>
-  <div class="update-overview">
+  <div class="update-overview" data-option="update" tabindex="-1">
     <span class="update-symbol"><Icon name="download" size={24} /></span>
     <div class="update-identity">
       <h3>{brandNames[language]} <span>v{status?.current_version ?? '—'}</span></h3>
       <p>
-        {managed
+        {external
           ? zh
-            ? 'Linux · 系统软件包管理'
-            : 'Linux · System packages'
-          : status?.target === 'linux-x86_64-deb'
-            ? 'Linux DEB'
-            : status?.target === 'windows-x86_64-nsis'
-              ? zh
-                ? 'Windows · 稳定版'
-                : 'Windows · Stable'
-              : '—'}
+            ? '外部管理渠道'
+            : 'Externally managed'
+          : managed
+            ? zh
+              ? 'Linux · 系统软件包管理'
+              : 'Linux · System packages'
+            : status?.target === 'linux-x86_64-deb'
+              ? 'Linux DEB'
+              : status?.target === 'windows-x86_64-nsis'
+                ? zh
+                  ? 'Windows · 稳定版'
+                  : 'Windows · Stable'
+                : '—'}
       </p>
     </div>
     <span
       class="update-state"
       class:current={phase === 'up_to_date' || phase === 'completed'}
       aria-live="polite"
-      >{managed ? (zh ? '手动更新' : 'Manual updates') : label(names[phase])}</span
+      >{managed
+        ? zh
+          ? '手动更新'
+          : 'Manual updates'
+        : label(names[installing ? 'preparing' : phase])}</span
     >
   </div>
-  <div class="update-card">
-    <label class="update-preference"
-      ><span>{zh ? '下载源' : 'Download source'}</span><select
-        value={status?.download_source ?? 'memo'}
-        disabled={!status ||
-          installing ||
-          phase === 'preparing' ||
-          $sourceChangePending ||
-          !!status.source_changing ||
-          (busy && phase !== 'downloading')}
-        on:change={(event) => changeSource(event.currentTarget.value)}
-      >
-        <option value="memo">memo.djhx.site</option><option value="github">GitHub</option>
-        {#if status?.download_source === 'custom'}
-          <option value="custom" disabled>{zh ? '自定义镜像' : 'Custom mirror'}</option>
-        {/if}
-      </select></label
+  {#if status?.last_checked && !managed}<p class="update-last">
+      {zh ? '上次检查' : 'Last checked'} · {formatTime(
+        new Date(status.last_checked * 1000).toISOString(),
+        language,
+        timeZone,
+        '',
+      )}
+    </p>{/if}
+  {#if external}
+    <div
+      class="update-card"
+      data-option="policy"
+      data-fallback
+      tabindex="-1"
+      data-channel="system-managed"
     >
-    <p class="update-muted">
-      {$sourceChangePending || status?.source_changing
-        ? zh
-          ? '正在停止下载并切换来源…'
-          : 'Stopping the transfer and changing source…'
-        : zh
-          ? '下载失败时可切换来源重试。'
-          : 'Switch source and retry if a download fails.'}
-    </p>
-    {#if phase === 'ready' && status?.downloaded_from}<p class="update-muted">
-        {zh ? '本包下载来源：' : 'This package was downloaded from: '}{status.downloaded_from ===
-        'memo'
-          ? 'memo.djhx.site'
-          : status.downloaded_from === 'github'
-            ? 'GitHub'
-            : status.custom_base_url}
-      </p>{/if}
-    {#if !managed || status?.browser_mirror_supported}
-      {#if mirrorOpen}
-        <form on:submit|preventDefault={() => changeSource('custom', mirrorBase.trim())}>
-          <label class="update-preference">
-            <span>{zh ? 'HTTPS 镜像基址' : 'HTTPS mirror base URL'}</span>
-            <input
-              type="url"
-              maxlength="2048"
-              placeholder="https://mirror.example/releases/"
-              bind:value={mirrorBase}
-              required
-            />
-          </label>
-          <button class="text-button" type="submit" disabled={busy}
-            >{zh ? '保存镜像' : 'Save mirror'}</button
+      <p>
+        {zh
+          ? '此安装渠道不支持应用内检查、下载或安装更新。请通过原安装渠道获取新版本。'
+          : 'Checking, downloading and installing updates are unavailable for this build. Use your original installation channel.'}
+      </p>
+      {#if status?.manual_download_supported === false}<p>
+          {zh ? '此架构没有可用的 DEB。' : 'No DEB is available for this architecture.'}
+        </p>{/if}
+      <button class="text-button" on:click={() => action('release_page')}
+        >{zh ? '在 GitHub 查看发行版本' : 'View releases on GitHub'}</button
+      >
+    </div>
+  {:else if managed}
+    <div class="update-card" data-fallback tabindex="-1">
+      <h4>{zh ? '通过 DEB 安装包更新' : 'Update with the DEB package'}</h4>
+      {#if status?.browser_mirror_supported && status.download_source === 'custom'}
+        <button class="text-button" disabled={busy} on:click={() => action('check')}>
+          {zh ? '核验发行目录以获取镜像地址' : 'Verify catalog to locate the mirror package'}
+        </button>
+        {#if status.browser_release_version}<p>v{status.browser_release_version}</p>{/if}
+      {/if}
+      <p class="update-muted">
+        {zh
+          ? '在浏览器下载 DEB 后，通过系统包管理器安装。'
+          : 'Download the DEB in your browser and install it with your package manager.'}
+      </p>
+      {#if status?.manual_download_supported === false}<p class="update-muted">
+          {zh
+            ? '此架构暂无 DEB，请查看下载页。'
+            : 'No DEB is available for this architecture. Visit the download page.'}
+        </p>{/if}
+      <button
+        class="primary-button"
+        on:click={() => action('download_page')}
+        disabled={!!status && !status.selected_package_url}
+        >{zh ? '下载最新 DEB（在浏览器中打开）' : 'Download latest DEB (opens browser)'}</button
+      >
+      {#if errorCode}<p class="update-error" role="alert">{label(errors[errorCode])}</p>{/if}
+    </div>
+  {:else}
+    <div class="update-card">
+      {#if status?.candidate}<div class="release-heading">
+          <h4>
+            {zh ? '可用版本' : 'Available version'} <strong>v{status.candidate.version}</strong>
+          </h4>
+          <span>{(status.candidate.size / 1048576).toFixed(1)} MiB</span>
+        </div>
+        {#if phase === 'ready' && status?.downloaded_from}<p class="update-muted">
+            {zh
+              ? '本包下载来源：'
+              : 'This package was downloaded from: '}{status.downloaded_from === 'memo'
+              ? 'memo.djhx.site'
+              : status.downloaded_from === 'github'
+                ? 'GitHub'
+                : (status.observed_package_url ?? (zh ? '自定义镜像' : 'Custom mirror'))}
+          </p>{/if}
+        <p class="release-notes">{status.candidate.notes}</p>
+      {:else}<h4>
+          {phase === 'up_to_date'
+            ? zh
+              ? '你正在使用最新版本'
+              : 'You’re up to date'
+            : zh
+              ? '保持更新'
+              : 'Keep up to date'}
+        </h4>{/if}
+      {#if status?.cache_pending}
+        <p class="update-muted">
+          {zh ? '安装包待核验，请联网检查。' : 'Package awaiting verification. Check when online.'}
+        </p>
+      {/if}
+      {#if status?.wait_reason && !status.cache_pending && waiting[status.wait_reason]}
+        <p class="update-muted" role="status">{label(waiting[status.wait_reason])}</p>
+      {/if}
+      {#if phase === 'downloading' && status?.candidate}<div class="update-progress">
+          <progress max={status.candidate.size} value={status.downloaded}></progress><span
+            >{(status.downloaded / 1048576).toFixed(1)} / {(
+              status.candidate.size / 1048576
+            ).toFixed(1)} MiB</span
           >
-          <button class="text-button" type="button" on:click={() => (mirrorOpen = false)}
-            >{zh ? '收起' : 'Close'}</button
+        </div>{/if}
+      {#if errorCode}<div class="update-error" role="alert">
+          <Icon name="circle-alert" size={18} /><span>{label(errors[errorCode])}</span>
+        </div>{/if}
+      {#if status?.target === 'linux-x86_64-deb'}
+        <p class="update-muted">
+          {zh
+            ? '稳定渠道 · 系统将请求管理员授权，APT 会安装此 DEB 及必要依赖。'
+            : 'Stable channel · The system will request administrator authorization to install this DEB and its required dependencies.'}
+        </p>
+      {/if}
+      <div class="update-actions">
+        {#if phase !== 'downloading'}<button
+            class="primary-button"
+            data-action={phase === 'ready'
+              ? 'install-update'
+              : downloadable
+                ? 'download-update'
+                : 'check-update'}
+            disabled={busy || !status?.target || (phase === 'ready' && !readyForInstall(status))}
+            on:click={primaryAction}
+            ><Icon
+              name={downloadable ? 'download' : phase === 'ready' ? 'rotate-ccw' : 'refresh-cw'}
+              size={17}
+            />{phase === 'ready'
+              ? zh
+                ? '重启并更新'
+                : 'Restart and update'
+              : downloadable
+                ? zh
+                  ? '下载更新'
+                  : 'Download update'
+                : zh
+                  ? '检查更新'
+                  : 'Check for updates'}</button
           >
-        </form>
-      {:else}
-        <button
-          class="text-button"
-          disabled={!status || (busy && phase !== 'downloading')}
-          on:click={() => {
-            mirrorBase = status?.custom_base_url ?? '';
-            mirrorOpen = true;
-          }}>{zh ? '设置 HTTPS 下载镜像' : 'Set HTTPS download mirror'}</button
+        {:else}<button class="secondary-button" on:click={() => action('cancel')}
+            >{zh ? '取消下载' : 'Cancel download'}</button
+          >{/if}
+        {#if downloadable || phase === 'ready'}
+          <button
+            class="text-button"
+            data-action="check-update"
+            disabled={busy}
+            on:click={() => action('check')}>{zh ? '检查更新' : 'Check for updates'}</button
+          >
+        {/if}
+        {#if status?.candidate && !busy}<button class="text-button" on:click={() => action('defer')}
+            >{zh ? '稍后' : 'Later'}</button
+          >{/if}
+      </div>
+    </div>
+    {#if status}
+      <div class="update-card update-preferences">
+        <h4>{zh ? '更新方式' : 'Update preferences'}</h4>
+        <label class="update-preference">
+          <span>{zh ? '检查与下载' : 'Check and download'}</span>
+          <select
+            data-option="policy"
+            value={mode}
+            disabled={policyDisabled}
+            on:change={(event) => {
+              const next = event.currentTarget.value;
+              event.currentTarget.value = mode;
+              void action(
+                'preferences',
+                policyChange(next, status?.download_policy ?? 'unmetered'),
+              );
+            }}
+          >
+            <option value="auto">{zh ? '自动下载' : 'Automatic download'}</option>
+            <option value="notify">{zh ? '仅提醒' : 'Notify only'}</option>
+            <option value="manual">{zh ? '手动检查' : 'Manual checks'}</option>
+          </select>
+        </label>
+        {#if $policyChangePending}<p role="status">
+            {zh
+              ? '正在等待更新任务结束并保存偏好…'
+              : 'Waiting for the update task and saving preferences…'}
+          </p>{/if}
+        <div data-option="metered" tabindex="-1">
+          {#if mode === 'auto'}
+            <label class="update-preference">
+              <span>{zh ? '允许计费网络' : 'Allow metered networks'}</span>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={status.download_policy === 'any'}
+                disabled={policyDisabled}
+                on:change={(event) => {
+                  const allow = event.currentTarget.checked;
+                  event.currentTarget.checked = !allow;
+                  void action('preferences', {
+                    autoCheck: true,
+                    downloadPolicy: allow ? 'any' : 'unmetered',
+                  });
+                }}
+              />
+            </label>
+            <p class="update-muted">
+              {zh
+                ? '开启后也会在计费或费用未知的网络上下载，可能产生流量费用。'
+                : 'When enabled, downloads on metered or unknown networks may incur data charges.'}
+            </p>
+          {:else}
+            <p class="update-muted">
+              {zh
+                ? '选择自动下载后可设置计费网络。'
+                : 'Choose automatic download to set metered network preferences.'}
+            </p>
+          {/if}
+          <p>
+            {zh ? '当前网络' : 'Current network'} · {label(
+              networks[status.network ?? 'unknown'] ?? networks.unknown,
+            )}
+          </p>
+        </div>
+      </div>
+    {/if}
+  {/if}
+  {#if !external}
+    <div class="update-card" data-option="source" tabindex="-1">
+      <label class="update-preference"
+        ><span>{zh ? '下载源' : 'Download source'}</span><select
+          value={status?.download_source ?? 'memo'}
+          disabled={!status ||
+            installing ||
+            phase === 'preparing' ||
+            $sourceChangePending ||
+            $policyChangePending ||
+            !!status.source_changing ||
+            (busy && phase !== 'downloading')}
+          on:change={(event) => {
+            const source = event.currentTarget.value;
+            event.currentTarget.value = status?.download_source ?? 'memo';
+            void changeSource(source);
+          }}
+        >
+          <option value="memo">memo.djhx.site</option><option value="github">GitHub</option>
+          {#if status?.download_source === 'custom'}
+            <option value="custom" disabled>{zh ? '自定义镜像' : 'Custom mirror'}</option>
+          {/if}
+        </select></label
+      >
+      <p class="update-muted">
+        {$sourceChangePending || status?.source_changing
+          ? zh
+            ? '正在停止下载并切换来源…'
+            : 'Stopping the transfer and changing source…'
+          : zh
+            ? '下载失败时可切换来源重试。'
+            : 'Switch source and retry if a download fails.'}
+      </p>
+      {#if !managed || status?.browser_mirror_supported}
+        {#if mirrorOpen}
+          <form on:submit|preventDefault={() => changeSource('custom', mirrorBase.trim())}>
+            <label class="update-preference">
+              <span>{zh ? 'HTTPS 镜像基址' : 'HTTPS mirror base URL'}</span>
+              <input
+                type="url"
+                maxlength="2048"
+                placeholder="https://mirror.example/releases/"
+                bind:value={mirrorBase}
+                required
+              />
+            </label>
+            <button class="text-button" type="submit" disabled={busy && phase !== 'downloading'}
+              >{zh ? '保存镜像' : 'Save mirror'}</button
+            >
+            <button class="text-button" type="button" on:click={() => (mirrorOpen = false)}
+              >{zh ? '收起' : 'Close'}</button
+            >
+          </form>
+        {:else}
+          <button
+            class="text-button"
+            disabled={!status || (busy && phase !== 'downloading')}
+            on:click={() => {
+              mirrorBase = status?.custom_base_url ?? '';
+              mirrorOpen = true;
+            }}>{zh ? '设置 HTTPS 下载镜像' : 'Set HTTPS download mirror'}</button
+          >
+        {/if}
+      {/if}
+      {#if status?.source_error}<p class="update-error" role="alert">
+          {label(errors[status.source_error])}
+        </p>{/if}
+      {#if status?.target === 'linux-x86_64-deb'}
+        <button class="text-button" on:click={() => action('download_page')}
+          >{zh ? '在浏览器打开下载页' : 'Open download in browser'}</button
         >
       {/if}
-    {/if}
-    {#if status?.source_error}<p class="update-error" role="alert">
-        {label(errors[status.source_error])}
-      </p>{/if}
-    <button class="text-button" on:click={() => action('release_page')}
-      >{zh ? '在 GitHub 查看发行版本' : 'View releases on GitHub'}</button
-    >
-  </div>
-  {#if status}
-    <div class="update-card update-locations">
+      <button class="text-button" on:click={() => action('release_page')}
+        >{zh ? '在 GitHub 查看发行版本' : 'View releases on GitHub'}</button
+      >
+    </div>
+  {/if}
+  {#if status && !external}
+    <details class="update-card update-locations" data-option="details">
+      <summary>{zh ? '签名、安装包与缓存' : 'Signature, package & cache'}</summary>
       <p>{zh ? '签名目录' : 'Signed catalog'} · {status.catalog_url ?? '—'}</p>
       <p class="update-muted">
         {status.catalog_verified
@@ -361,152 +466,20 @@
               : 'Package not verified'}
         </p>
       {/if}
-    </div>
-  {/if}
-  {#if status?.last_checked && !managed}<p class="update-last">
-      {zh ? '上次检查' : 'Last checked'} · {formatTime(
-        new Date(status.last_checked * 1000).toISOString(),
-        language,
-        timeZone,
-        '',
-      )}
-    </p>{/if}
-  {#if managed}
-    <div class="update-card">
-      <h4>{zh ? '通过 DEB 安装包更新' : 'Update with the DEB package'}</h4>
-      {#if status?.browser_mirror_supported && status.download_source === 'custom'}
-        <button class="text-button" disabled={busy} on:click={() => action('check')}>
-          {zh ? '核验发行目录以获取镜像地址' : 'Verify catalog to locate the mirror package'}
-        </button>
-        {#if status.browser_release_version}<p>v{status.browser_release_version}</p>{/if}
-      {/if}
-      <p class="update-muted">
-        {zh
-          ? '在浏览器下载 DEB 后，通过系统包管理器安装。'
-          : 'Download the DEB in your browser and install it with your package manager.'}
-      </p>
-      {#if status?.manual_download_supported === false}<p class="update-muted">
-          {zh
-            ? '此架构暂无 DEB，请查看下载页。'
-            : 'No DEB is available for this architecture. Visit the download page.'}
-        </p>{/if}
-      <button
-        class="primary-button"
-        on:click={() => action('download_page')}
-        disabled={!!status && !status.selected_package_url}
-        >{zh ? '下载最新 DEB（在浏览器中打开）' : 'Download latest DEB (opens browser)'}</button
-      >
-      {#if errorCode}<p class="update-error" role="alert">{label(errors[errorCode])}</p>{/if}
-    </div>
-  {:else}
-    <div class="update-card">
-      {#if status?.candidate}<div class="release-heading">
-          <h4>
-            {zh ? '可用版本' : 'Available version'} <strong>v{status.candidate.version}</strong>
-          </h4>
-          <span>{(status.candidate.size / 1048576).toFixed(1)} MiB</span>
-        </div>
-        <p class="release-notes">{status.candidate.notes}</p>
-      {:else}<h4>
-          {phase === 'up_to_date'
-            ? zh
-              ? '你正在使用最新版本'
-              : 'You’re up to date'
-            : zh
-              ? '保持更新'
-              : 'Keep up to date'}
-        </h4>{/if}
-      {#if phase === 'downloading' && status?.candidate}<div class="update-progress">
-          <progress max={status.candidate.size} value={status.downloaded}></progress><span
-            >{(status.downloaded / 1048576).toFixed(1)} / {(
-              status.candidate.size / 1048576
-            ).toFixed(1)} MiB</span
-          >
-        </div>{/if}
-      {#if errorCode}<div class="update-error" role="alert">
-          <Icon name="circle-alert" size={18} /><span>{label(errors[errorCode])}</span>
-        </div>{/if}
-      {#if status?.target === 'linux-x86_64-deb'}
-        <p class="update-muted">
-          {zh
-            ? '稳定渠道 · 系统将请求管理员授权，APT 会安装此 DEB 及必要依赖。'
-            : 'Stable channel · The system will request administrator authorization to install this DEB and its required dependencies.'}
-        </p>
-        <button class="text-button" on:click={() => action('download_page')}
-          >{zh ? '在浏览器打开下载页' : 'Open download in browser'}</button
-        >
-      {/if}
-      <div class="update-actions">
-        {#if phase !== 'downloading'}<button
-            class="primary-button"
-            disabled={busy || !status?.target}
-            on:click={primaryAction}
-            ><Icon
-              name={phase === 'available'
-                ? 'download'
-                : phase === 'ready'
-                  ? 'rotate-ccw'
-                  : 'refresh-cw'}
-              size={17}
-            />{phase === 'ready'
-              ? status?.target === 'linux-x86_64-deb'
-                ? zh
-                  ? '保存并安装'
-                  : 'Save and install'
-                : zh
-                  ? '安装并重启'
-                  : 'Install and restart'
-              : phase === 'available'
-                ? zh
-                  ? '下载更新'
-                  : 'Download update'
-                : zh
-                  ? '检查更新'
-                  : 'Check for updates'}</button
-          >
-        {:else}<button class="secondary-button" on:click={() => action('cancel')}
-            >{zh ? '取消下载' : 'Cancel download'}</button
-          >{/if}
-        {#if status?.candidate && !busy}<button class="text-button" on:click={() => action('defer')}
-            >{zh ? '稍后' : 'Later'}</button
-          >{/if}
-      </div>
-    </div>
-    {#if status}<div class="update-card update-preferences">
-        <h4>{zh ? '自动更新设置' : 'Update preferences'}</h4>
-        <label class="update-preference"
-          ><span>{zh ? '自动检查更新' : 'Check automatically'}</span><input
-            type="checkbox"
-            role="switch"
-            checked={status.auto_check}
-            disabled={busy || preferencesPending}
-            on:change={(e) =>
-              preferences(e.currentTarget.checked, status?.download_policy ?? 'unmetered')}
-          /></label
-        >
-        <label class="update-preference"
-          ><span>{zh ? '自动下载' : 'Automatic downloads'}</span><select
-            value={status.download_policy}
-            disabled={busy || preferencesPending || !status.auto_check}
-            on:change={(e) => preferences(status?.auto_check ?? true, e.currentTarget.value)}
-            ><option value="notify">{zh ? '只提醒' : 'Notify only'}</option><option
-              value="unmetered">{zh ? '仅非计费网络' : 'Unmetered networks'}</option
-            ><option value="any">{zh ? '允许计费网络' : 'Any network'}</option></select
-          ></label
-        >
-      </div>{/if}
+    </details>
   {/if}
 </section>
 
 <style>
+  .updates-page > * {
+    min-width: 0;
+  }
   .update-locations {
     overflow-wrap: anywhere;
   }
   .updates-page {
     display: grid;
     gap: 16px;
-    padding-top: 8px;
-    max-width: 640px;
   }
   .update-overview {
     display: flex;
@@ -557,10 +530,8 @@
     color: var(--accent);
   }
   .update-card {
-    padding: 20px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface);
+    padding: 16px 0 0;
+    border-top: 1px solid var(--border);
   }
   h4 {
     font-size: 14px;
@@ -627,16 +598,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 20px;
+    gap: 8px;
+    flex-wrap: wrap;
     min-height: 52px;
     font-size: 13px;
   }
-  .update-preference + .update-preference {
+  .update-preference + [data-option='metered'] {
     border-top: 1px solid var(--border);
   }
   select {
-    max-width: 58%;
-    padding: 8px 28px 8px 10px;
+    max-width: 100%;
+    padding: 0 8px;
     color: var(--ink);
     background: var(--canvas);
     border: 1px solid var(--border);

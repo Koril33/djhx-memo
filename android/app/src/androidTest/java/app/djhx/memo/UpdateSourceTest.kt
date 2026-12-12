@@ -2,6 +2,7 @@ package app.djhx.memo
 
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,6 +38,38 @@ class UpdateSourceTest {
         var selected = checkNotNull(node(text))
         while (!selected.isClickable && selected.parent != null) selected = selected.parent
         assertTrue(selected.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    @Test
+    fun foregroundAndPreferenceChangesReuseOneServiceWithoutOpeningSettings() {
+        org.junit.Assume.assumeTrue(BuildConfig.DEBUG)
+        val updates = ApplicationProvider.getApplicationContext<MemoApplication>().updates
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitFor { updates.foreground && updates.status.has("instance_id") }
+            val instance = updates.status.getString("instance_id")
+            val auto = updates.status.getBoolean("auto_check")
+            val policy = updates.status.getString("download_policy")
+            fun setPolicy(check: Boolean, mode: String) {
+                scenario.onActivity { updates.preferences(check, mode) }
+                waitFor {
+                    !updates.preferencesPending && updates.status.optBoolean("auto_check") == check &&
+                        updates.status.optString("download_policy") == mode
+                }
+            }
+            try {
+                setPolicy(false, "any")
+                scenario.moveToState(Lifecycle.State.CREATED)
+                waitFor { !updates.foreground }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                scenario.recreate()
+                waitFor { updates.foreground }
+                assertEquals(instance, updates.status.getString("instance_id"))
+                setPolicy(true, policyForMode("auto", updates.status.getString("download_policy")))
+                assertEquals("unmetered", updates.status.optString("download_policy"))
+            } finally {
+                setPolicy(auto, policy)
+            }
+        }
     }
 
     @Test

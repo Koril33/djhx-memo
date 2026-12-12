@@ -1,7 +1,7 @@
 // Run only against an isolated debug WebView2 with remote debugging explicitly enabled.
 // No browser packages or privileged test commands are added to the shipped application.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 
 const endpoint = process.env.DJHX_WEBVIEW_TEST_URL ?? 'http://127.0.0.1:9224';
 assert.equal(new URL(endpoint).hostname, '127.0.0.1');
@@ -58,78 +58,115 @@ async function until(expression) {
   }
   throw new Error(`condition timed out: ${expression}`);
 }
-function click(label) {
-  return evaluate(`document.querySelector('[aria-label=${JSON.stringify(label)}]').click()`);
-}
-async function clickText(text) {
+async function setMode(mode, expected) {
+  await until(`!!document.querySelector('[data-option="policy"]:enabled')`);
+  await evaluate(`(()=>{
+    const selector=document.querySelector('[data-option="policy"]');
+    selector.value=${JSON.stringify(mode)};
+    selector.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
   await until(
-    `Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()===${JSON.stringify(text)} && !b.disabled && b.getClientRects().length)`,
-  );
-  return evaluate(
-    `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===${JSON.stringify(text)} && b.getClientRects().length).click()`,
+    `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse).then(s=>!s.operation_pending && (${expected}))`,
   );
 }
 let fixture;
 let priorPreferences;
 try {
-  await until(`!!document.querySelector('.cm-content')`);
+  await until(
+    `!!document.querySelector('.app-shell[aria-busy="false"] .rail-bottom .rail-button[aria-label]')`,
+  );
   const runtime = await evaluate(`window.__TAURI_INTERNALS__.invoke('runtime_info')`);
-  assert.equal(runtime.version, '0.1.5');
+  const expectedVersion = JSON.parse(
+    await readFile(new URL('../../config/release.json', import.meta.url), 'utf8'),
+  ).version;
+  assert.equal(runtime.version, expectedVersion);
+  assert.equal(runtime.linux, false);
   assert.equal(runtime.debug_http, true, 'use the isolated debug build');
   priorPreferences = await evaluate(
     `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse)`,
   );
-  assert.equal((await core({ action: 'state' })).profile.kind, 'local');
+  const current = await core({ action: 'state' });
+  assert.equal(current.profile.kind, 'local');
+  assert.equal(current.profiles.length, 1, 'use an isolated empty profile');
+  assert.equal((await core({ action: 'list', deleted: true })).length, 0);
+  const managed = priorPreferences.target === 'system-managed';
+  if (!managed) assert.equal(priorPreferences.target, 'windows-x86_64-nsis');
+  assert.ok(priorPreferences.service_id && Number.isSafeInteger(priorPreferences.revision));
   assert.equal((await core({ action: 'list' })).length, 0, 'use a fresh isolated identifier');
   fixture = await core({
     action: 'create',
     request_id: crypto.randomUUID(),
     content: 'Windows updater synthetic note 中文😀',
   });
-  if (!(await evaluate(`!!document.querySelector('.settings-tabs')`))) await click('账号与设置');
-  await clickText('软件更新');
-  await until(`!!document.querySelector('section[aria-label="软件更新"] input')`);
-  await evaluate(
-    `(()=>{const s=document.querySelector('section[aria-label="软件更新"] input');if(!s.checked)s.click();})()`,
-  );
-  await until(
-    `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse).then(s=>s.auto_check)`,
-  );
-  await evaluate(
-    `(()=>{const s=document.querySelector('section[aria-label="软件更新"] select');s.value='notify';s.dispatchEvent(new Event('change',{bubbles:true}));})()`,
-  );
-  await until(
-    `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse).then(s=>s.download_policy==='notify')`,
-  );
-  await evaluate(
-    `(()=>{const s=document.querySelector('section[aria-label="软件更新"] input');if(s.checked)s.click();})()`,
-  );
-  await until(
-    `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse).then(s=>!s.auto_check && s.download_policy==='notify')`,
-  );
-  await clickText('检查更新');
-
-  await until(
-    `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse).then(s=>s.phase!=='checking')`,
-  );
+  await evaluate(`document.querySelector('.rail-bottom .rail-button[aria-label]').click()`);
+  await until(`!!document.querySelector('.settings-dialog')`);
+  await evaluate(`(()=>{
+    const row=document.querySelector('[data-category="updates"]');
+    if(row.getClientRects().length) row.click();
+    else {
+      const selector=document.querySelector('.compact-settings[aria-label]');
+      selector.value='updates';
+      selector.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+  })()`);
+  await until(`!!document.querySelector('[data-page="updates"] .update-overview')`);
+  if (managed) {
+    await until(`!!document.querySelector('[data-channel="system-managed"]')`);
+    assert.equal(
+      await evaluate(
+        `!!document.querySelector('select[data-option="policy"], [data-action="install-update"], [data-action="check-update"], [data-action="restart-update"]')`,
+      ),
+      false,
+    );
+    assert.equal(
+      await evaluate(`document.querySelector('.update-identity').textContent.includes('Linux')`),
+      false,
+    );
+  } else {
+    await setMode('notify', "s.auto_check && s.download_policy==='notify'");
+    await setMode('manual', "!s.auto_check && s.download_policy==='notify'");
+    await until(
+      `!!document.querySelector('[data-page="updates"] [data-action="check-update"]:enabled')`,
+    );
+    // Never invoke a primary action by position. The ready action would run an installer.
+    await evaluate(`document.querySelector('[data-action="check-update"]:enabled').click()`);
+    await until(`!!document.querySelector('[data-action="check-update"]:enabled')`);
+    await until(
+      `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse).then(s=>!s.operation_pending && s.phase!=='checking')`,
+    );
+  }
   const state = await evaluate(
     `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'snapshot'}).then(JSON.parse)`,
   );
   assert.equal((await core({ action: 'get', id: fixture.id })).content, fixture.content);
-  assert.ok(['failed', 'up_to_date', 'available', 'ready'].includes(state.phase));
+  assert.equal(state.service_id, priorPreferences.service_id);
+  assert.ok(state.revision > priorPreferences.revision);
+  if (managed) {
+    assert.equal(state.target, 'system-managed');
+    assert.equal(state.operation_pending, false);
+    assert.equal(state.can_install, false);
+    assert.equal(state.can_download, false);
+    assert.equal(state.automatic_action, null);
+    assert.equal(state.auto_check, priorPreferences.auto_check);
+    assert.equal(state.download_policy, priorPreferences.download_policy);
+  } else {
+    assert.ok(['failed', 'up_to_date', 'available', 'ready'].includes(state.phase));
+  }
   assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), true);
   const image = await send('Page.captureScreenshot', { format: 'png' });
-  const folder = new URL('../../.local/updater015/', import.meta.url);
+  const folder = new URL('../../.local/update-smoke/', import.meta.url);
   await mkdir(folder, { recursive: true });
   await writeFile(new URL('windows-updates.png', folder), Buffer.from(image.data, 'base64'));
   console.log(
-    'PASS isolated WebView2: update settings, persisted preferences, manual check and local note preservation; result ' +
+    (managed
+      ? 'PASS isolated WebView2: externally managed channel, no automatic check or install, local note preserved. '
+      : 'PASS isolated WebView2: update settings, persisted preferences, manual check and local note preservation. ') +
       state.phase +
       '/' +
       state.error,
   );
 } finally {
-  if (priorPreferences)
+  if (priorPreferences?.target === 'windows-x86_64-nsis' && fixture)
     await evaluate(
       `window.__TAURI_INTERNALS__.invoke('update_invoke',{action:'preferences',autoCheck:${priorPreferences.auto_check},downloadPolicy:${JSON.stringify(priorPreferences.download_policy)}})`,
     );

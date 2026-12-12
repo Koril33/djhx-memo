@@ -111,7 +111,7 @@ internal fun UpdateSourcePreference(updates: AppUpdates, working: Boolean) {
         )
         Text(
             stringResource(
-                if (state.optBoolean("package_verified")) {
+                if (updates.ready != null) {
                     R.string.update_package_verified
                 } else {
                     R.string.update_package_unverified

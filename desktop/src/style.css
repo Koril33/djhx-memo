@@ -1,4 +1,5 @@
 @import './notebook-theme.css';
+@import './settings.css';
 
 :root {
   font-family:
@@ -868,13 +869,6 @@ svg {
   box-shadow: 0 16px 64px var(--shadow);
   max-width: 100%;
 }
-.settings-dialog {
-  width: 680px;
-  max-height: calc(100vh - 48px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
 .dialog-header {
   flex-shrink: 0;
   display: flex;
@@ -892,44 +886,6 @@ svg {
 .settings-close {
   width: 36px;
   height: 36px;
-}
-.settings-tabs {
-  flex-shrink: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--border);
-}
-.settings-tabs button {
-  color: var(--muted);
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
-  padding: 12px 0;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.settings-tabs button.chosen {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
-.dialog-content {
-  overflow-y: auto;
-  /* Long tabs scroll inside a bounded viewport instead of growing the dialog. */
-  height: min(66.666vh, calc(100vh - 220px));
-  flex: 0 1 auto;
-  min-height: 0;
-  scrollbar-gutter: stable;
-  padding: 24px;
-}
-.field.help-field:has(input[type='checkbox']) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px;
-  align-items: start;
-}
-.help-field input[type='checkbox'] {
-  margin-top: 8px;
 }
 .dialog-content h3 {
   margin: 0 0 16px;

@@ -312,7 +312,73 @@ pub(super) fn restore_ready(service: &UpdateService, prepared: &serde_json::Valu
     }
 }
 
-pub(super) fn install(app: &tauri::AppHandle, prepared: &serde_json::Value) -> Result<(), String> {
+// Only the fixed, root-owned binary is started. An inherited private socket
+// ties its wait to this process even if a PID is recycled. The parent's endpoint
+// is retained until OS process teardown; no GUI is ever started as root.
+fn relaunch(id: uuid::Uuid) -> io::Result<()> {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    let (mut parent, child) = UnixStream::pair()?;
+    parent.write_all(id.as_bytes())?;
+    let mut command = Command::new(PROGRAM);
+    command
+        .arg(format!("--memo-update={id}"))
+        .stdin(Stdio::from(OwnedFd::from(child)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in [
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "GTK_MODULES",
+        "GTK_PATH",
+        "GIO_EXTRA_MODULES",
+    ] {
+        command.env_remove(key);
+    }
+    parent.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    let mut child = command.spawn()?;
+    // Prove that the new executable understood the handoff before exiting the
+    // only usable UI. A failed spawn or incompatible child takes the manual path.
+    let mut ack = [0; 1];
+    if parent.read_exact(&mut ack).is_err() || ack != [1] {
+        let _ = parent.shutdown(std::net::Shutdown::Both);
+        let _ = child.try_wait();
+        return Err(io::Error::other("UPDATE_LINUX_HANDOFF"));
+    }
+    parent.write_all(&[2])?;
+    // This endpoint must outlive all Tauri-managed single-instance and storage locks.
+    std::mem::forget(parent);
+    Ok(())
+}
+
+pub(crate) fn wait_for_exit(id: uuid::Uuid) -> bool {
+    use std::os::{fd::AsFd, unix::net::UnixStream};
+    let Ok(fd) = io::stdin().as_fd().try_clone_to_owned() else {
+        return false;
+    };
+    wait_for_parent(UnixStream::from(fd), id)
+}
+
+fn wait_for_parent(mut parent: std::os::unix::net::UnixStream, id: uuid::Uuid) -> bool {
+    if parent
+        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .is_err()
+    {
+        return false;
+    }
+    let mut bytes = [0; 16];
+    parent.read_exact(&mut bytes).is_ok()
+        && &bytes == id.as_bytes()
+        && parent.write_all(&[1]).is_ok()
+        && parent.read_exact(&mut bytes[..1]).is_ok()
+        && bytes[0] == 2
+        && matches!(parent.read(&mut [0]), Ok(0))
+}
+
+pub(super) fn install(
+    app: &tauri::AppHandle,
+    prepared: &serde_json::Value,
+    id: uuid::Uuid,
+) -> Result<(), String> {
     let release: Release =
         serde_json::from_value(prepared["release"].clone()).map_err(|_| "UPDATE_PACKAGE")?;
     let cached = Path::new(prepared["path"].as_str().ok_or("UPDATE_PACKAGE")?);
@@ -321,7 +387,7 @@ pub(super) fn install(app: &tauri::AppHandle, prepared: &serde_json::Value) -> R
     let paths = app.state::<crate::storage::BootstrapPaths>();
     let receipt = receipt_path(&paths.0);
     let attempt = Attempt {
-        id: uuid::Uuid::new_v4(),
+        id,
         previous: OLD.into(),
         target: release.version.clone(),
         sha256: release.sha256.clone(),
@@ -349,6 +415,18 @@ pub(super) fn install(app: &tauri::AppHandle, prepared: &serde_json::Value) -> R
             // Another user may already have installed it. Only allow editing on the intact old version.
             result.and(Err("UPDATE_LINUX_APT".into()))
         }
+        Outcome::Installed
+            if result.is_ok()
+                && protected_file(PROGRAM)
+                && package_owns(PROGRAM)
+                && protected_file(HELPER)
+                && package_owns(HELPER)
+                && classify(&attempt) == Outcome::Installed
+                && relaunch(attempt.id).is_ok() =>
+        {
+            app.exit(0);
+            Ok(())
+        }
         outcome => {
             stop(app, outcome == Outcome::Installed);
             Ok(())
@@ -359,6 +437,31 @@ pub(super) fn install(app: &tauri::AppHandle, prepared: &serde_json::Value) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn handoff_requires_matching_token_commit_and_eof() {
+        use std::os::unix::net::UnixStream;
+        for (matches, commit) in [(false, false), (true, false), (true, true)] {
+            let id = uuid::Uuid::new_v4();
+            let (mut parent, child) = UnixStream::pair().unwrap();
+            parent
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let sent = if matches { id } else { uuid::Uuid::new_v4() };
+            parent.write_all(sent.as_bytes()).unwrap();
+            let worker = std::thread::spawn(move || wait_for_parent(child, id));
+            let mut ack = [0];
+            if matches {
+                parent.read_exact(&mut ack).unwrap();
+                assert_eq!(ack, [1]);
+                if commit {
+                    parent.write_all(&[2]).unwrap();
+                }
+                assert!(!worker.is_finished());
+            }
+            drop(parent);
+            assert_eq!(worker.join().unwrap(), matches && commit);
+        }
+    }
     #[test]
     fn recovery_needs_idle_transaction_and_configured_version() {
         let a = Attempt {

@@ -29,6 +29,7 @@
 | 同目录 `locations.json` | Locations / locations | 生效根、活动 dataset、完整数据集位置登记、revision 与 last_operation_id；定位唯一提交权威，Android 仅允许私有内部根 |
 | 诊断查询的 datasets 投影（不单独落盘） | Datasets / datasets | 从 locations 派生的只读登记；不能作为另一定位权威 |
 | 同目录 `replay-anchor.json` | ReplayAnchor / replay_anchor | 固定最高 sequence/digest 与初始化状态，不随状态根覆盖移动 |
+| 固定 bootstrap 的 desktop-update-attempt.json、update-return.json | 桌面单次安装与可选导航凭据 | 各 ≤4 KiB，格式 1，原子写、拒绝链接与未知字段，排除于迁移、同步和备份。尝试绑定应用、上下文、目标版本、SHA-256 与 UUID。导航附数据集、空间、笔记 ID 和创建时间，15 分钟过期。旧版重开、手动启动、失配、撤销均放弃导航。两个文件不授予安装、账号或文件访问权限，Linux 的 dpkg 恢复仍独立生效 |
 | 普通状态根 `device-state.json` | DeviceState / device_state | 按数据集隔离的选择、设备绑定和系统凭据引用 |
 | 普通状态根 `update-state.json` | UpdateState / update_state | 普通检查/延后/尝试状态及安装会话恢复，不能覆盖固定安全锚 |
 | 普通状态根 `backup-jobs.json`、`backup-ledger.json` | BackupJobs、BackupLedger | 本机任务、授权/秘密引用、成功输出身份及轮换范围 |

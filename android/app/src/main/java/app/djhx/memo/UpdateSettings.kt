@@ -13,27 +13,57 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+/** A foreground-only action. A completed transfer never opens the system installer on its own. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun UpdateNotice(model: MemoModel, settings: () -> Unit) {
+    val updates = (LocalContext.current.applicationContext as MemoApplication).updates
+    if (!updates.foreground) return
+    val focus = LocalFocusManager.current
+    val target = updates.ready
+    val state = updates.status
+    val version = state.optJSONObject("candidate")?.nullableString("version")
+    val pending = updates.installing || updates.recoveryRequired
+    val actionable = !updates.operationPending && !updates.preferencesPending &&
+        version != null && version != state.nullableString("deferred") &&
+        (target != null || state.optString("phase") == "available")
+    if (!pending && !actionable && updates.installError == null) return
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+        if (pending || updates.installError != null) {
+            TextButton(onClick = settings) { Text(stringResource(R.string.update_title)) }
+        } else {
+            TextButton(onClick = settings) {
+                Text(stringResource(R.string.update_candidate_version, version.orEmpty()))
+            }
+            if (target != null) {
+                FilledTonalButton(onClick = {
+                    focus.clearFocus()
+                    updates.startInstall(model, false, target)
+                }, enabled = !model.busy) { Text(stringResource(R.string.update_install)) }
+            }
+        }
+    }
+}
 
 /** Overview, release action and device preferences have distinct visual groups. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateSettings(model: MemoModel) {
     val updates = (LocalContext.current.applicationContext as MemoApplication).updates
-    LaunchedEffect(updates) {
-        while (true) {
-            updates.refresh()
-            delay(1000)
-        }
-    }
     val state = updates.status
     val candidate = state.optJSONObject("candidate")
-    val phase = state.optString("phase")
+    val phase = when {
+        state.optString("phase") == "ready" && updates.platformFailure != null -> "failed"
+        state.optString("phase") == "ready" && updates.ready == null -> "verifying"
+        else -> state.optString("phase")
+    }
     val working = updates.operationPending || updates.installing || updates.preferencesPending || updates.recoveryRequired ||
-        phase in setOf("checking", "downloading", "preparing")
-    val error = updates.installError ?: state.nullableString("error")?.takeUnless { it == "UPDATE_CANCELED" }
+        phase in setOf("checking", "downloading", "preparing", "verifying")
+    val nativeError = state.nullableString("error")?.takeUnless { it == "UPDATE_CANCELED" }
+    val error = updates.installError ?: updates.platformFailure ?: nativeError
     val information = error in setOf("UPDATE_INSTALL_CANCELED", "UPDATE_INSTALL_WAIT_CANCELED", "UPDATE_INSTALL_UNKNOWN")
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -53,34 +83,7 @@ fun UpdateSettings(model: MemoModel) {
         }
         UpdateSourcePreference(updates, working)
         VerifiedUpdateExport(updates, model, !working)
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = if (phase == "up_to_date") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-        ) {
-            Text(
-                stringResource(
-                    when {
-                        updates.recoveryRequired -> R.string.update_recovery_state
-                        updates.waitingForSystemInstaller -> R.string.update_external_wait
-                        error == "UPDATE_INSTALL_CANCELED" -> R.string.update_install_cancelled_state
-                        error == "UPDATE_INSTALL_WAIT_CANCELED" -> R.string.update_wait_cancelled_state
-                        else -> updatePhase(phase)
-                    }
-                ),
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelMedium
-            )
-        }
-        if (state.optLong("last_checked") > 0) {
-            Text(
-                stringResource(
-                    R.string.update_last_check,
-                    formattedTime(java.time.Instant.ofEpochSecond(state.optLong("last_checked")).toString())
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        UpdateStatus(updates, error, phase)
         UpdateCard {
             if (candidate != null) {
                 Text(
@@ -110,25 +113,53 @@ fun UpdateSettings(model: MemoModel) {
                 )
             }
             if (error != null) UpdateFailureNotice(error, information)
-            UpdateActions(model, updates, phase, working, candidate != null)
-        }
-        UpdateCard {
-            Text(stringResource(R.string.update_preferences), style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.update_auto),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Switch(
-                    checked = state.optBoolean("auto_check", true),
-                    enabled = !working && !updates.preferencesPending,
-                    onCheckedChange = { updates.preferences(it, state.optString("download_policy", "unmetered")) }
-                )
+            if (state.optString("target") == "android-universal-apk" || updates.canCancelInstallation) {
+                UpdateActions(model, updates, phase, working, candidate != null)
+            } else {
+                Text(stringResource(R.string.update_not_managed))
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            DownloadPreference(updates, !working && !updates.preferencesPending && state.optBoolean("auto_check", true))
         }
+        if (state.optString("target") == "android-universal-apk") {
+            UpdateCard {
+                Text(stringResource(R.string.update_preferences), style = MaterialTheme.typography.titleSmall)
+                val enabled = !updates.installing && !updates.preferencesPending && !updates.recoveryRequired
+                DownloadPreference(updates, enabled)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateStatus(updates: AppUpdates, error: String?, phase: String) {
+    val state = updates.status
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = if (phase == "up_to_date") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Text(
+            stringResource(
+                when {
+                    updates.recoveryRequired -> R.string.update_recovery_state
+                    updates.waitingForSystemInstaller -> R.string.update_external_wait
+                    error == "UPDATE_INSTALL_CANCELED" -> R.string.update_install_cancelled_state
+                    error == "UPDATE_INSTALL_WAIT_CANCELED" -> R.string.update_wait_cancelled_state
+                    state.optBoolean("cache_pending") -> R.string.update_pending_check
+                    else -> updatePhase(phase)
+                }
+            ),
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+    if (state.optLong("last_checked") > 0) {
+        Text(
+            stringResource(
+                R.string.update_last_check,
+                formattedTime(java.time.Instant.ofEpochSecond(state.optLong("last_checked")).toString())
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -141,6 +172,8 @@ private fun UpdateActions(
     working: Boolean,
     hasCandidate: Boolean
 ) {
+    val approved = updates.ready
+    val canDownload = updates.status.optBoolean("can_download")
     val focus = LocalFocusManager.current
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -152,15 +185,15 @@ private fun UpdateActions(
             ) { Text(stringResource(R.string.cancel)) }
         } else {
             Button(onClick = {
-                when (phase) {
-                    "ready" -> {
+                when {
+                    phase == "ready" -> {
                         focus.clearFocus()
-                        updates.install(model)
+                        updates.startInstall(model, false, approved)
                     }
-                    "available" -> updates.action("download")
+                    canDownload -> updates.action("download")
                     else -> updates.action("check")
                 }
-            }, enabled = !working && !model.busy) {
+            }, enabled = !model.busy && (!working || phase == "checking" && !updates.installing && !updates.preferencesPending)) {
                 if (working) {
                     CircularProgressIndicator(
                         Modifier.size(16.dp),
@@ -170,41 +203,51 @@ private fun UpdateActions(
                 }
                 Text(
                     stringResource(
-                        when (phase) { "ready" -> R.string.update_install
-                            "available" -> R.string.update_download
-                            else -> R.string.update_check }
+                        when {
+                            phase == "ready" -> R.string.update_install
+                            canDownload -> R.string.update_download
+                            else -> R.string.update_check
+                        }
                     )
                 )
             }
         }
         if (hasCandidate && !working) {
-            if (phase == "ready" || updates.installError?.startsWith("UPDATE_INSTALL") == true) {
+            if (canDownload || phase == "ready") {
+                TextButton(onClick = { updates.action("check") }) { Text(stringResource(R.string.update_check)) }
+            }
+            if (phase == "ready") {
                 OutlinedButton(onClick = {
                     focus.clearFocus()
-                    updates.installWithSystemInstaller(model)
+                    updates.startInstall(model, true, approved)
                 }, enabled = !model.busy) { Text(stringResource(R.string.update_system_install)) }
             }
-            TextButton(
-                onClick = { updates.action("defer") }
-            ) { Text(stringResource(R.string.update_later)) }
-        }
-        if (updates.needsConfirmation) {
-            Button(
-                onClick = updates::continueInstallation
-            ) { Text(stringResource(R.string.update_continue)) }
-        }
-        if (updates.canCancelInstallation) {
-            TextButton(
-                onClick = updates::cancelInstallation
-            ) {
-                Text(
-                    stringResource(
-                        when { updates.recoveryRequired -> R.string.update_retry_recovery
-                            updates.waitingForSystemInstaller -> R.string.update_cancel_wait
-                            else -> R.string.cancel }
-                    )
-                )
+            if (phase == "available" || phase == "ready") {
+                TextButton(onClick = { updates.action("defer") }) { Text(stringResource(R.string.update_later)) }
             }
+        }
+        PendingInstallationActions(updates)
+    }
+}
+
+@Composable
+private fun PendingInstallationActions(updates: AppUpdates) {
+    if (updates.needsConfirmation) {
+        Button(
+            onClick = updates::continueInstallation
+        ) { Text(stringResource(R.string.update_continue)) }
+    }
+    if (updates.canCancelInstallation) {
+        TextButton(
+            onClick = updates::cancelInstallation
+        ) {
+            Text(
+                stringResource(
+                    when { updates.recoveryRequired -> R.string.update_retry_recovery
+                        updates.waitingForSystemInstaller -> R.string.update_cancel_wait
+                        else -> R.string.cancel }
+                )
+            )
         }
     }
 }
@@ -238,21 +281,23 @@ internal fun UpdateCard(content: @Composable ColumnScope.() -> Unit) {
 private fun DownloadPreference(updates: AppUpdates, enabled: Boolean) {
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
-    val policy = updates.status.optString("download_policy", "unmetered")
+    val state = updates.status
+    val policy = state.optString("download_policy", "unmetered")
+    val mode = when {
+        !state.optBoolean("auto_check", true) -> "manual"
+        policy == "notify" -> "notify"
+        else -> "auto"
+    }
     val choices = listOf(
+        "auto" to R.string.automatic_downloads,
         "notify" to R.string.update_notify,
-        "unmetered" to R.string.update_unmetered_short,
-        "any" to R.string.update_any
+        "manual" to R.string.update_manual
     )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(R.string.automatic_downloads),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium
-        )
+        Text(stringResource(R.string.update_auto), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Box {
             TextButton(onClick = { expanded = true }, enabled = enabled) {
-                Text(stringResource(choices.firstOrNull { it.first == policy }?.second ?: R.string.update_notify))
+                Text(stringResource(choices.first { it.first == mode }.second))
                 Spacer(Modifier.width(4.dp))
                 MemoIcon(R.drawable.ic_ui_chevron_down)
             }
@@ -260,17 +305,45 @@ private fun DownloadPreference(updates: AppUpdates, enabled: Boolean) {
                 choices.forEach { (value, text) ->
                     DropdownMenuItem(enabled = enabled, text = { Text(stringResource(text)) }, onClick = {
                         expanded = false
-                        updates.preferences(updates.status.optBoolean("auto_check", true), value)
-                    }, trailingIcon = { if (policy == value) MemoIcon(R.drawable.ic_ui_check) })
+                        if (value != mode) updates.preferences(value != "manual", policyForMode(value, policy))
+                    }, trailingIcon = { if (mode == value) MemoIcon(R.drawable.ic_ui_check) })
                 }
             }
         }
     }
+    if (mode == "auto") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.update_any), Modifier.weight(1f))
+            Switch(
+                checked = policy == "any",
+                enabled = enabled,
+                onCheckedChange = { updates.preferences(true, if (it) "any" else "unmetered") }
+            )
+        }
+        Text(
+            stringResource(if (policy == "any") R.string.update_metered_warning else R.string.update_unmetered),
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+    val network = when (state.optString("network")) {
+        "unmetered" -> R.string.update_unmetered_short
+        "metered" -> R.string.update_network_metered
+        "offline" -> R.string.update_network_offline
+        else -> R.string.update_network_unknown
+    }
+    Text(stringResource(network), style = MaterialTheme.typography.bodySmall)
+    if (updates.preferencesPending) Text(stringResource(R.string.update_saving))
+}
+
+internal fun policyForMode(mode: String, existing: String): String = when (mode) {
+    "manual" -> existing
+    "notify" -> "notify"
+    else -> "unmetered"
 }
 
 private fun mib(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1048576.0)
 private fun updatePhase(phase: String): Int = when (phase) {
-    "checking" -> R.string.update_checking
+    "checking", "verifying" -> R.string.update_checking
     "available" -> R.string.update_available
     "downloading" -> R.string.update_downloading
     "ready" -> R.string.update_ready
@@ -296,6 +369,8 @@ internal fun updateError(code: String): Int = when (code) {
     "UPDATE_INSTALL_TIMEOUT" -> R.string.update_install_timeout
     "UPDATE_INSTALL_BACKGROUND" -> R.string.update_install_background
     "UPDATE_INSTALL_UNAVAILABLE" -> R.string.update_install_unavailable
+    "UPDATE_BUSY" -> R.string.preferences_busy
+    "UPDATE_CHANGED" -> R.string.update_changed
     "UPDATE_NETWORK" -> R.string.update_network
     "UPDATE_SIGNATURE", "UPDATE_PACKAGE", "UPDATE_CATALOG", "UPDATE_REPLAY" -> R.string.update_invalid
     "UPDATE_EXPIRED" -> R.string.update_expired
@@ -324,7 +399,7 @@ private fun VerifiedUpdateExport(updates: AppUpdates, model: MemoModel, enabled:
             }
         }
     }
-    if (!updates.status.optBoolean("package_verified")) return
+    if (updates.ready == null) return
     TextButton(onClick = { exportPackage.launch("djhx-memo-update.apk") }, enabled = enabled) {
         Text(stringResource(R.string.update_package_export))
     }

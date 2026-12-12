@@ -574,6 +574,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                     }
                 }
                 AttentionBanner(model, onSettings = openSettings)
+                UpdateNotice(model) { openSettings("updates") }
                 val syncState = model.state.optJSONObject("sync")?.optString("state")
                 val showOffline = when (syncState) {
                     "offline" -> true
@@ -648,7 +649,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         )
                         MarkdownPreview(
                             model.content,
-                            editable = !readOnly && !model.busy,
+                            editable = !readOnly && !model.busy && !model.updateLocked,
                             codeHighlights = codeHighlights,
                             modifier = Modifier.fillMaxSize(),
                             images = images,

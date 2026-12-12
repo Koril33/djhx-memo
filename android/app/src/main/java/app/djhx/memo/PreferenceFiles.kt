@@ -12,12 +12,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import uniffi.djhx_memo_core.CoreException
 import java.io.IOException
 import kotlin.coroutines.resume
 
 internal val LocalPreferenceFiles = staticCompositionLocalOf<PreferenceFiles?> { null }
 private const val MAX_PREFERENCES = 64 * 1024
+
+/** Called only after native validation. Keep the warning bound to the bytes the user confirms. */
+internal fun MainActivity.downloadWarning(document: ByteArray?): String {
+    if (document == null) return ""
+    val updates = JSONObject(document.decodeToString()).optJSONObject("updates")
+    return if (updates?.optBoolean("auto_check") == true && updates.optString("download_policy") == "any") {
+        "\n\n" + getString(R.string.update_import_warning)
+    } else {
+        ""
+    }
+}
 
 /** The activity owns the pickers; their results do not depend on the selected settings tab. */
 internal class PreferenceFiles(
@@ -64,6 +76,12 @@ internal class PreferenceFiles(
     private fun perform(action: suspend () -> Unit) {
         busy = true
         activity.lifecycleScope.launch {
+            val app = activity.application as MemoApplication
+            if (app.updates.installing || !app.updateExclusion.enterStorage()) {
+                busy = false
+                show(R.string.preferences_busy)
+                return@launch
+            }
             try {
                 action()
             } catch (_: IOException) {
@@ -80,6 +98,7 @@ internal class PreferenceFiles(
                     }
                 )
             } finally {
+                app.updateExclusion.leaveStorage()
                 busy = false
             }
         }
@@ -89,12 +108,12 @@ internal class PreferenceFiles(
         val bytes = withContext(Dispatchers.IO) {
             readDocument(uri).also { activity.presentation.validateDocument(it) }
         }
-        if (confirmImport()) importSnapshot(bytes)
+        if (confirmImport(bytes)) importSnapshot(bytes)
     }
 
-    private suspend fun confirmImport(): Boolean = suspendCancellableCoroutine { continuation ->
+    private suspend fun confirmImport(bytes: ByteArray): Boolean = suspendCancellableCoroutine { continuation ->
         val dialog = AlertDialog.Builder(activity)
-            .setMessage(R.string.preferences_confirm_import)
+            .setMessage(activity.getString(R.string.preferences_confirm_import) + activity.downloadWarning(bytes))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 if (continuation.isActive) continuation.resume(true)
@@ -111,7 +130,7 @@ internal class PreferenceFiles(
         val updates = (activity.application as MemoApplication).updates
         val display = withContext(Dispatchers.IO) { updates.importPreferences(bytes) }
         activity.presentation.applyImported(display)
-        updates.refresh()
+        updates.preferencesImported()
         show(R.string.preferences_imported)
     }
 
