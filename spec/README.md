@@ -7,7 +7,7 @@
 - [平台与离线笔记](product-v1.md) · [桌面窗口与文档切换](client/desktop-session.md) · [设置和设备状态](client/native-settings.md)
 - [Markdown 编辑与预览](client/editor.md) · [搜索](client/search.md) · [列表、导入与导出](client/list-actions.md) · [回收站与彻底删除](permanent-deletion.md)
 - [图片引用与导出](attachments.md) · [粘贴、预览与容量](client/image-input.md) · [公开只读分享](share.md)
-- [浏览器账号客户端](web-client.md)
+- [浏览器账号客户端](web-client.md) · [mxm 命令行客户端](cli-client.md)
 
 ## 数据怎样保存与同步
 

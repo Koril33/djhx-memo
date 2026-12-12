@@ -107,6 +107,33 @@
   let doc: Document | null = null;
   let docKey = 0;
   let editor: NotebookEditor;
+  type Position = NonNullable<ReturnType<NotebookEditor['capturePosition']>>;
+  const positions = new Map<string, { rev: string; position: Position }>();
+
+  function rememberPosition(position = editor?.capturePosition()): void {
+    if (!position || !doc || doc.rev === '0' || doc.note?.deleted || needsRecovery ||
+        doc.content !== doc.confirmed) return;
+    positions.delete(doc.id);
+    positions.set(doc.id, { rev: doc.rev, position });
+    if (positions.size > 3) positions.delete(positions.keys().next().value!);
+  }
+
+  function savedPosition(target: Document): Position | undefined {
+    const saved = positions.get(target.id);
+    if (!needsRecovery && !query.trim() && !target.note?.deleted &&
+        target.content === target.confirmed && saved?.rev === target.rev) return saved.position;
+  }
+
+  async function returnToList(): Promise<void> {
+    const target = doc;
+    const content = target?.content;
+    const id = target?.id;
+    const position = editor?.capturePosition();
+    mobileEditor = false;
+    if (await flush() && target === doc && doc?.id === id && doc?.content === content && position)
+      rememberPosition(position);
+  }
+
   let composing = false;
   let saving = false;
   let saveError = '';
@@ -266,6 +293,7 @@
 
   function endSession(message = ''): void {
     if (profile) username = profile.username;
+    positions.clear();
     profile = null;
     clearTimeout(eventRetry);
     eventStream?.abort();
@@ -546,11 +574,35 @@
   function search(): void {
     clearTimeout(searchTimer);
     selected = new Set();
+    pageAbort?.abort();
+    notes = [];
+    nextCursor = null;
+    listBusy = true;
     searchTimer = setTimeout(() => void refreshList(), 170);
   }
 
+  function navigateResults(event: KeyboardEvent, index = -1): void {
+    if (event.isComposing || event.keyCode === 229 || multi || !query.trim() || !notes.length)
+      return;
+    if (index === -1 && event.key === 'Enter') {
+      event.preventDefault();
+      void openNote(notes[0]);
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0) searchInput?.focus();
+    else
+      resultList
+        ?.querySelectorAll<HTMLButtonElement>('.note-row')
+        [Math.min(next, notes.length - 1)]?.focus();
+  }
+
+  let resultList: HTMLUListElement;
   async function changeSection(next: typeof section): Promise<void> {
     if (section === next || !(await flush())) return;
+    rememberPosition();
     section = next;
     doc = null;
     mobileEditor = false;
@@ -568,6 +620,7 @@
     const active = profile;
     if (!active || !(await flush()) || profile !== active) return;
     noteAbort?.abort();
+    rememberPosition();
     const controller = new AbortController();
     noteAbort = controller;
     noteOpening = true;
@@ -586,10 +639,10 @@
         content: next.content,
         confirmed: next.content,
       };
-      if (query.trim() && !next.deleted) {
-        await tick();
-        await editor?.findTerm(query.trim());
-      }
+      noteOpening = false;
+      await tick();
+      if (profile !== active || controller.signal.aborted || doc?.id !== next.id) return;
+      if (query.trim() && !next.deleted) await editor?.findTerm(query.trim());
     } catch (error) {
       if (!controller.signal.aborted && profile === active) actionError = handleError(error);
     } finally {
@@ -599,6 +652,7 @@
 
   async function newNote(content = '', recovery?: Document['recovery']): Promise<void> {
     if (!profile || !(await flush())) return;
+    rememberPosition();
     noteAbort?.abort();
     noteOpening = false;
     actionError = '';
@@ -621,6 +675,7 @@
 
   async function closeNote(): Promise<void> {
     if (!(await flush())) return;
+    rememberPosition();
     noteAbort?.abort();
     doc = null;
     noteOpening = false;
@@ -914,6 +969,8 @@
       id: current.id,
       rev: current.rev,
       title: titleFrom(current.content),
+      title_segments: [],
+      hit_count: 0,
       snippet: '',
       segments: [],
       deleted: current.note?.deleted ?? row?.deleted ?? false,
@@ -1532,6 +1589,7 @@
               bind:this={searchInput}
               bind:value={query}
               on:input={search}
+              on:keydown={(event) => navigateResults(event)}
               data-testid="search-notes"
               type="search"
               aria-label={t('searchNotes')}
@@ -1643,8 +1701,8 @@
               <i></i><i></i><i></i>
             </div>
           {:else}
-            <ul class="note-list">
-              {#each notes as note (note.id)}
+            <ul class="note-list" bind:this={resultList}>
+              {#each notes as note, index (note.id)}
                 <li class:row-active={doc?.id === note.id}>
                   {#if multi}<input
                       class="row-select"
@@ -1656,17 +1714,24 @@
                   <button
                     class="note-row"
                     data-testid="note-row"
+                    on:keydown={(event) => navigateResults(event, index)}
                     type="button"
                     aria-current={doc?.id === note.id ? 'true' : undefined}
                     on:click={() => (multi ? toggleSelected(note) : void openNote(note))}
                   >
-                    <span class="note-row-title">{note.title || t('emptyNoteTitle')}</span>
+                    <span class="note-row-title"
+                      >{#if query.trim() && note.title_segments?.length}{#each note.title_segments as segment}{#if segment.hit}<mark
+                              >{segment.text}</mark
+                            >{:else}{segment.text}{/if}{/each}{:else}{note.title ||
+                          t('emptyNoteTitle')}{/if}</span
+                    >
                     {#if note.segments?.length}<span class="note-excerpt"
                         >{#each note.segments as segment}{#if segment.hit}<mark>{segment.text}</mark
                             >{:else}{segment.text}{/if}{/each}</span
                       >{:else if note.snippet}<span class="note-excerpt">{note.snippet}</span>{/if}
                     <span class="row-meta"
-                      >{time(note.updated_at)}
+                      >{#if query.trim()}<span>{t('matches', { count: note.hit_count })}</span>{/if}
+                      {time(note.updated_at)}
                       {#if note.conflict}<span
                           class="conflict-label"
                           title={conflictTitle(note.conflict)}>{t('conflictCopy')}</span
@@ -1708,10 +1773,7 @@
               data-testid="back-to-list"
               type="button"
               aria-label={t('noteList')}
-              on:click={() => {
-                mobileEditor = false;
-                void flush();
-              }}><Icon name="arrow-left" /></button
+              on:click={() => void returnToList()}><Icon name="arrow-left" /></button
             >
             <div class="document-caption">
               <h2>{currentTitle}</h2>
@@ -1807,6 +1869,7 @@
           {/if}
           {#key doc.key}
             <NotebookEditor
+              initialPosition={savedPosition(doc)}
               bind:this={editor}
               value={doc.content}
               title={currentTitle}

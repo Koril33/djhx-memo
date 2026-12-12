@@ -4,7 +4,7 @@
 
 本文是生产自动化的实现契约。环境可行性见[前期记录](../docs/research/release-automation-feasibility.md)，日常命令与设施见[生产发行操作](../docs/production-release.md)。实施测试、实际安装和首次正式发行分别记录，不以沙箱通过替代正式Release、生产切换或真实客户端覆盖升级验收。
 
-目标：维护者完成源码审阅合并后，用一次明确的发行操作完成四端客户端、core、Go 服务端的构建、签名、正式 Release、Go/Web 部署和官网下载推广；日常不再手动公开 draft、设置部署环境变量或输入 sudo 密码。沿用[统一发行版本](release-versioning.md)，协议、API、本机/服务端 schema 和更新目录序号仍独立。
+目标：维护者完成源码审阅合并后，用一次明确的发行操作完成桌面、Android、Web、mxm、core 和 Go 服务端的发行检查、制品签名、正式 Release、Go/Web 部署和官网下载推广；日常不再手动公开 draft、设置部署环境变量或输入 sudo 密码。沿用[统一发行版本](release-versioning.md)，协议、API、本机/服务端 schema 和更新目录序号仍独立。
 
 不因推送普通开发分支、PR 或 main 而部署生产；不移动既有 tag，不覆盖不同摘要的既有制品，不自动恢复旧数据库，不修改 Android 原证书、更新信任根或账号功能范围。每次发行的产品源码仍使用一个固定提交；恢复可以使用已审阅main中的较新部署编排，必须分别记录automation commit和原产品commit，不能把main产品内容混入旧发行。
 
@@ -20,6 +20,18 @@
 
 日常入口为 `python scripts/release.py publish`、`status`、`resume`，用法见[操作文档](../docs/production-release.md)。
 
+### 0.3.3 起的发行附件与中断恢复
+
+- 签发 CLI 前，两端分别运行 CLI 回归。对同一产品提交和原始 Actions run，首次成功准备的整套草稿附件只冻结一次。两个平台归档、独立制品签名、`mxm-current.json`、`install.sh`、`install.ps1` 和 `SHA256SUMS` 在恢复时沿用冻结字节。发布页的校验清单覆盖安装脚本和目录。
+- CLI 目录使用同一 `release.yml` 的递增运行编号，每次签发的序号为 `GITHUB_RUN_NUMBER × 65536 + GITHUB_RUN_ATTEMPT`。运行编号取 1 到 2⁴⁸−1，尝试编号取 1 到 65535，超出任一范围即停止签发。若签发后、冻结前中断，原 run 在查明确无冻结制品且无草稿后，使用下次尝试的更高序号重新签发。冻结成功后即按原制品 ID 恢复，任何重跑都沿用首次冻结的目录。替换或重置该工作流前须保留历史序号高水位，计入冻结前中断的尝试。新工作流首次签发的序号必须严格高于该值。[GitHub Actions 变量](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+- 上传草稿时先逐个核对制品，再上传 `deployment-manifest.json` 作为附件齐备的标记。若标记尚未写入，原 run 可以继续补传缺件。已有同名附件须与冻结字节一致。上传失败留下的零字节 `starter` 可在核对原草稿和数值资产 ID 后补传；已固定的附件及完整标记均不得替换。已有草稿却无法取得冻结制品、GitHub 查询失败或附件摘要冲突时停止恢复。
+- 从 0.3.3 起，部署清单将六个既有产品附件、DEB 别名、七个 CLI 附件以及 `SHA256SUMS` 的大小和 SHA-256 绑定到发行身份。恢复时及公开前核对 GitHub 草稿，公开后按清单核对可下载的文件，全部通过后方可继续推广。CLI 使用 GitHub Release 分发。官网镜像继续维护约定的原生客户端下载。
+- 公开前重新读取草稿，核实附件恰为清单中的 15 个文件、部署清单和该发行的冻结部署包。公开后通过匿名 API 复核附件集合，并按 SHA-256 验证 15 个文件。额外附件、草稿身份变化或缺失附件都会中止推广。
+- 尚未公开的发行在申请生产租约前和公开前，都使用原 tag 的离线验证器按当时的时间复验 CLI 目录及两个归档。遇到 `FROZEN_CLI_CATALOG_EXPIRED` 时保留原记录，另备新版本。已公开发行的历史状态可以继续查询。
+- 旧 tag 恢复仍按签发时的六项部署清单验证。原生客户端目录沿用服务器租约序号；CLI 使用独立身份及序号，两种目录分别校验。
+
+### 维护者操作
+
 1. `publish`读取统一来源，要求工作区干净、版本副本一致、源码已审阅合并至Gitea main。同步审核后的main及本次指定tag到GitHub，校验两端tag/提交相同；不批量推送私人分支。
 2. tag必须为 `v<version>`，对应提交必须在审核后的main上，且版本/code均高于上一正式发行。创建者须有发行权限；已有tag不同提交直接失败。
 3. 推送tag是本次正式发行与部署的明确意图；普通workflow_dispatch默认为只构建。生产重试只能指定已核验的release-id/源run，不接受任意分支部署。
@@ -29,6 +41,8 @@
 CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻塞；dry-run只读显示目标和检查结果，不推送、不创建tag/Release、不申请写租约。`status --release ID`只读；`resume --release ID`恢复同一身份，不允许传入另一份产品源码或隐式批准迁移。已有manifest时，要求干净本地main与Gitea main一致，只快进同步到GitHub，显式dispatch main上的production-release。已有账本先reconcile；按新run ID、automation SHA与事件跟进，最终查询原release-id的COMPLETE。无manifest时保留原失败构建重跑及attempt识别。默认publish/resume达到COMPLETE才返回0；dry-run/status返回0表示只读动作成功，no-wait返回0仅表示调度成功且必须明确输出尚未完成及run URL。其他返回码为：1操作失败，2输入/前置检查失败，3 BUSY，4需要迁移授权，5状态未知/部分完成需reconcile。
 
 ## 4. GitHub编排与凭据
+
+本机预检、等待和恢复中的 `gh run list/view` 只读查询每次最多尝试 3 次（含首次），每次超时 30 秒。命令失败、超时、响应无法解码、字段缺失或类型无效时，分别等待 1 秒、2 秒后重试。持续失败按状态未知返回 5，保留远端任务。只有读取到工作流已完成且结果非成功时，才报告工作流失败。派发、重跑、tag 推送、公开和部署写操作均不适用此重试。
 
 - 发行主工作流直接编排jobs或调用同提交的 `workflow_call` 子工作流。不得依赖用 `GITHUB_TOKEN` 公开Release后必然触发 `release: published`；该事件链通常不会产生另一轮workflow。无需仅为串联工作流增加个人PAT。
 - 构建、包签名、更新目录签名沿用既有分离的Secrets。新增production Environment的专用部署SSH密钥；不把部署账户登录密码、sudo密码、备份解密私钥放入CI。
@@ -48,7 +62,7 @@ CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻�
 
 ## 5. 制品与部署清单
 
-构建阶段沿用版本检查、回归和四端构建，Web归档与Go包均为必需。所有文件关联版本、完整commit、源run、文件名、尺寸及SHA-256；Windows `.sig`、APK包名/code/原证书、DEB/PE版本、Go version输出、Web release.json均须核对。
+构建阶段检查统一版本并运行回归。每个发行附件都关联同一版本、完整提交和原构建 run，同时记录文件名、大小和 SHA-256。分别核对 Windows 安装包签名、APK 包名和 versionCode 及原证书、DEB/PE 版本、Go 版本输出和 Web 的 `release.json`。自 0.3.3 起，还须验证 mxm 的 Windows、Linux 归档及其独立签名目录，见第 3 节。
 
 自动生成的部署清单包含上述身份、协议支持范围及Go按顺序的迁移校验值。目标schema由源码migrationNames顺序列表长度得到；更新器能力由同包签名catalog携带。首版不提供远程迁移批准字段，只接受同schema且完整迁移前缀一致的发布。schema信息不在release.json再手写；只有schema数字相等不足以证明兼容。
 
@@ -121,6 +135,8 @@ staging不可公开，只允许部署账户写入指定命名空间；root控制
 root只写固定白名单目录，控制器及依赖不置于部署账户/应用可改写位置；从应用可写路径读取旧链接时，不以其目标决定root递归删除或写入。生产参数、租约和信任配置不能由上传清单覆盖。
 
 日志只输出版本、commit、摘要、阶段、退出类别和健康结果。密码、SSH私钥、token、邀请码、笔记正文、原始数据库/epoch、完整运行参数不输出、不附GitHub artifact。清理只作用于本次已经核定的临时目录；不能自动删除旧安装包、历史catalog或未确认恢复点。
+
+公开制品始终校验实际字节的完整大小与 SHA-256。大于 4 MiB 的制品按 4 MiB Range 下载。同一次校验内遇到传输截断或临时网络故障时，从已累计的偏移继续。只有发出 Range 的请求可接受 206，Content-Range 必须精确匹配请求起止和清单总大小。服务器以 200 忽略 Range 时重置累计摘要再全量读取，最多从非零偏移重启 2 次。单文件请求预算为向上取整的块数加 3。拒绝超长、错误范围、编码变换或最终摘要不符。偏移与摘要只存在本次进程中，worker 退出后再次恢复会从本阶段首个文件开始。
 
 ## 11. 失败与恢复
 

@@ -4,7 +4,7 @@
 |---|---|
 | 怎样参与开发和验证？ | [开发指南](ai-development.md)、[设备与性能矩阵](validation.md)、[测试场景](test-cases.md) |
 | 为什么这样设计？ | [架构决策](adr/README.md)、[专题调研与设计](research/)、[架构与性能审查](reviews/architecture-0.3.md) |
-| 在哪里查实施计划？ | [存储实施计划](client-storage-implementation.md)、[历次开发计划](history/plans/) |
+| 在哪里查实施计划？ | [存储实施计划](client-storage-implementation.md)、[CLI 实施和验收](cli-development-plan.md)、[历次开发计划](history/plans/) |
 | 谁检查了什么？ | [独立评审](reviews/)、[专项验证](verification/)、[逐版交付记录](releases/) |
 | 如何维护服务和制品？ | [运维](operations.md)、[生产发行](production-release.md)、[下载镜像](operations/download-mirror-deployment.md) |
 | 如何维护品牌与许可？ | [品牌使用](brand-guidelines.md)、[变更流程](brand-change-workflow.md)、[许可与开源准备](governance/) |

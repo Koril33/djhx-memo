@@ -457,11 +457,11 @@ impl DirectorySelection {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct DirectoryIdentity(u64, u64);
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct DirectoryIdentity(u64, u64);
 
 #[cfg(unix)]
-fn directory_identity(path: &Path) -> io::Result<DirectoryIdentity> {
+pub(crate) fn directory_identity(path: &Path) -> io::Result<DirectoryIdentity> {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(path)?;
     if linked(&meta) || !meta.is_dir() {
@@ -471,7 +471,7 @@ fn directory_identity(path: &Path) -> io::Result<DirectoryIdentity> {
 }
 
 #[cfg(windows)]
-fn directory_identity(path: &Path) -> io::Result<DirectoryIdentity> {
+pub(crate) fn directory_identity(path: &Path) -> io::Result<DirectoryIdentity> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -802,6 +802,55 @@ fn registered_roots(defaults: &StoragePaths, locations: &Locations) -> io::Resul
     Ok(roots)
 }
 
+/// Read-only restore preflight binding for a CLI confirmation.
+#[derive(Serialize, PartialEq)]
+pub struct CliRestoreContext {
+    pub(crate) parent_identity: DirectoryIdentity,
+    context: Option<Uuid>,
+    dataset: Option<Uuid>,
+    /// Placement revision before confirmation, absent for a new installation.
+    pub revision: Option<String>,
+}
+
+/// Validate the destination and pin its filesystem identity. Existing registrations
+/// must be readable. On a fresh installation this lookup creates no catalog.
+pub fn cli_restore_context(
+    defaults: &StoragePaths,
+    parent: &Path,
+) -> io::Result<CliRestoreContext> {
+    let resolved = checked_existing(parent)?;
+    let parent_identity = directory_identity(&resolved)?;
+    if defaults.bootstrap().try_exists()? {
+        external_backup_directory(defaults, "site.djhx.memo.cli", &resolved)?;
+        let context = defaults.read_context("site.djhx.memo.cli")?;
+        let locations = defaults.read_locations(&context)?;
+        return Ok(CliRestoreContext {
+            parent_identity,
+            context: Some(context.context_id),
+            dataset: locations.active_dataset_id,
+            revision: Some(locations.revision),
+        });
+    }
+    for root in [
+        &defaults.data,
+        &defaults.config,
+        &defaults.state,
+        &defaults.cache,
+    ] {
+        if let Ok(root) = fs::canonicalize(root)
+            && resolved.starts_with(root)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(CliRestoreContext {
+        parent_identity,
+        context: None,
+        dataset: None,
+        revision: None,
+    })
+}
+
 /// Returns the canonical destination directory after checking that backup
 /// output will be outside every live or retired root and the fixed bootstrap.
 /// An unavailable or invalid bootstrap fails closed before granting access.
@@ -844,7 +893,7 @@ fn guard_target(defaults: &StoragePaths, locations: &Locations, target: &Path) -
     Ok(())
 }
 
-fn new_directory(path: &Path) -> io::Result<()> {
+pub(crate) fn new_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

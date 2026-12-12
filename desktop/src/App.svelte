@@ -2819,7 +2819,8 @@
             aria-hidden={effectiveMode === 'preview'}
           >
             {#key state?.profile.id}<Editor
-                documentId={`${state?.profile.id}:${editor.note?.id ?? `draft:${documentKey}`}`}
+                documentId={editor.documentId}
+                createdFromDraft={editor.note ? editor.draftDocumentId : undefined}
                 documentGeneration={editor.note?.generation ?? 'draft'}
                 drawEditorSelection={!!runtime?.linux}
                 taskBefore={activeTaskLayout?.before}

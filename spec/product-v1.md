@@ -1,7 +1,7 @@
 # 产品范围与离线笔记
 
 Windows 和 Linux 提供桌面客户端与托盘。Android 提供原生编辑器。三个原生端都能在本机创建、搜索和导出笔记，登录后可同步账号空间。
-[Web 客户端](web-client.md)在线访问账号笔记。CLI 属于独立开发线。
+[Web 客户端](web-client.md)在线访问账号笔记。[mxm 命令行客户端](cli-client.md)使用独立的本机数据集，随统一版本交付。
 
 原生验收基线为 Windows 10 22H2 x64、Ubuntu 24.04 LTS x64（GNOME Wayland、AppIndicator，另测 X11）及 Android 10+ arm64。Apple 客户端、系统全局快捷键和系统分享暂缓。
 

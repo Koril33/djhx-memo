@@ -34,4 +34,7 @@
 
 新增依赖前记录确切版本、理由、许可证与维护来源；工具探针的通过不能代替业务验收。
 - [ADR-0031：S0 存储格式校验与备份依赖](0031-storage-contract-dependencies.md)
+- [ADR-0032：mxm 参数解析与平台适配](0032-cli-shell.md)
 - [ADR-0033：Linux 应用内使用 APT 安装已验证的 DEB](0033-linux-deb-in-app-updates.md)（0.3.2 候选采用）
+- [ADR-0034：mxm 独立包、补全及自更新](0034-cli-standalone-updates.md)
+- [ADR-0035：mxm 的设备凭据与一次性同步](0035-cli-account-credentials.md)

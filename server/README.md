@@ -37,7 +37,7 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 ### 笔记分享（默认关闭）
 
-为 `serve` 指定公开 HTTPS 来源即可启用分享，例如 `--share-origin https://shares.example.test`。在隔离实例中限制试点范围时，同时用 `--share-users` 指定逗号分隔的账号 UUID。启用分享却未指定账号列表时，所有账号都可使用分享。TLS 代理应按[部署样例](deploy/nginx.conf)独立转发 `/s/`，验证安全头、禁用缓存和敏感 URI 日志，再对用户开放。服务端 schema 追加至 3，旧二进制不得直接打开迁移后的数据库。协议和恢复规则见[分享规范](../spec/share.md)。
+为 `serve` 指定公开 HTTPS 来源即可启用分享，例如 `--share-origin https://shares.example.test`。在隔离实例中限制试点范围时，同时用 `--share-users` 指定逗号分隔的账号 UUID。启用分享却未指定账号列表时，所有账号都可使用分享。TLS 代理应按[部署样例](deploy/nginx.conf)独立转发 `/s/`，验证安全头、禁用缓存和敏感 URI 日志，再对用户开放。迁移 003 引入附件，004 引入分享，008 增加设备隐藏字段。旧二进制不得直接打开高版本数据库，回退限制见[部署与恢复](../docs/operations.md#4-发布与回退)。协议和恢复规则见[分享规范](../spec/share.md)。
 
 `share-count` 可用 `--share-user`、`--share-note` 缩小范围，只输出计数。 `share-revoke` 必须指定 `--share-user` 或 `--share-all`，停用范围的链接也可撤销。 `share-clean` 每次清除最多 256 条无效凭据，不清除当前状态版本、签发摘要或任何笔记。命令均使用与服务相同的 `--db` 和 `--epoch-file`。
 
@@ -67,7 +67,7 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 `version` 输出版本与构建提交。普通构建使用自动生成的 `<version>-dev`，正式打包入口从统一来源读取版本并通过 Go ldflags 注入版本与提交号；不要另行手写发行版本。设备 last_seen_at 最多每分钟落盘一次。
 
-附件运维命令 `attachments-backup`、`attachments-verify`、`attachments-restore` 专用于 Linux schema 3 的隔离停写演练，需绝对路径，不能初始化或升级现有生产库。命令与验证边界见[附件离线运维](../docs/image-attachments-offline-operations.md)。
+附件运维命令 `attachments-backup`、`attachments-verify`、`attachments-restore` 用于 Linux 离线成套备份与恢复，需绝对路径。归档数据库的 schema 下限为 3，上限为当前程序已知的最新迁移，须核对迁移历史和校验和。命令不初始化或升级现有库。命令与验证边界见[附件离线运维](../docs/image-attachments-offline-operations.md)。
 
 单实例锁位于 `<epoch-file>.lock`。运行时不要手动替换数据库或 epoch；已有数据库缺失 epoch 拒绝启动。迁移版本与 SHA-256 记录在数据库，发现高版本/校验错误时拒绝写入。
 

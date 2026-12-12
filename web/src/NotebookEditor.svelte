@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import type { EditorView } from '@codemirror/view';
   import Editor from '../../desktop/src/Editor.svelte';
   import Icon from '../../desktop/src/Icon.svelte';
@@ -80,6 +80,25 @@
       }
     }, 180);
   }
+
+  export function capturePosition() {
+    if (!view || composing || view.compositionStarted) return;
+    const sourceVisible = view.scrollDOM.clientHeight > 0;
+    if (!sourceVisible && !preview?.clientHeight) return;
+    return {
+      selection: view.state.selection,
+      top: view.scrollDOM.scrollTop,
+      scroll: sourceVisible ? view.scrollSnapshot() : undefined,
+      previewTop: preview?.scrollTop,
+    };
+  }
+
+  export let initialPosition: ReturnType<typeof capturePosition> = undefined;
+
+  onMount(() => {
+    if (preview && initialPosition?.previewTop !== undefined)
+      preview.scrollTop = initialPosition.previewTop;
+  });
 
   export async function focusEditor(): Promise<void> {
     if (mode === 'preview') onPreference('editorMode', 'source');
@@ -364,6 +383,7 @@
         aria-label={t('source')}
       >
         <Editor
+          {initialPosition}
           {language}
           {value}
           highlights={colors}

@@ -18,8 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = loads((ROOT / "config/deploy-production.json").read_bytes())
 
 
-def run(args):
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+def run(args, timeout=None):
+    try:
+        result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise DeployError("COMMAND_TIMEOUT: " + args[0]) from exc
     require(result.returncode == 0, "COMMAND_FAILED: " + args[0])
     return result.stdout.strip()
 
@@ -28,8 +31,45 @@ def git(*args):
     return run(["git", *args])
 
 
-def gh(*args):
-    return run(["gh", *args] + ([] if args[0] == "api" else ["--repo", CONFIG["repository"]]))
+def gh(*args, timeout=None):
+    return run(["gh", *args] + ([] if args[0] == "api" else ["--repo", CONFIG["repository"]]), timeout=timeout)
+
+
+def valid_run_row(row, fields):
+    if not isinstance(row, dict) or not fields <= row.keys():
+        return False
+    for name in fields:
+        value = row[name]
+        if name in {"attempt", "databaseId"}:
+            if type(value) is not int or value < 1:
+                return False
+        elif name == "headBranch" and value is None:
+            continue  # GitHub can report a detached run.
+        elif not isinstance(value, str):
+            return False
+    return True
+
+
+def gh_status_query(*args, fields):
+    """Return the requested run metadata, or stop with the remote state unknown."""
+    require(args[:2] in {("run", "list"), ("run", "view")}, "STATUS_QUERY_ONLY")
+    required = set(fields.split(","))
+    for attempt in range(3):
+        try:
+            data = json.loads(gh(*args, "--json", fields, timeout=30))
+            rows = data if args[1] == "list" else [data]
+            if isinstance(rows, list) and all(valid_run_row(row, required) for row in rows):
+                return data
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            # A partial response is inconclusive even when gh returned success.
+            pass
+        except DeployError as exc:
+            if exc.code not in {"COMMAND_FAILED: gh", "COMMAND_TIMEOUT: gh"}:
+                raise
+        if attempt < 2:
+            print("Status query unavailable; retrying. The remote workflow is not cancelled.", file=sys.stderr)
+            time.sleep(attempt + 1)
+    raise DeployError("STATUS_QUERY_UNAVAILABLE_QUERY_STATUS")
 
 
 def remote():
@@ -51,7 +91,7 @@ def check_outstanding_runs(head):
     # A release is already outstanding while its packages are still building,
     # before the production controller can grant a server lease.
     # Listing all runs also works before the new workflow reaches GitHub main.
-    rows = json.loads(gh("run", "list", "--limit", "100", "--json", "headSha,headBranch,status,event,workflowName"))
+    rows = gh_status_query("run", "list", "--limit", "100", fields="headSha,headBranch,status,workflowName")
     for row in rows:
         if row["workflowName"] not in {"release", "production-release"}:
             continue
@@ -73,13 +113,14 @@ def sync_reviewed_main():
 
 
 def release_manifest(tag):
-    result = subprocess.run(["gh", "release", "view", tag, "--repo", CONFIG["repository"], "--json", "assets"],
+    result = subprocess.run(["gh", "release", "view", tag, "--repo", CONFIG["repository"], "--json", "assets,isDraft"],
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode:
         require("release not found" in result.stderr.lower() or "HTTP 404" in result.stderr, "RELEASE_METADATA_UNAVAILABLE")
         return None
     info = json.loads(result.stdout)
-    if not any(asset["name"] == "deployment-manifest.json" for asset in info["assets"]):
+    marker = next((asset for asset in info["assets"] if asset["name"] == "deployment-manifest.json"), None)
+    if marker is None or (info["isDraft"] and marker["state"] == "starter" and marker["size"] == 0):
         return None
     with tempfile.TemporaryDirectory(prefix="release-identity-") as directory:
         gh("release", "download", tag, "--pattern", "deployment-manifest.json", "--dir", directory)
@@ -129,8 +170,11 @@ def preflight():
 
 def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None, event="push", min_attempt=1, automation_commit=None, request_id=None):
     run_url = None
+    fields = "databaseId,headSha,url,event"
+    if request_id is not None:
+        fields += ",displayTitle"
     for _ in range(60):
-        rows = json.loads(gh("run", "list", "--workflow", workflow, "--limit", "30", "--json", "databaseId,headSha,status,conclusion,url,event,displayTitle"))
+        rows = gh_status_query("run", "list", "--workflow", workflow, "--limit", "30", fields=fields)
         found = next((row for row in rows if (request_id is not None or row["headSha"] == (automation_commit or commit)) and row["event"] == event
                       and row["databaseId"] not in (exclude or set())
                       and (request_id is None or row.get("displayTitle", "").endswith(" request:" + request_id))
@@ -145,7 +189,7 @@ def watch(release_id, commit, workflow, no_wait=False, run_id=None, exclude=None
         print("Dispatched only; deployment has not completed. Use status/resume.")
         return
     while True:
-        info = json.loads(gh("run", "view", str(run_id), "--json", "status,conclusion,attempt"))
+        info = gh_status_query("run", "view", str(run_id), fields="status,conclusion,attempt")
         if info["attempt"] < min_attempt:
             time.sleep(3)
             continue
@@ -212,10 +256,11 @@ def main():
             else:
                 require(state is None, "ORIGINAL_MANIFEST_UNAVAILABLE")
                 # No server lease yet: retry only the original failed build run.
-                rows = json.loads(gh("run", "list", "--workflow", "release.yml", "--limit", "50", "--json", "databaseId,headSha,event,status,conclusion"))
+                rows = gh_status_query("run", "list", "--workflow", "release.yml", "--limit", "50",
+                                       fields="databaseId,headSha,event,status")
                 original = next((r for r in reversed(rows) if r["headSha"] == commit and r["event"] == "push"), None)
                 require(original and original["status"] == "completed", "ORIGINAL_BUILD_RUN_UNCONFIRMED")
-                attempt = json.loads(gh("run", "view", str(original["databaseId"]), "--json", "attempt"))["attempt"]
+                attempt = gh_status_query("run", "view", str(original["databaseId"]), fields="attempt")["attempt"]
                 gh("run", "rerun", str(original["databaseId"]), "--failed")
                 watch(args.release, commit, "release.yml", args.no_wait, original["databaseId"], min_attempt=attempt + 1)
                 return
@@ -223,7 +268,9 @@ def main():
             automation_commit = sync_reviewed_main()
             if state:
                 remote().step("reconcile", state)
-            before = {r["databaseId"] for r in json.loads(gh("run", "list", "--workflow", CONFIG["workflow"], "--limit", "50", "--json", "databaseId"))}
+            runs = gh_status_query("run", "list", "--workflow", CONFIG["workflow"], "--limit", "50",
+                                   fields="databaseId")
+            before = {r["databaseId"] for r in runs}
             request_id = uuid.uuid4().hex
             gh("workflow", "run", CONFIG["workflow"], "--ref", "main", "-f", "tag=" + tag, "-f", "request_id=" + request_id,
                "-f", "source_run=" + manifest["source_run"], "-f", "expected_automation_commit=" + automation_commit)

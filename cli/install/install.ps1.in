@@ -1,0 +1,63 @@
+# Generated from the verified release catalog. Compatible with Windows PowerShell 5.1.
+& {
+    $ErrorActionPreference = 'Stop'
+    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if ($env:OS -ne 'Windows_NT' -or $arch -ne 'AMD64') { throw 'mxm requires Windows x64' }
+    $parent = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
+    $dest = Join-Path $parent 'djhx-memo-cli'
+    if ($env:MXM_INSTALL_DIR) {
+        if (-not [IO.Path]::IsPathRooted($env:MXM_INSTALL_DIR) -or $env:MXM_INSTALL_DIR -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { throw 'MXM_INSTALL_DIR must be absolute' }
+        $dest = [IO.Path]::GetFullPath($env:MXM_INSTALL_DIR)
+        $parent = [IO.Path]::GetDirectoryName($dest)
+    }
+    $entry = Join-Path $dest 'mxm.exe'
+    if (Test-Path -LiteralPath $dest) {
+        throw "Directory already exists: $dest. For an existing mxm installation use & '$entry' update."
+    }
+    $other = Get-Command mxm -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($other -and ($env:Path -split ';') -contains $dest) {
+        throw "Directory already on PATH: $dest. Choose another MXM_INSTALL_DIR to preserve the existing mxm command ($($other.Name), $($other.Path))."
+    }
+    [IO.Directory]::CreateDirectory($parent) | Out-Null
+    $stage = Join-Path $parent ('.mxm-install-' + [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Path $stage
+    $tls = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = $tls -bor [Net.SecurityProtocolType]::Tls12
+        $zip = Join-Path $stage 'package.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri '@ARCHIVE_URL@' -OutFile $zip
+        $stream = [IO.File]::OpenRead($zip)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            if ($stream.Length -ne @SIZE@ -or
+                [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') -ne '@SHA256@') {
+                throw 'mxm archive verification failed'
+            }
+        } finally {
+            $stream.Dispose()
+            $sha.Dispose()
+        }
+        $app = Join-Path $stage 'app'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)
+        $version = & (Join-Path $app 'mxm.exe') --version
+        if ($LASTEXITCODE -ne 0 -or $version -ne 'mxm @VERSION@') { throw 'mxm version check failed' }
+        [IO.Directory]::Move($app, $dest)
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $tls
+        [IO.Directory]::Delete($stage, $true)
+    }
+    Write-Output "Installed $entry"
+    if ($other -and $other.Path -ne $entry) {
+        $name = if ($other.Path) { $other.Path } else { "$($other.CommandType) $($other.Name)" }
+        Write-Warning "Name conflict: $name. Use & '$entry'."
+        return
+    }
+    if ($env:MXM_NO_MODIFY_PATH -eq '1') { return }
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($userPath -split ';') -notcontains $dest) {
+        $parts = @($userPath, $dest) | Where-Object { $_ }
+        [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
+    }
+    Write-Output "Open a new terminal to use mxm, or run & '$entry' in this one."
+}
