@@ -70,6 +70,10 @@ Windows 的 Gradle 命令相应改为 `.\gradlew.bat`。`connectedDebugAndroidTe
 
 仪器测试除独立验证桥接 UI 协调的故障注入案例外，实际调用 JNI 和 SQLite，验证中文/emoji、重开持久性、搜索、任务源码勾选、回收站、ZIP、Keystore、持续输入保存、旋转与组合输入 span。服务端联调测试默认跳过；通过环境变量 `DJHX_ANDROID_TEST_SERVER_URL` 和 `DJHX_ANDROID_TEST_INVITE_CODE` 注入隔离测试实例地址及单次邀请码才运行（Gradle 将其传为 `serverUrl` / `inviteCode` instrumentation 参数）。不得将变量内容提交到仓库或打印到日志。邀请码只用于临时 fixture，不使用真实账号。模拟器访问开发机使用 `http://10.0.2.2:<port>`，此功能仅在 debug 构建允许。
 
+使用单次邀请码时，分别指定 `ServerIntegrationTest#invitationLoginExplicitImportTwoDeviceSyncAndRevocation` 和 `PermanentDeletionTest#accountPermanentDeletionConvergesThroughRealHTTP`，每次生成新的邀请码。两个用例均等待账号引导完成后再写入。
+
+断网、多账号和重开测试使用独立空白模拟器。让模拟器内的隔离 Go 服务监听 `127.0.0.1`，也可用 `adb reverse` 映射开发机上的隔离服务。在被测 debug 应用的私有 `files/offline-integration-fixture.json` 写入整型端口 `port` 及两个独立单次邀请码 `first`、`second`，仅运行 `app.djhx.memo.ServerIntegrationTest#offlineWriteSurvivesReopenAndCannotLeakToAnotherAccount`。测试读取后删除该文件，仅切断测试进程连接隔离服务的回环链路。未提供文件时该用例跳过。
+
 0.1.2 的滚动复现、设备检查与安装包见 [客户端修正验证](../docs/client-fixes-0.1.2-validation.md)；0.1.1 的实际结果见 [Android 界面预览验证](../docs/android-ui-preview-validation.md)；0.1.0 的既有检查保留在 [Android 验证记录](../docs/android-validation.md)。
 
 0.1.3 的双ABI重编、围栏代码高亮、原签名覆盖升级与设备回归见[发布验证](../docs/releases/0.1.3-android-validation.md)，公开附件见[客户端发布](../docs/client-release.md)。

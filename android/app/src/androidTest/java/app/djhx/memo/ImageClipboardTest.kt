@@ -150,6 +150,38 @@ class ImageClipboardTest {
 
     @Test fun openBothImagesZoomAndSave() = exercise(false) { verifyImageViewer(::node, ::await, it) }
 
+    private fun insertAndAwait(
+        scenario: ActivityScenario<MainActivity>,
+        input: EditText,
+        model: MemoModel,
+        uri: Uri,
+        usingClipboard: Boolean,
+        fromMenu: Boolean
+    ) {
+        try {
+            prepareInsertion(scenario, input, model, uri, usingClipboard, fromMenu)
+            if (fromMenu) pasteFromToolbar(scenario, input, model, uri)
+            await {
+                assertNull(
+                    "Paste must not fail",
+                    model.message?.let { resource ->
+                        ApplicationProvider.getApplicationContext<MemoApplication>().getString(resource.resource)
+                    }
+                )
+                !model.busy && model.content.contains("djhx:attachment/sha256/")
+            }
+        } finally {
+            if (usingClipboard) {
+                scenario.onActivity { activity ->
+                    // Retire our own grant before deleting its MediaStore image while the window still has focus.
+                    val manager = activity.getSystemService(ClipboardManager::class.java)
+                    val clip = manager.primaryClip
+                    if (clip?.itemCount == 1 && clip.getItemAt(0).uri == uri) manager.clearPrimaryClip()
+                }
+            }
+        }
+    }
+
     private fun exercise(usingClipboard: Boolean, fromMenu: Boolean = false, onPreview: (MemoModel) -> Unit = {}) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("isolatedImagePaste") == "true")
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -201,15 +233,7 @@ class ImageClipboardTest {
                     input.setText("前🙂替换后")
                 }
                 await { model.content == "前🙂替换后" && !model.pending && model.canInsertImage }
-                prepareInsertion(scenario, input, model, uri, usingClipboard, fromMenu)
-                if (fromMenu) pasteFromToolbar(scenario, input, model, uri)
-                await {
-                    assertNull(
-                        "Paste must not fail",
-                        model.message?.let { app.getString(it.resource) }
-                    )
-                    !model.busy && model.content.contains("djhx:attachment/sha256/")
-                }
+                insertAndAwait(scenario, input, model, uri, usingClipboard, fromMenu)
                 if (!fromMenu) {
                     assertTrue(model.content.startsWith("前🙂"))
                     assertTrue(model.content.endsWith("后"))

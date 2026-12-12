@@ -36,12 +36,14 @@ class PermanentDeletionTest {
             val request = JSONObject().put("action", action)
             fields.forEach { request.put(it.first, it.second) }
             val response = JSONObject(app.invoke(request.toString()))
-            assertTrue("native HTTP operation failed", response.optBoolean("ok"))
+            val code = response.optJSONObject("error")?.optString("code")
+            assertTrue("native HTTP operation failed for $action ($code)", response.optBoolean("ok"))
             return response
         }
         fun sync(app: MemoApp) {
             val result = call(app, "sync", "wait" to true).getJSONObject("data")
             assertTrue("sync failed", result.isNull("error"))
+            assertTrue("Initial sync still pending", result.isNull("bootstrap"))
         }
         try {
             call(a, "foreground", "active" to false)
@@ -64,6 +66,9 @@ class PermanentDeletionTest {
                 "password" to "isolated test password",
                 "device_name" to "B"
             )
+            // Registration and login do not publish the initial account view.
+            sync(a)
+            sync(b)
             val note = call(
                 a,
                 "create",

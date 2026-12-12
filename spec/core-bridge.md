@@ -70,6 +70,8 @@ create 的同 request_id 重试返回该笔记当前 NoteView，可能与本次�
 
 笔记读写、列表、导入和导出请求同时携带 UI 已读取的 `profile_id`。当前空间已变化时返回 PROFILE_CHANGED，不把旧空间缓冲写入新账号。state 可返回 `redirects` 对象（原笔记 ID → 冲突副本 ID）；UI 在 event_seq 更新时消费一次映射并迁移焦点，不能因此覆盖未提交缓冲。
 
+Android 真实桥接验收须在隔离服务上覆盖同一设备的两个账号。断开连接后，已完成引导的账号仍可本地保存，显式同步报离线且待发送操作保留。关闭并重开桥后切到另一账号，原账号的延迟写入被拒绝，另一账号和本机列表不出现该笔记。恢复连接并切回原账号后，待发送内容只同步至原账号，第二设备可读且无重复。
+
 `search_notes` 为**跨空间只读动作**，按 `scope` 枚举目标空间（既有模式经 `fixed_profile` 打开非选中库，不受 `profile()` 的 `PROFILE_CHANGED` 守卫约束；v1 范围跳过 `recovery` 空间）。它不修改笔记/凭据、不触发同步，正常开库校验/迁移机制保持；搜索期间空间被切换，本次结果按旧范围返回，UI 作废旧回执并按新上下文重查，不产生脏写。固定范围模式另有发起时的 selected 锚点校验，不能把既有模式的无守卫解释为允许新模式错搜账号。
 
 state 的 event_seq 变化提示重新读取；前台可定期调用 state。不得在 UI 生成 base_rev/op_id、裁决冲突或从显示时间推导同步状态。导出 ZIP 的目标选择和原子落盘由平台完成。
@@ -86,6 +88,10 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 ## 首次云同步引导扩展
 
 初始化状态通过 JSON 桥接返回。[首次引导规范](sync-bootstrap.md)定义可见性与重试边界。
+
+新账号注册或首次登录返回时，若账号空间尚未完成引导，回执的 `import_count` 与 `state.local_import_count` 均为 0。此时不自动导入，也不能据此推断本机没有可复制的笔记。完成引导后重新读取同一空间的 `state.local_import_count`，只在用户明确选择后执行复制导入。即使服务器未启用快照，引导也需等普通拉取路径完成。
+
+联调应先在未调度同步的全新账号上验收未就绪的读写拒绝，再显式同步至 `sync.bootstrap` 消失。核实账号未被自动填充、本机可复制数量及重复导入幂等。多设备的写入与彻底删除验收须分别等待各设备自己的引导完成。
 
 - `SyncInfo` 可选 `bootstrap: {mode,phase}`。`mode` 为 `snapshot`、`legacy_pull`、`null`（尚未选路径）；`phase` 为 `preparing`、`downloading`、`catching_up`、`retry_wait`、`paused`、`failed`。仅对符合资格但尚未完成初始化的空间返回，完成后省略。错误用既有 `sync.error`，不得把初始化中的账号标作 `synced`。`state` 与 `sync` 使用同一 SyncInfo；不把会话指纹、远端作业标识或暂存正文返回 UI。
 - 选中初始化中的账号时，`list`、`get`、导出和笔记读写（含复制导入）返回 `BOOTSTRAP_NOT_READY`，不能返回伪成功空列表或包含部分笔记的 ZIP。`search_notes` 按选定作用域跳过初始化中的账号，可用可选 `initializing_profile_ids` 提示被排除的 profile；不阻止独立本机结果。其他库的读取失败仍按原契约返回整次错误。

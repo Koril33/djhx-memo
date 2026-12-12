@@ -33,7 +33,8 @@ private class ViewerProbe(private val node: (String) -> AccessibilityNodeInfo?, 
         click("QA block")
         await { saveButton() != null }
         inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        await { saveButton() == null }
+        await { saveButton() == null && node("QA block")?.isVisibleToUser == true }
+        ui.waitForIdle(300, 5000)
         tapInlineImage()
         await { saveButton() != null }
         verifyPinch()
@@ -48,11 +49,16 @@ private class ViewerProbe(private val node: (String) -> AccessibilityNodeInfo?, 
         // InlineTextContent is merged with the surrounding paragraph in the accessibility tree.
         // Tap the actual displayed thumbnail below the standalone fixture, not a composable callback.
         val thumb = Rect()
+        val previous = Rect()
         await {
+            val block = Rect()
+            node("QA block")?.getBoundsInScreen(block)
+            if (block.isEmpty) return@await false
+            previous.set(thumb)
             thumb.setEmpty()
             val screen = screenshot()
             try {
-                for (y in 0 until screen.height step 6) {
+                for (y in block.bottom.coerceAtLeast(0) until screen.height step 6) {
                     val row = Rect()
                     for (x in 0 until screen.width step 6) {
                         val pixel = screen.getPixel(x, y)
@@ -68,10 +74,13 @@ private class ViewerProbe(private val node: (String) -> AccessibilityNodeInfo?, 
                     if (row.width() in screen.width / 12..screen.width / 2) thumb.union(row)
                 }
             } finally { screen.recycle() }
-            thumb.height() > 12
+            // Closing a viewer can update accessibility before the window has finished animating.
+            thumb.height() > 12 && thumb == previous
         }
         val time = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            // Let Compose process the press before the release, as on an actual short touch.
+            if (action == MotionEvent.ACTION_UP) SystemClock.sleep(60)
             val tap = MotionEvent.obtain(
                 time,
                 SystemClock.uptimeMillis(),

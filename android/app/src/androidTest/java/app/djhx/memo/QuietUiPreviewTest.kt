@@ -186,6 +186,40 @@ class QuietUiPreviewTest {
         scenario.onActivity { input.clearFocus() }
     }
 
+    private fun verifyZipPickerCancellation(model: MemoModel, restored: String) {
+        val beforeExport = model.state.getJSONObject("profile").getString("id")
+        click("Export note collection (ZIP)")
+        waitFor { instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui") == true }
+        back()
+        waitFor {
+            instrumentation.uiAutomation.rootInActiveWindow?.packageName == application.packageName &&
+                !model.trash && !model.editorOpen && !model.busy && model.notes.any { it.optString("id") == restored }
+        }
+        assertEquals(beforeExport, model.state.getJSONObject("profile").getString("id"))
+        assertFalse(runBlocking { application.gateway.obj("get", "id" to restored).getBoolean("deleted") })
+    }
+
+    private fun verifyUpdateChannel(scenario: ActivityScenario<MainActivity>) {
+        val nativeUpdates = application.packageName == "site.djhx.memo"
+        if (nativeUpdates) {
+            waitFor { findNode("自动检查更新") != null }
+        } else {
+            waitFor { findNode("当前安装渠道不支持应用内更新。") != null }
+            assertNull(findNode("自动检查更新"))
+            assertNull(findNode("检查更新"))
+        }
+        capture("zh-updates")
+        scenario.onActivity { it.presentation.update(DisplayPreferences("en", "dark", "Asia/Shanghai")) }
+        if (nativeUpdates) {
+            waitFor { findNode("Check for updates") != null }
+        } else {
+            waitFor { findNode("In-app updates are unavailable for this installation.") != null }
+            assertNull(findNode("Check for updates"))
+        }
+        capture("en-updates-dark")
+        scenario.onActivity { it.presentation.update(DisplayPreferences("zh-CN", "light", "Asia/Shanghai")) }
+    }
+
     @Suppress("LongMethod", "NestedBlockDepth")
     @Test
     fun quietScreensKeepEditingMenusAndSafetyActionsReachable() {
@@ -228,12 +262,7 @@ class QuietUiPreviewTest {
                     currentSpace.isSelected || currentSpace.isChecked
                 )
                 click("软件更新")
-                waitFor { findNode("自动检查更新") != null }
-                capture("zh-updates")
-                scenario.onActivity { it.presentation.update(DisplayPreferences("en", "dark", "Asia/Shanghai")) }
-                waitFor { findNode("Check for updates") != null }
-                capture("en-updates-dark")
-                scenario.onActivity { it.presentation.update(DisplayPreferences("zh-CN", "light", "Asia/Shanghai")) }
+                verifyUpdateChannel(scenario)
                 click("关闭设置")
                 waitFor { findNode("预览") != null }
                 scenario.onActivity { it.presentation.update(DisplayPreferences("zh-CN", "dark", "Asia/Shanghai")) }
@@ -275,9 +304,7 @@ class QuietUiPreviewTest {
                 click("Back")
                 waitFor { !model.trash && !model.busy }
                 click("More")
-                click("Export current space")
-                waitFor { instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui") == true }
-                back()
+                verifyZipPickerCancellation(model, ids.last())
             }
         } finally {
             val keepSamples = InstrumentationRegistry.getArguments().getString("keepUiPreviewSamples") == "true"
