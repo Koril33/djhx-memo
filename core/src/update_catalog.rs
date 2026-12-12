@@ -23,9 +23,12 @@ use std::{
     time::Duration,
 };
 
-const MAX_FEED: u64 = 1_048_576;
+/// Maximum size of the v1 signed catalog envelope, before decoding its payload.
+pub const MAX_CATALOG_BYTES: u64 = 1_048_576;
 const MAX_PACKAGE: u64 = 512 * 1_048_576;
 const TRUST: &str = include_str!("../../config/update-trust.json");
+pub(crate) mod linux_deb;
+use linux_deb::LINUX_DEB;
 #[cfg(test)]
 mod source_tests;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -58,6 +61,16 @@ struct Catalog {
     targets: BTreeMap<String, Release>,
     #[serde(default)]
     withdrawn: Vec<String>,
+}
+
+impl Catalog {
+    fn active_release(&self, target: &str) -> Option<&Release> {
+        self.targets.get(target).filter(|release| {
+            !self
+                .withdrawn
+                .contains(&format!("{target}@{}", release.version))
+        })
+    }
 }
 
 // serde rejects duplicate struct fields; map keys need the same explicit rule.
@@ -246,6 +259,7 @@ struct Runtime {
     custom_base_url: Option<String>,
     observed_package_url: Option<String>,
     catalog_verified: bool,
+    catalog_expires_at: i64,
     linux_release_version: Option<String>,
 }
 
@@ -435,7 +449,7 @@ impl UpdateService {
         }
         if !(matches!(
             self.target.as_str(),
-            "windows-x86_64-nsis" | "android-universal-apk"
+            "windows-x86_64-nsis" | "android-universal-apk" | LINUX_DEB
         ) || manual && self.target == "linux-browser-deb")
         {
             self.fail("UPDATE_UNSUPPORTED");
@@ -444,6 +458,9 @@ impl UpdateService {
         let Ok(_op) = self.operation.try_lock() else {
             return self.snapshot();
         };
+        if self.state.lock().is_ok_and(|s| s.phase == "preparing") {
+            return self.snapshot();
+        }
         if !manual {
             let due = self.state.lock().is_ok_and(|s| {
                 s.saved.auto_check && Utc::now().timestamp() - s.saved.last_checked >= 86400
@@ -452,7 +469,7 @@ impl UpdateService {
                 return self.snapshot();
             }
         }
-        self.run("checking", || self.fetch_catalog());
+        self.run("checking", || self.fetch_catalog().map(drop));
         self.snapshot()
     }
 
@@ -464,6 +481,9 @@ impl UpdateService {
         let Ok(_op) = self.operation.try_lock() else {
             return self.snapshot();
         };
+        if self.state.lock().is_ok_and(|s| s.phase == "preparing") {
+            return self.snapshot();
+        }
         if self
             .state
             .lock()
@@ -646,21 +666,7 @@ impl UpdateService {
             if self.source_changing.load(Ordering::Acquire) || state.phase == "preparing" {
                 return Err("UPDATE_BUSY");
             }
-            crate::storage_paths::check_private_directory(&self.root)
-                .map_err(|_| "UPDATE_STORAGE")?;
-            let receipt_path = self.root.join("package-receipt.json");
-            if file_exists(&receipt_path).map_err(|_| "UPDATE_STORAGE")? {
-                let metadata: PackageReceipt =
-                    read_json(&receipt_path).map_err(|_| "UPDATE_STORAGE")?;
-                if metadata.application_id != self.application_id || metadata.target != self.target
-                {
-                    return Err("UPDATE_STORAGE");
-                }
-                if file_exists(&self.package_path()).map_err(|_| "UPDATE_STORAGE")? {
-                    fs::remove_file(self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
-                }
-                fs::remove_file(receipt_path).map_err(|_| "UPDATE_STORAGE")?;
-            }
+            self.remove_owned_package()?;
             clean_staging(&self.root)?;
             if state.phase == "ready" {
                 state.phase = "available";
@@ -691,7 +697,8 @@ pub fn validate_published_catalog(envelope: &[u8]) -> std::result::Result<String
     Ok(sequence.to_string())
 }
 
-/// Checks a local publishing asset against signed size/hash and the pinned Windows package key.
+/// Checks a publishing asset against signed size/hash, the pinned Windows package key,
+/// or the DEB control metadata from system dpkg-deb on Linux.
 /// APK certificate/manifest identity additionally requires native Android/build-tools verification.
 pub fn validate_published_asset(
     envelope: &[u8],
@@ -701,6 +708,8 @@ pub fn validate_published_asset(
     let trust: Trust = serde_json::from_str(TRUST).map_err(|_| "UPDATE_CATALOG")?;
     let (catalog, _, _) =
         decode(envelope, &trust, Utc::now().timestamp(), APPLICATION_ID).map_err(str::to_owned)?;
+    // Publishers may retain the signed metadata and bytes of a withdrawn target.
+    // Client and helper candidate selection independently consult active_release.
     let release = catalog.targets.get(target).ok_or("UPDATE_UNAVAILABLE")?;
     validate_release(release, target, APPLICATION_ID, &trust).map_err(str::to_owned)?;
     let mut file = File::open(path).map_err(|_| "UPDATE_STORAGE")?;
@@ -933,6 +942,7 @@ impl UpdateService {
                 custom_base_url,
                 observed_package_url: None,
                 catalog_verified: false,
+                catalog_expires_at: 0,
                 linux_release_version: None,
             }),
             operation: Mutex::new(()),
@@ -950,6 +960,21 @@ impl UpdateService {
     }
     fn package_path(&self) -> PathBuf {
         self.root.join("package.bin")
+    }
+    fn remove_owned_package(&self) -> Result<()> {
+        crate::storage_paths::check_private_directory(&self.root).map_err(|_| "UPDATE_STORAGE")?;
+        let receipt = self.root.join("package-receipt.json");
+        if file_exists(&receipt).map_err(|_| "UPDATE_STORAGE")? {
+            let metadata: PackageReceipt = read_json(&receipt).map_err(|_| "UPDATE_STORAGE")?;
+            if metadata.application_id != self.application_id || metadata.target != self.target {
+                return Err("UPDATE_STORAGE");
+            }
+            if file_exists(&self.package_path()).map_err(|_| "UPDATE_STORAGE")? {
+                fs::remove_file(self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
+            }
+            fs::remove_file(receipt).map_err(|_| "UPDATE_STORAGE")?;
+        }
+        Ok(())
     }
     fn persist(&self, saved: &Saved) -> Result<()> {
         let Some((_, context)) = &self.bootstrap else {
@@ -1047,7 +1072,7 @@ impl UpdateService {
             .build()
             .map_err(|_| "UPDATE_NETWORK")
     }
-    fn fetch_catalog(&self) -> Result<()> {
+    fn fetch_catalog(&self) -> Result<Vec<u8>> {
         if self.trust.catalog_keys.is_empty() {
             return Err("UPDATE_NOT_CONFIGURED");
         }
@@ -1066,37 +1091,32 @@ impl UpdateService {
         }
         let mut bytes = Vec::new();
         response
-            .take(MAX_FEED + 1)
+            .take(MAX_CATALOG_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "UPDATE_NETWORK")?;
-        let (catalog, digest, sequence) =
-            decode(&bytes, &self.trust, Utc::now().timestamp(), APPLICATION_ID)?;
+        self.accept_catalog(&bytes, Utc::now().timestamp())?;
+        Ok(bytes)
+    }
+    fn accept_catalog(&self, bytes: &[u8], now: i64) -> Result<()> {
+        let (catalog, digest, sequence) = decode(bytes, &self.trust, now, APPLICATION_ID)?;
         let mut s = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
         if s.error == Some("UPDATE_STORAGE") {
             return Err("UPDATE_STORAGE");
         }
         check_replay(&s.saved, sequence, &digest)?;
-        // Linux obtains only the common release version from the signed catalog.
-        // No Linux binary becomes a native download or install candidate.
+        // The legacy browser adapter can discover a version but cannot install it.
         let browser = self.target == "linux-browser-deb";
         let signed_target = if browser {
             "windows-x86_64-nsis"
         } else {
             self.target.as_str()
         };
-        let release = catalog
-            .targets
-            .get(signed_target)
-            .filter(|r| {
-                !catalog
-                    .withdrawn
-                    .contains(&format!("{signed_target}@{}", r.version))
-            })
-            .cloned();
+        let release = catalog.active_release(signed_target).cloned();
         if let Some(r) = &release {
             validate_release(r, signed_target, &self.application_id, &self.trust)?;
         }
-        let browser_version = if browser {
+        let linux_unavailable = self.target == LINUX_DEB && release.is_none();
+        let browser_version = if browser || self.target == LINUX_DEB {
             release.as_ref().map(|r| r.version.clone())
         } else {
             None
@@ -1120,7 +1140,7 @@ impl UpdateService {
         }
         s.saved.sequence = sequence;
         s.saved.digest = digest;
-        s.saved.last_checked = Utc::now().timestamp();
+        s.saved.last_checked = now;
         if self.persist(&s.saved).is_err() {
             s.saved = old;
             return Err("UPDATE_STORAGE");
@@ -1130,15 +1150,23 @@ impl UpdateService {
             s.observed_package_url = None;
         }
         s.catalog_verified = true;
+        s.catalog_expires_at = DateTime::parse_from_rfc3339(&catalog.expires_at)
+            .map_err(|_| "UPDATE_CATALOG")?
+            .timestamp();
         s.linux_release_version = browser_version;
         s.candidate = release;
         s.phase = if s.candidate.is_some() {
             "available"
+        } else if linux_unavailable {
+            "unavailable"
         } else {
             "up_to_date"
         };
         s.error = None;
         drop(s);
+        if linux_unavailable {
+            self.remove_owned_package()?;
+        }
         if let Ok(release) = self.candidate()
             && let Ok(receipt) = self.verify_cached_package(&release)
         {
@@ -1150,6 +1178,7 @@ impl UpdateService {
         Ok(())
     }
     fn download_inner(&self) -> Result<()> {
+        self.check_cached_catalog()?;
         let release = self.candidate()?;
         let (source, base) = {
             let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
@@ -1184,7 +1213,7 @@ impl UpdateService {
             )?;
             file.sync_all().map_err(|_| "UPDATE_STORAGE")?;
             drop(file);
-            self.verify_desktop_signature(&partial, &release)?;
+            self.verify_platform_asset(&partial, &release)?;
             fs::rename(&partial, self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
             let mut observed = response.url().clone();
             // Download redirects may carry signed query parameters.
@@ -1277,7 +1306,12 @@ impl UpdateService {
             return Err("UPDATE_PACKAGE");
         }
         drop(state);
-        self.verify_file(release)?;
+        if let Err(code) = self.verify_file(release) {
+            if self.target == LINUX_DEB && code == "UPDATE_PACKAGE" {
+                self.remove_owned_package()?;
+            }
+            return Err(code);
+        }
         Ok(receipt)
     }
 
@@ -1287,23 +1321,32 @@ impl UpdateService {
         if !metadata.is_file() || metadata.len() != release.size {
             return Err("UPDATE_PACKAGE");
         }
-        let mut file = File::open(&path).map_err(|_| "UPDATE_PACKAGE")?;
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 65536];
-        loop {
-            let n = file.read(&mut buffer).map_err(|_| "UPDATE_PACKAGE")?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buffer[..n]);
-        }
-        if format!("{:x}", hash.finalize()) != release.sha256 {
-            return Err("UPDATE_PACKAGE");
-        }
-        self.verify_desktop_signature(&path, release)
+        let mut file = crate::attachments::open_input(&path).map_err(|_| "UPDATE_PACKAGE")?;
+        copy_verified(
+            &mut file,
+            &mut std::io::sink(),
+            release,
+            &AtomicBool::new(false),
+            |_| Ok(()),
+        )
+        .map_err(|_| "UPDATE_PACKAGE")?;
+        self.verify_platform_asset(&path, release)
     }
-    fn verify_desktop_signature(&self, path: &Path, release: &Release) -> Result<()> {
+    fn verify_platform_asset(&self, path: &Path, release: &Release) -> Result<()> {
+        if self.target == LINUX_DEB {
+            self.check_cached_catalog()?;
+            linux_deb::check_upgrade(&self.version, &release.version)?;
+        }
         verify_package_signature(path, release, &self.target, &self.trust)
+    }
+    fn check_cached_catalog(&self) -> Result<()> {
+        if self.target == LINUX_DEB {
+            let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            if !state.catalog_verified || state.catalog_expires_at <= Utc::now().timestamp() {
+                return Err("UPDATE_EXPIRED");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1321,6 +1364,7 @@ fn download_url_for(
     let suffix = match target {
         "windows-x86_64-nsis" => "windows-x64-setup.exe",
         "android-universal-apk" => "android.apk",
+        LINUX_DEB => "linux-amd64.deb",
         _ => return Err("UPDATE_UNSUPPORTED"),
     };
     let filename = format!("djhx-memo-{}-{suffix}", release.version);
@@ -1361,6 +1405,9 @@ fn verify_package_signature(
     target: &str,
     trust: &Trust,
 ) -> Result<()> {
+    if target == LINUX_DEB {
+        return linux_deb::package_identity(path, &release.version);
+    }
     if target != "windows-x86_64-nsis" {
         return Ok(());
     }
@@ -1445,7 +1492,7 @@ fn decode(
     now: i64,
     application_id: &str,
 ) -> Result<(Catalog, String, u64)> {
-    if bytes.len() as u64 > MAX_FEED {
+    if bytes.len() as u64 > MAX_CATALOG_BYTES {
         return Err("UPDATE_CATALOG");
     }
     let env: Envelope = serde_json::from_slice(bytes).map_err(|_| "UPDATE_CATALOG")?;
@@ -1516,6 +1563,17 @@ fn validate_release(r: &Release, target: &str, application_id: &str, trust: &Tru
         return Err("UPDATE_INCOMPATIBLE");
     }
     match target {
+        LINUX_DEB => {
+            if application_id != APPLICATION_ID
+                || r.android.is_some()
+                || r.signature.is_some()
+                || r.package_key_id.is_some()
+                || r.sha256.bytes().any(|b| b.is_ascii_uppercase())
+            {
+                return Err("UPDATE_CATALOG");
+            }
+            download_url_for(r, target, DownloadSource::Github, None)?;
+        }
         "windows-x86_64-nsis" if r.android.is_none() && url.path().ends_with(".exe") => {
             if r.signature.is_none()
                 || !r

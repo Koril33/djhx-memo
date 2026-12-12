@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "djhx-memo v1 API",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "description": "原生 HTTP API 描述；所属发行见 info.version，protocol_version=2。首次引导增量已定稿但未发布；新增端点和能力字段标为 x-djhx-status: not-released，见 sync-bootstrap.md。 笔记分享开发分支默认关闭，见 share.md。"
   },
   "security": [

@@ -3,6 +3,7 @@
   import type { CodeHighlights } from './lib/code-highlights';
   import { onMount } from 'svelte';
   import { DocumentStates } from './lib/document-states';
+  import { drawnSelection } from './lib/drawn-selection';
   import { generatedImageBlob, readClipboardBlob } from './lib/webkitPaste';
   import { LintController, type LintState } from './lib/lint-controller';
   import { ruleDescriptions } from './lib/markdown-lint';
@@ -16,7 +17,6 @@
   import {
     Decoration,
     EditorView,
-    drawSelection,
     keymap,
     highlightActiveLine,
     lineNumbers,
@@ -341,7 +341,7 @@
         history(),
         // WebKitGTK can leave a native caret rectangle after a note changes
         // while the editor is blurred. Keep the real selection for input.
-        drawEditorSelection ? drawSelection() : [],
+        drawEditorSelection ? drawnSelection : [],
         highlightActiveLine(),
         lineNumbers(),
         markdown(),

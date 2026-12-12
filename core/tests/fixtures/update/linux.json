@@ -1,0 +1,27 @@
+{
+  "trust": {
+    "feed": "https://updates.example.invalid/catalog",
+    "catalog_keys": {
+      "linux-test": "dW50cnVzdGVkIGNvbW1lbnQ6IExpbnV4IGNhdGFsb2cgdGVzdCBwdWJsaWMga2V5ClJXUVFBQUFBQUFBQUFGUEJYV2hUZVphZFl6YzFUZHFiQzRjenBHVXlrQlhZMksrN3BSSFI5TTJSCg=="
+    },
+    "package_keys": {}
+  },
+  "available": {
+    "envelope_version": 1,
+    "key_id": "linux-test",
+    "payload_base64": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiYXBwbGljYXRpb25faWQiOiJzaXRlLmRqaHgubWVtbyIsImNoYW5uZWwiOiJzdGFibGUiLCJzZXF1ZW5jZSI6IjEiLCJpc3N1ZWRfYXQiOiIyMDI2LTExLTEyVDAwOjAwOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI2LTExLTE5VDAwOjAwOjAwWiIsInRhcmdldHMiOnsibGludXgteDg2XzY0LWRlYiI6eyJ2ZXJzaW9uIjoiMC4zLjIiLCJ0YWciOiJ2MC4zLjIiLCJjb21taXQiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwibm90ZXMiOiJMaW51eCBjYXRhbG9nIGZpeHR1cmUiLCJ1cmwiOiJodHRwczovL2dpdGh1Yi5jb20vS29yaWwzMy9kamh4LW1lbW8vcmVsZWFzZXMvZG93bmxvYWQvdjAuMy4yL2RqaHgtbWVtby0wLjMuMi1saW51eC1hbWQ2NC5kZWIiLCJzaXplIjo3LCJzaGEyNTYiOiJmMTZkMDVlYzZiMjkyNDhkMmM2MWFkYjFlOTI2M2Y3OGU0ZjdiYWNlMWI5NTUwMTRhMmQxNzg3MmNmZTQwNjRkIiwic2lnbmF0dXJlIjpudWxsLCJwYWNrYWdlX2tleV9pZCI6bnVsbCwiYW5kcm9pZCI6bnVsbCwicHJvdG9jb2xzIjpbMl0sInNjaGVtYV9taW4iOjMsInNjaGVtYV9tYXgiOjMsIm1pbl91cGRhdGVyIjoxfX0sIndpdGhkcmF3biI6W119",
+    "signature": "untrusted comment: test signature\nRUQQAAAAAAAAAPx5z/fu8QB5ToqmUVXq28kygWnelevpXox3PiuBdzYE8HZEINx/HgYHQG4ZQcvVqXwKz4I3p9KAMCEDQsII2ws=\ntrusted comment: Linux catalog test vector\nbqRZR1N3xyXkBCiaYnzEu0R85wAVft4YT7hIn2YqAcDwlk7UFX6SQSlRI3HbHO0zmUbd97171dzWHEWqOKj/Cg==\n"
+  },
+  "withdrawn": {
+    "envelope_version": 1,
+    "key_id": "linux-test",
+    "payload_base64": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiYXBwbGljYXRpb25faWQiOiJzaXRlLmRqaHgubWVtbyIsImNoYW5uZWwiOiJzdGFibGUiLCJzZXF1ZW5jZSI6IjIiLCJpc3N1ZWRfYXQiOiIyMDI2LTExLTEyVDAwOjAwOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI2LTExLTE5VDAwOjAwOjAwWiIsInRhcmdldHMiOnsibGludXgteDg2XzY0LWRlYiI6eyJ2ZXJzaW9uIjoiMC4zLjIiLCJ0YWciOiJ2MC4zLjIiLCJjb21taXQiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwibm90ZXMiOiJMaW51eCBjYXRhbG9nIGZpeHR1cmUiLCJ1cmwiOiJodHRwczovL2dpdGh1Yi5jb20vS29yaWwzMy9kamh4LW1lbW8vcmVsZWFzZXMvZG93bmxvYWQvdjAuMy4yL2RqaHgtbWVtby0wLjMuMi1saW51eC1hbWQ2NC5kZWIiLCJzaXplIjo3LCJzaGEyNTYiOiJmMTZkMDVlYzZiMjkyNDhkMmM2MWFkYjFlOTI2M2Y3OGU0ZjdiYWNlMWI5NTUwMTRhMmQxNzg3MmNmZTQwNjRkIiwic2lnbmF0dXJlIjpudWxsLCJwYWNrYWdlX2tleV9pZCI6bnVsbCwiYW5kcm9pZCI6bnVsbCwicHJvdG9jb2xzIjpbMl0sInNjaGVtYV9taW4iOjMsInNjaGVtYV9tYXgiOjMsIm1pbl91cGRhdGVyIjoxfX0sIndpdGhkcmF3biI6WyJsaW51eC14ODZfNjQtZGViQDAuMy4yIl19",
+    "signature": "untrusted comment: test signature\nRUQQAAAAAAAAAGF4UZFsR1HAtMabR0FRxA5bmNjLZIoYSn0MXoOF76g6CW3jZVY6309k9gDoSR5OHZGoBJUSXN3cjWnVOY4zMww=\ntrusted comment: Linux catalog test vector\nXgu0BrEwQnaccMll6vx4VMs6fCPW4vcOkLYkznMvB5E9pzUr+xAq/tyW/0eMwAOy82D8yZ6xsCLTLdG6ogfNCw==\n"
+  },
+  "absent": {
+    "envelope_version": 1,
+    "key_id": "linux-test",
+    "payload_base64": "eyJzY2hlbWFfdmVyc2lvbiI6MSwiYXBwbGljYXRpb25faWQiOiJzaXRlLmRqaHgubWVtbyIsImNoYW5uZWwiOiJzdGFibGUiLCJzZXF1ZW5jZSI6IjMiLCJpc3N1ZWRfYXQiOiIyMDI2LTExLTEyVDAwOjAwOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI2LTExLTE5VDAwOjAwOjAwWiIsInRhcmdldHMiOnt9LCJ3aXRoZHJhd24iOltdfQ==",
+    "signature": "untrusted comment: test signature\nRUQQAAAAAAAAAOjpQ5w4rGxgJhJfbnQIsO8gb7/9DTBe+D/gv1QoBu21ygDv9FlDQeMZW3MufO0N6Xt87iZZs9gxgUWgnV9bMA8=\ntrusted comment: Linux catalog test vector\ntM7mSMpvHE0qpSMXl7cj8Kiz7qPx/7gG1nhtTQ7Ljvl/cBWM7F2cqvJR29z4r297Da30ANy2ypRGkn3zmL0ECQ==\n"
+  }
+}

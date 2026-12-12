@@ -232,7 +232,7 @@ fn catalog_tampering_unknown_keys_wrong_clock_and_oversize_fail_closed() {
     ));
     assert!(matches!(
         decode(
-            &vec![b' '; MAX_FEED as usize + 1],
+            &vec![b' '; MAX_CATALOG_BYTES as usize + 1],
             &trust,
             now(),
             "app.djhx.memo"

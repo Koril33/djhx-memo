@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>DJHX MEMO</vendor>
+  <action id="site.djhx.memo.install-deb">
+    <description>Install a verified DJHX MEMO update</description>
+    <description xml:lang="zh_CN">安装已验证的阳墨随记更新</description>
+    <message>Administrator authentication is required to update DJHX MEMO.</message>
+    <message xml:lang="zh_CN">更新阳墨随记需要管理员授权。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/djhx-memo/install-deb</annotate>
+  </action>
+</policyconfig>

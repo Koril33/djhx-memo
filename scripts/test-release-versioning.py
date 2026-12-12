@@ -296,6 +296,23 @@ class ArtifactTests(unittest.TestCase):
             with patch.object(artifacts, "run", return_value=text), self.assertRaises(ValueError):
                 artifacts.verify("android", apk, self.expected, build_tools=self.root)
 
+    def test_deb_protects_installed_updater_components_and_parent_directories(self):
+        def member(name, mode, kind=tarfile.REGTYPE):
+            entry = tarfile.TarInfo(name)
+            entry.type, entry.mode = kind, mode
+            return entry
+
+        private = "usr/libexec/djhx-memo"
+        files = [member("usr/bin/djhx-memo", 0o755), member(private + "/install-deb", 0o755),
+                 member(private + "/check-apt-plan", 0o755),
+                 member("usr/share/polkit-1/actions/site.djhx.memo.install-deb.policy", 0o644)]
+        artifacts.check_deb_members([member(private, 0o755, tarfile.DIRTYPE), *files])
+        for invalid in [files[:-1], [*files, files[1]], [*files, member(private, 0o775, tarfile.DIRTYPE)],
+                        [*files, member(private, 0o755, tarfile.SYMTYPE)],
+                        [*files[:1], member(files[1].name, 0o644), *files[2:]]]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                artifacts.check_deb_members(invalid)
+
     def test_windows_metadata_is_checked_without_path_interpolation(self):
         path = self.root / "djhx-memo-1.2.3-windows-x64-setup.exe"
         path.write_bytes(b"synthetic PE")

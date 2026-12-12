@@ -36,11 +36,14 @@ def main():
     for target, item in manifest["targets"].items():
         artifact = Path(item["file"])
         assets.extend(["--asset", target, str(artifact.resolve())])
-        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        digest = hashlib.sha256()
+        with artifact.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
         payload["targets"][target] = {
             "version": item["version"], "tag": "v" + item["version"], "commit": item["commit"],
             "notes": item.get("notes", ""), "url": item["url"], "size": artifact.stat().st_size,
-            "sha256": digest, "signature": Path(item["signature_file"]).read_text().strip() if item.get("signature_file") else None,
+            "sha256": digest.hexdigest(), "signature": Path(item["signature_file"]).read_text().strip() if item.get("signature_file") else None,
             "package_key_id": item.get("package_key_id"), "protocols": [2], "schema_min": 3, "schema_max": 3,
             "min_updater": 1, "android": item.get("android"),
         }

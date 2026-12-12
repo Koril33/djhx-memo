@@ -12,12 +12,12 @@
   import { formatTime, type Preferences } from './lib/preferences';
   export let language: 'zh-CN' | 'en';
   export let timeZone: Preferences['timeZone'];
-  export let install: () => Promise<void>;
+  export let install: (version: string, sha256: string) => Promise<void>;
   type Status = {
     phase: string;
     current_version: string;
     target: string;
-    candidate?: { version: string; size: number; notes: string };
+    candidate?: { version: string; size: number; notes: string; sha256: string };
     error?: string;
     downloaded: number;
     last_checked: number;
@@ -52,6 +52,7 @@
   $: errorCode = installError || (status?.error !== 'UPDATE_CANCELED' ? status?.error : '');
   $: phase = status?.phase ?? 'idle';
   const names: Record<string, [string, string]> = {
+    unavailable: ['此渠道暂无可安装包', 'No package available for this channel'],
     idle: ['尚未检查', 'Not checked'],
     checking: ['正在检查', 'Checking'],
     available: ['发现新版本', 'Update available'],
@@ -100,6 +101,22 @@
       '未能安全保存全部空间，已暂停安装。',
       'Could not safely save all spaces. Installation paused.',
     ],
+    UPDATE_LINUX_AUTH: [
+      '系统授权未完成。可以重试，或另存已验证的 DEB 后手动安装。',
+      'Authorization was not completed. Retry or save the verified DEB to install manually.',
+    ],
+    UPDATE_LINUX_BUSY: [
+      '系统包管理器正忙。请在当前事务完成后重试。',
+      'The package manager is busy. Retry after it finishes.',
+    ],
+    UPDATE_LINUX_STATE: [
+      '请通过系统包管理器检查安装状态。',
+      'Check the installation status in your system package manager.',
+    ],
+    UPDATE_LINUX_APT: [
+      '安装未完成。请检查系统包管理器中的依赖或安装记录。',
+      'Installation did not complete. Check package dependencies and the system package log.',
+    ],
     UPDATE_INSTALL: [
       '安装未完成，可以重试或手动安装。',
       'Installation did not complete. Retry or install manually.',
@@ -109,6 +126,7 @@
       'Unsupported release catalog. Installation blocked.',
     ],
     UPDATE_NOT_CONFIGURED: ['尚未配置正式更新签名。', 'Update signing is not configured.'],
+    UPDATE_UNAVAILABLE: ['此渠道暂无可安装包。', 'No package available for this channel.'],
     UPDATE_BUSY: ['已有更新任务正在进行。', 'An update is already running.'],
   };
   $: zh = language === 'zh-CN';
@@ -151,11 +169,13 @@
     return action(phase === 'available' ? 'download' : 'check');
   }
   async function apply() {
+    const approved = status?.candidate;
+    if (!approved) return;
     await runUpdateCommand(async () => {
       installing = true;
       installError = '';
       try {
-        await install();
+        await install(approved.version, approved.sha256);
       } catch (e) {
         installError = e instanceof Error ? e.message : String(e);
       } finally {
@@ -215,9 +235,13 @@
           ? zh
             ? 'Linux · 系统软件包管理'
             : 'Linux · System packages'
-          : zh
-            ? 'Windows · 稳定版'
-            : 'Windows · Stable'}
+          : status?.target === 'linux-x86_64-deb'
+            ? 'Linux DEB'
+            : status?.target === 'windows-x86_64-nsis'
+              ? zh
+                ? 'Windows · 稳定版'
+                : 'Windows · Stable'
+              : '—'}
       </p>
     </div>
     <span
@@ -402,6 +426,16 @@
       {#if errorCode}<div class="update-error" role="alert">
           <Icon name="circle-alert" size={18} /><span>{label(errors[errorCode])}</span>
         </div>{/if}
+      {#if status?.target === 'linux-x86_64-deb'}
+        <p class="update-muted">
+          {zh
+            ? '稳定渠道 · 系统将请求管理员授权，APT 会安装此 DEB 及必要依赖。'
+            : 'Stable channel · The system will request administrator authorization to install this DEB and its required dependencies.'}
+        </p>
+        <button class="text-button" on:click={() => action('download_page')}
+          >{zh ? '在浏览器打开下载页' : 'Open download in browser'}</button
+        >
+      {/if}
       <div class="update-actions">
         {#if phase !== 'downloading'}<button
             class="primary-button"
@@ -415,9 +449,13 @@
                   : 'refresh-cw'}
               size={17}
             />{phase === 'ready'
-              ? zh
-                ? '安装并重启'
-                : 'Install and restart'
+              ? status?.target === 'linux-x86_64-deb'
+                ? zh
+                  ? '保存并安装'
+                  : 'Save and install'
+                : zh
+                  ? '安装并重启'
+                  : 'Install and restart'
               : phase === 'available'
                 ? zh
                   ? '下载更新'

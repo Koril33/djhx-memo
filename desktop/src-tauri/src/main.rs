@@ -170,11 +170,15 @@ fn runtime_info(state: State<'_, Backend>) -> RuntimeInfo {
     }
 }
 
-fn show_window(app: &tauri::AppHandle) {
+fn reveal_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
     }
+}
+
+fn show_window(app: &tauri::AppHandle) {
+    reveal_window(app);
     // Defer moving focus into the webview until activation settles. Moving focus
     // synchronously during show/unminimize is the trigger behind WebView2's
     // "IME composition window detaches to the screen origin" on window restore.
@@ -185,6 +189,23 @@ fn show_window(app: &tauri::AppHandle) {
             let _ = window.set_focus();
         }
     });
+}
+
+static NEXT_TRAY_DRAFT: AtomicU64 = AtomicU64::new(1);
+static PENDING_TRAY_DRAFT: AtomicU64 = AtomicU64::new(0);
+
+/// The frontend asks for native activation only while its originating tray
+/// command still owns focus. Discard acknowledgements after blur or replacement.
+#[tauri::command]
+fn activate_draft_window(window: tauri::WebviewWindow, activation: u64) -> bool {
+    window.label() == "main"
+        && activation != 0
+        && PENDING_TRAY_DRAFT
+            .compare_exchange(activation, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        && window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true)
+        && window.set_focus().is_ok()
 }
 
 fn request_lifecycle(app: &tauri::AppHandle, desired: Lifecycle) {
@@ -628,6 +649,10 @@ fn open_native_window(
     id: String,
     window_config: tauri::utils::config::WindowConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    if !update::linux::may_open(app, &paths, &id) {
+        return Ok(());
+    }
     djhx_memo_core::prepare_storage(paths.clone(), id.clone())?;
     let effective =
         djhx_memo_core::storage_locations::effective_storage_paths(paths.clone(), id.clone())?;
@@ -642,18 +667,11 @@ fn open_native_window(
     app.manage(storage::BootstrapPaths(paths.clone()));
     app.manage(effective.clone());
     app.manage(djhx_memo_core::NativePreferences::new(effective));
-    let supports_updates =
-        cfg!(all(windows, target_arch = "x86_64")) && id == djhx_memo_core::APPLICATION_ID;
+    let target = update::target(&id);
+    let supports_updates = matches!(target, "windows-x86_64-nsis" | "linux-x86_64-deb");
     let updates = djhx_memo_core::UpdateService::new(
         paths,
-        if supports_updates {
-            "windows-x86_64-nsis"
-        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            "linux-browser-deb"
-        } else {
-            "system-managed"
-        }
-        .into(),
+        target.into(),
         env!("CARGO_PKG_VERSION").into(),
         0,
         id.clone(),
@@ -733,8 +751,10 @@ fn open_native_window(
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_window(app),
             "new" => {
-                show_window(app);
-                let _ = app.emit_to("main", "memo-new", ());
+                reveal_window(app);
+                let id = NEXT_TRAY_DRAFT.fetch_add(1, Ordering::Relaxed);
+                PENDING_TRAY_DRAFT.store(id, Ordering::Release);
+                let _ = app.emit_to("main", "memo-new", id);
             }
             "sync" => {
                 let _ = app.emit_to("main", "memo-sync", ());
@@ -837,6 +857,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
+                PENDING_TRAY_DRAFT.store(0, Ordering::Release);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 request_lifecycle(window.app_handle(), Lifecycle::Hide);
@@ -856,6 +879,7 @@ fn main() {
             paste::begin_image_paste, paste::image_paste_chunk, paste::finish_image_paste, paste::abandon_image_paste,
             attachment::prepare_local_images,
             frontend_ready,
+            activate_draft_window,
             request_hide,
             set_presentation,
             storage::read_presentation,

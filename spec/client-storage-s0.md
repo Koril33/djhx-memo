@@ -62,7 +62,7 @@ server URL 按数据模型规范化后比较，不依赖 username；正式持久
 
 ### 3.3 更新安装状态
 
-UpdateState 的 accepted_sequence/digest 只是 anchor 的副本。installer 只登记本应用已验证包及原生创建的会话；Android session/versionCode、兼容安装 URI、回调 UUID 与缓存相对路径均核验归属，Windows 的 Android 字段为空。callback_ids 最多 128，已消费回调移除；外部 JSON 不能授权安装或任意 URI。未知结果先查询系统会话/包状态，不重复提交安装。终态解除缓存引用后才可清理；Linux installer 必须为空，仍仅有浏览器下载入口。
+UpdateState 的 accepted_sequence/digest 只是 anchor 的副本。installer 只登记本应用已验证包及原生创建的会话；Android session/versionCode、兼容安装 URI、回调 UUID 与缓存相对路径均核验归属，Windows 的 Android 字段为空。callback_ids 最多 128，已消费回调移除；外部 JSON 不能授权安装或任意 URI。未知结果先查询系统会话/包状态，不重复提交安装。终态解除缓存引用后才可清理；Linux 的通用 installer 字段仍为空。支持 DEB 更新的原生进程将本次 UUID、原版本、目标版本与 SHA-256 单独写入固定的 `bootstrap/linux-deb-attempt.json`，在加载笔记前结合系统事务与实际 dpkg 状态恢复。该回执随设备保留，排除于迁移和数据备份。root 安装器独立保存防回放锚与提交状态，详见 [DEB 契约](linux-deb-updates.md)。
 
 ## 4. ZIP/ZIP64 归档 1
 
@@ -171,7 +171,7 @@ Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF
 
 默认 memo 和 GitHub 沿既有来源；custom 只接受用户在可信设置中选择的 HTTPS 基址：无 userinfo、query、fragment，使用 IDNA 规范主机和有效端口，路径由标准 URL 库拼接固定 `v<version>/<产品文件名>`。拒绝 `.`/`..`、编码分隔符、控制字符与 scheme-relative URL；不从目录的任意字段拼接目标路径。镜像请求不发账号 token/cookie，不复用账号 HTTP 客户端，不跟随镜像重定向。
 
-签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。Linux 保留浏览器下载和系统安装。使用自定义镜像时，用户可发起签名目录核验，取统一发行的已签名版本号拼接该版本的 DEB 地址。目录的 Windows 条目不提供 DEB 摘要，Linux 也不在应用内下载、核验或安装 DEB。
+签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。0.3.0–0.3.1 的 Linux 浏览器适配器在使用自定义镜像时，取已签名的统一发行版本号拼接 DEB 地址。该目录的 Windows 条目只绑定 Windows 制品。0.3.2 的受支持 DEB 使用独立签名目标绑定 Linux 包摘要和大小，其余镜像路径约束继续适用。见 [Linux DEB 更新](linux-deb-updates.md)。
 
 ## 9. 声明式验证与实施边界
 
