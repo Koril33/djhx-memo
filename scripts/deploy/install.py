@@ -26,7 +26,7 @@ def install(source, validator, public_key):
         atomic_bytes(dst, data, mode)
         os.chown(dst, 0, 0)
         hashes[str(dst)] = hashlib.sha256(data).hexdigest()
-    for name in ["__init__.py", "common.py", "controller.py", "ssh_entry.py"]:
+    for name in ["__init__.py", "common.py", "http.py", "controller.py", "ssh_entry.py"]:
         put(source / "scripts/deploy" / name, root / "deploy" / name, 0o644)
     (root / "tools").mkdir(exist_ok=True, mode=0o755)
     for name in ["prepare-download-assets.py", "publish-download-assets.py", "check-deploy-site.py"]:

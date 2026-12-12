@@ -36,6 +36,40 @@ class OwnerCLI(unittest.TestCase):
     def setUp(self):
         self.cli = load_script("release")
 
+    def test_status_query_transient_failure_recovers_without_dispatch(self):
+        with patch.object(self.cli, "gh", side_effect=[DeployError("COMMAND_FAILED: gh"), '{"status":"in_progress"}']) as gh, patch.object(self.cli.time, "sleep"):
+            self.assertEqual(self.cli.gh_status_query("run", "view", "123", fields="status")["status"], "in_progress")
+        self.assertEqual(gh.call_count, 2)
+        self.assertTrue(all(call.args[:2] == ("run", "view") for call in gh.call_args_list))
+
+    def test_status_query_timeout_is_bounded_and_reports_unknown_state(self):
+        with patch.object(self.cli, "gh", side_effect=DeployError("COMMAND_TIMEOUT: gh")) as gh, patch.object(self.cli.time, "sleep"), self.assertRaisesRegex(DeployError, "STATUS_QUERY_UNAVAILABLE_QUERY_STATUS"):
+            self.cli.gh_status_query("run", "view", "123", fields="status")
+        self.assertEqual(gh.call_count, 3)
+        self.assertTrue(all(call.kwargs["timeout"] == 30 for call in gh.call_args_list))
+
+    def test_bad_status_output_retries_without_treating_it_as_an_empty_list(self):
+        responses = ['[{"databaseId":', '[{}]', '[{"databaseId":42}]']
+        with patch.object(self.cli, "gh", side_effect=responses), patch.object(self.cli.time, "sleep") as sleep:
+            self.assertEqual(self.cli.gh_status_query("run", "list", fields="databaseId"), [{"databaseId": 42}])
+        self.assertEqual(sleep.call_args_list, [unittest.mock.call(1), unittest.mock.call(2)])
+
+    def test_preflight_missing_fields_stops_before_publish(self):
+        with patch.object(self.cli, "gh", return_value='[{}]') as query, patch.object(self.cli.time, "sleep"):
+            with self.assertRaisesRegex(DeployError, "STATUS_QUERY_UNAVAILABLE_QUERY_STATUS"):
+                self.cli.check_outstanding_runs("a" * 40)
+            self.assertEqual(query.call_count, 3)
+            self.assertTrue(all(c.args[:2] == ("run", "list") for c in query.call_args_list))
+
+    def test_invalid_attempt_does_not_select_a_previous_run(self):
+        with patch.object(self.cli, "gh", side_effect=['{"attempt":null}', '{"attempt":2}']), patch.object(self.cli.time, "sleep"):
+            self.assertEqual(self.cli.gh_status_query("run", "view", "123", fields="attempt"), {"attempt": 2})
+
+    def test_status_retry_cannot_be_used_for_dispatch(self):
+        with patch.object(self.cli, "gh") as gh, self.assertRaisesRegex(DeployError, "STATUS_QUERY_ONLY"):
+            self.cli.gh_status_query("workflow", "run", "production-release.yml", fields="status")
+        gh.assert_not_called()
+
     def test_dirty_tree_fails_before_remote_mutation(self):
         with patch.object(self.cli, "git", return_value=" M changed") as git:
             with self.assertRaisesRegex(DeployError, "WORKTREE_NOT_CLEAN"):
@@ -64,7 +98,8 @@ class OwnerCLI(unittest.TestCase):
 
     def test_resume_before_reservation_reruns_original_build(self):
         cli = self.cli
-        def gh(*args):
+        def gh(*args, timeout=None):
+            self.assertEqual(timeout, 30 if args[:2] in {("run", "list"), ("run", "view")} else None)
             if args[0] == "api":
                 return json.dumps({"object": {"type": "commit", "sha": "a" * 40}})
             if args[:2] == ("run", "list"):
@@ -92,7 +127,8 @@ class OwnerCLI(unittest.TestCase):
         cli = self.cli
         fake = unittest.mock.Mock()
         fake.status.side_effect = DeployError("UNKNOWN_RELEASE")
-        def gh(*args):
+        def gh(*args, timeout=None):
+            self.assertEqual(timeout, 30 if args[:2] == ("run", "list") else None)
             if args[0] == "api":
                 return json.dumps({"object": {"type": "commit", "sha": "a" * 40}})
             if args[:2] == ("run", "list"):

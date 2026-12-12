@@ -15,11 +15,11 @@ import stat
 import subprocess
 import tempfile
 import time
-import urllib.request
 
 from deploy.common import (DeployError, MAX_BUNDLE, VERSION, atomic_bytes, atomic_json,
                            canonical, check_publication_inventory, checked_file, copy_tree, deployed_asset_names, digest, extract,
                            identity, loads, public_tree, require, sync_dir, valid_id)
+from deploy.http import fetch
 
 PHASES = ["RESERVED", "CATALOG_READY", "SERVICE_READY", "RELEASE_PUBLIC",
           "MIRROR_READY", "SITE_READY", "FEED_COMMITTED", "COMPLETE"]
@@ -42,23 +42,6 @@ def run(args, timeout=120, env=None, data=None):
         raise DeployError("COMMAND_UNAVAILABLE_OR_TIMEOUT") from exc
     require(result.returncode == 0, "COMMAND_FAILED")
     return result.stdout
-
-
-def fetch(url, expected=None):
-    try:
-        with urllib.request.urlopen(url, timeout=45) as response:
-            h, size, body = hashlib.sha256(), 0, bytearray()
-            while chunk := response.read(1024 * 1024):
-                size += len(chunk)
-                require(size <= (expected["size"] if expected else 4 * 1024 * 1024), "HTTP_TOO_LARGE")
-                h.update(chunk)
-                if expected is None:
-                    body.extend(chunk)
-        if expected:
-            require(size == expected["size"] and h.hexdigest() == expected["sha256"], "PUBLIC_ASSET_MISMATCH")
-        return bytes(body)
-    except (OSError, ValueError) as exc:
-        raise DeployError("PUBLIC_HTTP_FAILED") from exc
 
 
 class Controller:
