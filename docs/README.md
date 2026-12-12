@@ -4,7 +4,7 @@
 
 ## 入口
 
-- 0.3.2：[三项发行契约](../spec/client-0.3.2.md) · [实施顺序与验收矩阵](client-0.3.2-development.md) · [范围评审](reviews/client-0.3.2-scope-review.md) · [实施交叉评审](reviews/client-0.3.2-implementation.md) · [候选验证](releases/0.3.2-validation.md)。
+- 0.3.2：[三项发行契约](../spec/client-0.3.2.md) · [实施顺序与验收矩阵](client-0.3.2-development.md) · [范围评审](reviews/client-0.3.2-scope-review.md) · [实施交叉评审](reviews/client-0.3.2-implementation.md) · [发行与候选验证](releases/0.3.2-validation.md)。
 
 - 0.3.0 开发：[发行范围与编辑器契约](../spec/client-0.3.0.md)、[开发与验收计划](client-0.3.0-development.md)。
 
