@@ -236,7 +236,7 @@ func TestMaintenanceCopiesSchemaTwoWithoutMigrating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer checkClose(t, store)
 	ctx := context.Background()
 	if err := store.IntegrityCheck(ctx); err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestMaintenanceCopiesSchemaTwoWithoutMigrating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer backup.Close()
+	defer checkClose(t, backup)
 	for _, opened := range []*Store{store, backup} {
 		if err := opened.validateMigrations(2); err != nil {
 			t.Fatal(err)

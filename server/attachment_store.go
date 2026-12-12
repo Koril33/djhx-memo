@@ -34,19 +34,20 @@ type attachmentLabConfig struct {
 }
 
 type attachmentLab struct {
-	root      *os.Root
-	rootLock  *os.File
-	users     accountScope
-	paused    bool
-	quota     int64
-	closed    atomic.Bool
-	closeOnce sync.Once
-	mu        sync.Mutex
-	active    map[string]int
-	total     int
-	files     int
-	bytes     int64 // Reserved, installed, and retained bytes, not the published quota.
-	capacity  int64
+	root        *os.Root
+	rootLock    *os.File
+	users       accountScope
+	paused      bool
+	quota       int64
+	closed      atomic.Bool
+	closeOnce   sync.Once
+	mu          sync.Mutex
+	active      map[string]int
+	total       int
+	publicReads int
+	files       int
+	bytes       int64 // Reserved, installed, and retained bytes, not the published quota.
+	capacity    int64
 }
 
 func newAttachmentLab(s *Server, cfg *attachmentLabConfig) (*attachmentLab, error) {
@@ -114,11 +115,40 @@ func lockAttachmentFiles(dir string) (*os.Root, *os.File, error) {
 }
 
 func (a *attachmentLab) close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.closed.Store(true)
+	a.closeIfIdle()
+}
+
+// Called under mu. Shutdown must stop admission immediately without waiting
+// for HTTP handlers or closing the root they still need for upload cleanup.
+func (a *attachmentLab) closeIfIdle() {
+	if !a.closed.Load() || a.total != 0 || a.publicReads != 0 {
+		return
+	}
 	a.closeOnce.Do(func() {
 		_ = a.root.Close()
 		_ = a.rootLock.Close()
 	})
+}
+
+// Public images have separate request limits and only share the root lifetime.
+func (a *attachmentLab) beginPublicRead() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed.Load() {
+		return false
+	}
+	a.publicReads++
+	return true
+}
+
+func (a *attachmentLab) endPublicRead() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.publicReads--
+	a.closeIfIdle()
 }
 
 func (a *attachmentLab) enabled(owner identity) bool {
@@ -133,8 +163,7 @@ func (a *attachmentLab) syncDir() error {
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
-	return dir.Sync()
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func (a *attachmentLab) bind(s *Store) error {
@@ -170,8 +199,8 @@ func (a *attachmentLab) bind(s *Store) error {
 				markerPresent = true
 				continue
 			}
-			id := strings.TrimPrefix(strings.TrimPrefix(name, "blob-"), "stage-")
-			if dbID == "" || !(strings.HasPrefix(name, "blob-") || strings.HasPrefix(name, "stage-")) || !uuidPattern.MatchString(id) || info.Size() > attachmentMaxBytes {
+			prefix, id, found := strings.Cut(name, "-")
+			if dbID == "" || !found || (prefix != "blob" && prefix != "stage") || !uuidPattern.MatchString(id) || info.Size() > attachmentMaxBytes {
 				return errors.New("unbound file in attachment lab directory")
 			}
 			a.bytes += info.Size()
@@ -210,7 +239,7 @@ func (a *attachmentLab) bind(s *Store) error {
 		return err
 	}
 	raw, err := io.ReadAll(io.LimitReader(m, 37))
-	m.Close()
+	err = errors.Join(err, m.Close())
 	if err != nil || !uuidPattern.Match(raw) || (dbID != "" && dbID != string(raw)) {
 		return errors.New("attachment lab directory belongs to another database")
 	}
@@ -239,6 +268,7 @@ func (a *attachmentLab) releaseSlot(user string) {
 	if a.active[user] == 0 {
 		delete(a.active, user)
 	}
+	a.closeIfIdle()
 }
 
 func (a *attachmentLab) reserve(n int64) bool {

@@ -45,7 +45,7 @@ func backupAttachmentLab(ctx context.Context, store *Store, a *attachmentLab, de
 	// must also stop note writers and must not restart this lab instance.
 	a.mu.Lock()
 	a.closed.Store(true)
-	active := a.total
+	active := a.total + a.publicReads
 	a.mu.Unlock()
 	if active != 0 {
 		return errors.New("attachment requests still running")

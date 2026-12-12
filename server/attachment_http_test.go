@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,9 +53,8 @@ func (e *testEnv) imageRequest(method, path, token, epoch, mime string, body []b
 	if err != nil {
 		return imageResponse{err: err}
 	}
-	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
-	return imageResponse{resp.StatusCode, raw, resp.Header, err}
+	return imageResponse{resp.StatusCode, raw, resp.Header, errors.Join(err, resp.Body.Close())}
 }
 
 func imagePath(data []byte) (string, string) {
@@ -130,7 +130,7 @@ func TestAttachmentLabHTTPAndSchemaIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer plainStore.Close()
+	defer checkClose(t, plainStore)
 	if err := plainStore.Backup(context.Background(), filepath.Join(t.TempDir(), "db-only-plain.sqlite")); err == nil {
 		t.Fatal("ordinary backup ignored the paired object root")
 	}
@@ -227,6 +227,169 @@ func TestAttachmentLabHTTPAndSchemaIsolation(t *testing.T) {
 	assertImageStatus(t, reopened.imageRequest("GET", path, a.Token, cfg.Epoch, "", nil), 200)
 	assertImageStatus(t, reopened.imageRequest("PUT", path, a.Token, cfg.Epoch, "image/png", p), 503)
 	assertImageStatus(t, reopened.imageRequest("POST", attachmentPrefix+"/gc", a.Token, cfg.Epoch, "application/json", []byte(`{"dry_run":true,"ignore_grace":false}`)), 503)
+}
+
+type faultyStage struct {
+	*os.File
+	fault  string
+	closes int
+}
+
+func (f *faultyStage) Seek(offset int64, whence int) (int64, error) {
+	if f.fault == "trailing" {
+		if _, err := f.Write([]byte{0}); err != nil {
+			return 0, err
+		}
+	}
+	return f.File.Seek(offset, whence)
+}
+
+func (f *faultyStage) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	if n > 0 && f.fault == "readback" {
+		p[0] ^= 1
+	}
+	return n, err
+}
+
+func (f *faultyStage) Sync() error {
+	if f.fault == "sync" {
+		return errors.New("synthetic sync failure")
+	}
+	return f.File.Sync()
+}
+
+func (f *faultyStage) Close() error {
+	f.closes++
+	if err := f.File.Close(); err != nil {
+		return err
+	}
+	if f.fault == "close" {
+		return errors.New("synthetic delayed write failure")
+	}
+	return nil
+}
+
+func TestAttachmentStageFailuresBlockPublication(t *testing.T) {
+	p, _ := attachmentExamples(t)
+	_, digest := imagePath(p)
+	for _, tc := range []struct{ fault, want string }{
+		{"readback", "SERVER_BUSY"},
+		{"trailing", "SERVER_BUSY"},
+		{"sync", "ATTACHMENT_STORAGE_FULL"},
+		{"close", "ATTACHMENT_STORAGE_FULL"},
+		{"", ""},
+	} {
+		file, err := os.CreateTemp(t.TempDir(), "stage-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage := &faultyStage{File: file, fault: tc.fault}
+		m := attachmentObject{Size: int64(len(p)), Digest: digest, MIME: "image/png"}
+		err = prepareAttachment(stage, bytes.NewReader(p), &m)
+		if stage.closes != 1 {
+			t.Fatalf("%s: stage closed %d times", tc.fault, stage.closes)
+		}
+		if tc.want == "" {
+			if err != nil || m.Width != 2 || m.Height != 3 {
+				t.Fatal("valid stage was not ready")
+			}
+		} else if err == nil || internal(err).Code != tc.want || !internal(err).Retryable {
+			t.Fatalf("%s: expected retryable %s, got %v", tc.fault, tc.want, err)
+		}
+	}
+}
+
+func TestAttachmentBindingRejectsDoublePrefix(t *testing.T) {
+	s, cfg, a, _, _, _, _ := labStore(t)
+	root := filepath.Join(t.TempDir(), "blobs")
+	cfg.attachmentLab = &attachmentLabConfig{dir: root, users: []string{a.UserID}}
+	env := attachEnv(t, s, cfg)
+	env.http.Close()
+	if err := env.api.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(root, "blob-stage-"+uuid())
+	if err := os.WriteFile(name, []byte("unrecognized"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if api, err := New(s, cfg); err == nil {
+		_ = api.Shutdown(context.Background())
+		t.Fatal("accepted a doubly prefixed generation")
+	}
+	if _, err := os.Stat(name); err != nil {
+		t.Fatal("unrecognized file was not preserved")
+	}
+}
+
+func TestAttachmentShutdownDrainsBeforeUnlock(t *testing.T) {
+	t.Run("upload-last", func(t *testing.T) { checkShutdownDrain(t, true) })
+	t.Run("public-read-last", func(t *testing.T) { checkShutdownDrain(t, false) })
+}
+
+func checkShutdownDrain(t *testing.T, uploadLast bool) {
+	s, cfg, a, _, _, _, _ := labStore(t)
+	root := filepath.Join(t.TempDir(), "blobs")
+	cfg.attachmentLab = &attachmentLabConfig{dir: root, users: []string{a.UserID}}
+	p, _ := attachmentExamples(t)
+	path, _ := imagePath(p)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	s.failpoint = func(name string) error {
+		if name == "attachment_before_publish" {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	env := attachEnv(t, s, cfg)
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	done := make(chan imageResponse, 1)
+	go func() { done <- env.imageRequest("PUT", path, a.Token, cfg.Epoch, "image/png", p) }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not reach publication barrier")
+	}
+	lab := env.api.attachments
+	if !lab.beginPublicRead() {
+		t.Fatal("public image reader was refused before shutdown")
+	}
+	if err := env.api.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if lab.beginPublicRead() || lab.slot(a.UserID) {
+		t.Fatal("shutdown admitted another reader")
+	}
+	assertLocked := func() {
+		t.Helper()
+		if dir, lock, err := lockAttachmentFiles(root); err == nil {
+			checkClose(t, dir)
+			checkClose(t, lock)
+			t.Fatal("attachment lock released during active request")
+		}
+	}
+	assertLocked()
+	if uploadLast {
+		lab.endPublicRead()
+		assertLocked()
+	}
+	unblock()
+	assertImageStatus(t, <-done, 503)
+	env.http.Close()
+	if !uploadLast {
+		assertLocked()
+		lab.endPublicRead()
+	}
+	if files, err := os.ReadDir(root); err != nil || len(files) != 2 {
+		t.Fatal("shutdown left an unpublished stage or generation")
+	}
+	restarted := attachEnv(t, s, cfg)
+	if restarted.api.attachments.bytes != 0 {
+		t.Fatal("shutdown charged an unpublished image")
+	}
+	assertImageStatus(t, restarted.imageRequest("HEAD", path, a.Token, cfg.Epoch, "", nil), 404)
 }
 
 func TestAttachmentLabPublishFencesAndQuotas(t *testing.T) {

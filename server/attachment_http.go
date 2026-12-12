@@ -303,34 +303,8 @@ func (s *Server) attachmentPut(w http.ResponseWriter, r *http.Request, owner ide
 		return apiError("ATTACHMENT_STORAGE_FULL")
 	}
 	staged = true
-	defer f.Close()
-	stream := http.MaxBytesReader(w, r.Body, m.Size)
-	h := sha256.New()
-	// Keep read and write failures distinct: a temporary write can fail after
-	// a successful read. Never return the OS path or the contents in errors.
-	if err = copyAttachmentBody(stream, io.MultiWriter(f, h), m.Size); err != nil {
+	if err = prepareAttachment(f, http.MaxBytesReader(w, r.Body, m.Size), &m); err != nil {
 		return err
-	}
-	if hex.EncodeToString(h.Sum(nil)) != m.Digest {
-		return apiError("ATTACHMENT_DIGEST_MISMATCH")
-	}
-	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return apiError("ATTACHMENT_STORAGE_FULL")
-	}
-	raw := make([]byte, m.Size)
-	if _, err = io.ReadFull(f, raw); err != nil {
-		return apiError("SERVER_BUSY")
-	}
-	dim, err := validateAttachmentImage(raw, m.MIME)
-	if errors.Is(err, errAttachmentMediaType) {
-		return apiError("ATTACHMENT_UNSUPPORTED_MEDIA_TYPE")
-	}
-	if err != nil {
-		return apiError("ATTACHMENT_INVALID_IMAGE")
-	}
-	m.Width, m.Height = dim.width, dim.height
-	if err = f.Sync(); err != nil {
-		return apiError("ATTACHMENT_STORAGE_FULL")
 	}
 	if err = a.root.Link(stage, final); err != nil {
 		return apiError("ATTACHMENT_STORAGE_FULL")
@@ -351,6 +325,57 @@ func (s *Server) attachmentPut(w http.ResponseWriter, r *http.Request, owner ide
 	}
 	w.Header().Set(attachmentEpochHeader, s.cfg.Epoch)
 	writeJSON(w, status, m)
+	return nil
+}
+
+type attachmentStage interface {
+	io.ReadWriteSeeker
+	io.Closer
+	Sync() error
+}
+
+// A delayed storage error can surface on Close even after Sync. Finish the
+// staging handle before creating any link or recording a published generation.
+func prepareAttachment(f attachmentStage, stream io.Reader, m *attachmentObject) (err error) {
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = apiError("ATTACHMENT_STORAGE_FULL")
+		}
+	}()
+	h := sha256.New()
+	if err = copyAttachmentBody(stream, io.MultiWriter(f, h), m.Size); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != m.Digest {
+		return apiError("ATTACHMENT_DIGEST_MISMATCH")
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return apiError("ATTACHMENT_STORAGE_FULL")
+	}
+	raw := make([]byte, m.Size)
+	if _, err = io.ReadFull(f, raw); err != nil {
+		return apiError("SERVER_BUSY")
+	}
+	var extra [1]byte
+	if n, readErr := f.Read(extra[:]); n != 0 || readErr != io.EOF {
+		return apiError("SERVER_BUSY")
+	}
+	// A mismatched readback after a valid upload is a server storage failure.
+	stored := sha256.Sum256(raw)
+	if hex.EncodeToString(stored[:]) != m.Digest {
+		return apiError("SERVER_BUSY")
+	}
+	dim, err := validateAttachmentImage(raw, m.MIME)
+	if errors.Is(err, errAttachmentMediaType) {
+		return apiError("ATTACHMENT_UNSUPPORTED_MEDIA_TYPE")
+	}
+	if err != nil {
+		return apiError("ATTACHMENT_INVALID_IMAGE")
+	}
+	m.Width, m.Height = dim.width, dim.height
+	if err = f.Sync(); err != nil {
+		return apiError("ATTACHMENT_STORAGE_FULL")
+	}
 	return nil
 }
 

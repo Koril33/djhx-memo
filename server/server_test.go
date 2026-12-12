@@ -28,6 +28,13 @@ type testEnv struct {
 	epoch string
 }
 
+func checkClose(t *testing.T, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("fixture cleanup failed: %T", err)
+	}
+}
+
 func setup(t *testing.T) *testEnv {
 	t.Helper()
 	s, e := Open(filepath.Join(t.TempDir(), "memo.db"))

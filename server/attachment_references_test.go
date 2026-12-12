@@ -48,7 +48,7 @@ func TestAttachmentExportAndFormalReadOnlyEnablement(t *testing.T) {
 	check := func(method, path string, who Session, raw []byte, status int) []byte {
 		t.Helper()
 		response := request(method, path, who, raw)
-		defer response.Body.Close()
+		defer checkClose(t, response.Body)
 		data, err := io.ReadAll(response.Body)
 		if err != nil || response.StatusCode != status {
 			t.Fatalf("wanted %d, got %d (%v)", status, response.StatusCode, err)
@@ -109,7 +109,7 @@ func archiveEntries(t *testing.T, raw []byte) map[string][]byte {
 			t.Fatal(err)
 		}
 		result[f.Name], err = io.ReadAll(entry)
-		entry.Close()
+		checkClose(t, entry)
 		if err != nil {
 			t.Fatal(err)
 		}

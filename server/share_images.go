@@ -123,6 +123,11 @@ func (s *Server) publicImage(ctx context.Context, w http.ResponseWriter, r *http
 		fail(429)
 		return
 	}
+	if !s.attachments.beginPublicRead() {
+		fail(503)
+		return
+	}
+	defer s.attachments.endPublicRead()
 	data, err := s.attachments.check(m)
 	if errors.Is(err, errAttachmentUnavailable) {
 		fail(404)

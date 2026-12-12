@@ -73,7 +73,7 @@ func run(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if command != "serve" && (*webOrigin != "" || *webDir != "") {
-		return errors.New("Web options are only accepted by serve")
+		return errors.New("web options are only accepted by serve")
 	}
 	ctx := context.Background()
 	attachmentServing := command == "serve" && *attachmentRoot != ""

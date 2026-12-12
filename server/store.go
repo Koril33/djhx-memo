@@ -70,12 +70,13 @@ func openStoreMode(path string, attachmentLab bool, minimumExistingVersion int) 
 	if path == "" {
 		return nil, errors.New("database path required")
 	}
-	if minimumExistingVersion == attachmentSchemaVersion {
+	switch minimumExistingVersion {
+	case attachmentSchemaVersion:
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 			return nil, errors.New("offline attachment backup requires an existing private database")
 		}
-	} else if minimumExistingVersion == 0 {
+	case 0:
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return nil, err
 		}
