@@ -1,6 +1,6 @@
 # mxm CLI 分阶段开发与验收计划
 
-**状态：阶段 0–3 已实施，阶段 4–5 待开发。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1–3 实施记录见下文，阶段 4–5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
+**状态：阶段 0–4 已实施，阶段 5 待开发。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1–4 实施记录见下文，阶段 5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
 
 ## 阶段与出口
 
@@ -65,6 +65,28 @@ Windows 通过 core 和 CLI 的格式与 Clippy 检查，core 单元测试串行
 | Windows x64 mxm | `19d1ada63a6c981f7fd400b5faecd1f3385844460c44f6273b2c76cf11cac72a` |
 | Windows x64 隔离身份桌面 GUI | `7468f740f1450b801acd3ff919747dae285120b5600eee4e2680a489f7063eff` |
 | Ubuntu x86_64 mxm | `f3170786f342b830acd449ddcd09b37eff8029b4254ee85838ac5b722a46fbf9` |
+
+## 阶段 4 备份与恢复
+
+实现提交 `2ac10e9`。使用 Windows 10 22H2 x64 和 Ubuntu 24.04.3 x86_64 的开发构建。Linux 在无 DISPLAY 和 WAYLAND_DISPLAY 的 SSH 会话中使用加密凭据文件与独立 FD，新机使用全新的 CLI 数据根目录。每个命令都从独立进程运行，只使用临时目录和隔离账号。[命令示例](../cli/README.md) · [恢复与同步的独立复核](reviews/mxm-phase-4.md)
+
+| 场景 | 实测结果 |
+| --- | --- |
+| A8 错误口令与附件损坏 | 两端对加密备份使用错误口令，verify 和 restore 均返回 `STORAGE_AUTH_FAILED`。改动附件后重新计算 ZIP 的 CRC，两端仍检出附件摘要错误。Ubuntu 另将损坏归档重新封装为有效的 age 密文，使用正确口令仍返回 `STORAGE_CORRUPT_ARCHIVE`。失败时新机数据目录未创建，目标父目录为空。 |
+| A8 校验后换包或换目标 | 校验后在原路径换入另一份完整有效的备份，带原摘要执行返回 `BACKUP_SNAPSHOT_CHANGED`。预检后更换同名目录、激活选项或活动数据集返回 `RESTORE_PLAN_CHANGED`。恢复正确包后创建了新的数据集及空间 ID，图片在本地可读，可以重新激活原数据集。 |
+| A8 已知缺图 | 完整备份遇到缺图退出 1。创建时显式允许缺图后，校验报告标为 incomplete。恢复执行还需单独接受；使用 `--no-activate` 成功登记后，原活动数据集仍在使用。 |
+| A9 新机断网 | 在真实 Go 服务前暂时拦住推送，按操作 ID 查实归档内同时有已冻结的 outbox 行和待彻底删除行。封锁服务入口，在全新的 CLI 数据目录恢复、离线阅读并尝试修改。账号内容只读，审计入口观测到 0 次请求，服务端笔记未变化。 |
+| A9 登录与回传 | 新机重新登录后获得新的设备 ID，首次同步发出 0 次推送、0 次彻底删除。显式选一条后只确认 1 个新操作和 1 个新笔记 UUID，重复同一选择未产生副本。核对服务端数据库，所有原笔记的正文、修订号及删除状态均一致。另选普通回收站笔记可复制为新活动笔记；待彻底删除条目拒绝复制。 |
+| A9 服务端代次变化 | 在隔离服务实际轮换 epoch 并重启。新机再次恢复、登录和同步后，默认复制及传入旧 epoch 均被拒绝且无推送；接受当前 epoch 后，仅提交选定笔记的新操作。 |
+
+离线回归由 `cargo test --locked --manifest-path cli/Cargo.toml` 调用。Ubuntu 可用 `python3 cli/tests/backup_account_workflow.py 路径/mxm 路径/memo-server` 复跑 A9，脚本自建本地 Go 实例并审计请求及数据库结果。[离线回归](../cli/tests/backup_workflow.rs) · [联调脚本](../cli/tests/backup_account_workflow.py)
+
+Windows 通过 CLI 本地检查入口和 core 的格式、Clippy 检查。core 首轮串行单测有一项旧 SSE 会话用例等待超时，单项复跑通过，完整串行复跑通过 123 项、按默认配置跳过 1 项。Ubuntu 另通过 core 与真实 Go 服务的离线冲突、回执丢失及 epoch 恢复联调用例。本轮使用的开发制品摘要如下。Windows 11 25H2、Debian 13 和安装包矩阵留待阶段 5。
+
+| 开发测试制品 | SHA-256 |
+| --- | --- |
+| Windows x64 mxm | `efdf4392e45924873cc2cd80e80e176a413c9a89da2100f2c6b650f7cffaf36c` |
+| Ubuntu x86_64 mxm | `5d5fded4bd5409d7e8e3eade3b09562f3ad9c12aa94ac00edbdd34f6ff04217c` |
 
 ## 验收矩阵
 
