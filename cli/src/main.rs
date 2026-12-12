@@ -584,7 +584,12 @@ fn main() -> ExitCode {
             CompletionShell::Fish => Shell::Fish,
             CompletionShell::Powershell => Shell::PowerShell,
         };
-        clap_complete::generate(generator, &mut Cli::command(), "mxm", &mut io::stdout());
+        let mut out = io::stdout().lock();
+        // Windows PowerShell 5.1 falls back to the system code page for BOM-less scripts.
+        if generator == Shell::PowerShell && out.write_all(b"\xEF\xBB\xBF").is_err() {
+            return ExitCode::FAILURE;
+        }
+        clap_complete::generate(generator, &mut Cli::command(), "mxm", &mut out);
         return ExitCode::SUCCESS;
     }
     if cli.sync
