@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { forgetSession, getImage, getNote, login, saveNote, subscribe } from './api';
+import {
+  forgetSession, getImage, getNote, login, manageShare, purgeNote, saveNote, setDeleted, subscribe,
+} from './api';
 
 const epoch = '013f06b2-cf79-4160-a6e0-aa3c670a9b9a';
 const noteId = '093e9da2-98cf-4327-b86b-930af4be1caa';
@@ -27,6 +29,67 @@ function connect(sessionTag = 'unit-test-binding') {
 }
 
 describe('browser API adapter', () => {
+  it('requires a matching rejection before discarding a strict deletion', async () => {
+    await connect();
+    const op = { id: noteId, epoch, opId: crypto.randomUUID(), baseRev: '1', deleted: true, content: '' };
+    const error = { code: 'WEB_NOTE_CHANGED', retryable: false };
+    const rejected = { op_id: op.opId, status: 'error', error };
+    const invalid = { code: 'INVALID_WRITE_RESPONSE', retryable: true };
+    for (const item of [
+      { ...rejected, op_id: crypto.randomUUID() },
+      { ...rejected, status: 'accepted', note_id: noteId, rev: '2', seq: '9' },
+      { ...rejected, error: { code: error.code } },
+      { op_id: op.opId, status: 'already_deleted', note_id: noteId, rev: '2', seq: '9' },
+    ]) {
+      mockFetch.mockResolvedValueOnce(Response.json({ epoch, results: [item] }));
+      await expect(setDeleted(op)).rejects.toMatchObject(invalid);
+    }
+    mockFetch.mockResolvedValueOnce(Response.json({ error }, { status: 409 }));
+    await expect(setDeleted(op)).rejects.toMatchObject(invalid);
+    mockFetch.mockResolvedValueOnce(Response.json({ epoch, results: [rejected] }));
+    await expect(setDeleted(op)).rejects.toMatchObject(error);
+  });
+
+  it('does not acknowledge malformed permanent deletion receipts', async () => {
+    await connect();
+    const op = { id: noteId, epoch, opId: crypto.randomUUID(), baseRev: '1' };
+    const snapshot = {
+      id: noteId, purged: true, deleted: true, content: '', conflict: null, rev: '2', seq: '9',
+    };
+    const invalid = { code: 'INVALID_WRITE_RESPONSE', retryable: true };
+    for (const mismatch of [
+      { purged: 'false' }, { deleted: false }, { content: 'unexpected' }, { conflict: {} },
+      { rev: '0' }, { seq: '9223372036854775808' }, { id: crypto.randomUUID() },
+    ]) {
+      mockFetch.mockResolvedValueOnce(Response.json({ epoch, note: { ...snapshot, ...mismatch } }));
+      await expect(purgeNote(op)).rejects.toMatchObject(invalid);
+    }
+    mockFetch.mockResolvedValueOnce(Response.json({ error: { code: 'PURGE_CONFLICT' } }, { status: 409 }));
+    await expect(purgeNote(op)).rejects.toMatchObject(invalid);
+    mockFetch.mockResolvedValueOnce(Response.json({ epoch, note: snapshot }));
+    await expect(purgeNote(op)).resolves.toMatchObject(snapshot);
+  });
+
+  it('binds share receipts to the intended note, version and action', async () => {
+    await connect();
+    const before = { action: 'rotate', expected_note_rev: '1', expected_version: '8' } as const;
+    const next = { note_id: noteId, note_rev: '1', version: '9', share: { url: 'https://share.test/' } };
+    for (const mismatch of [
+      { note_id: crypto.randomUUID() }, { version: '7' }, { version: '09' },
+      { note_rev: 1 }, { share: null }, { share: {} },
+    ]) {
+      mockFetch.mockResolvedValueOnce(Response.json({ ...next, ...mismatch }));
+      await expect(manageShare(noteId, epoch, before)).rejects.toMatchObject({
+        code: 'INVALID_WRITE_RESPONSE', retryable: true,
+      });
+    }
+    const terminal = { ...next, version: '9223372036854775807', share: null };
+    mockFetch.mockResolvedValueOnce(Response.json(terminal));
+    await expect(manageShare(noteId, epoch, {
+      action: 'revoke', expected_version: terminal.version,
+    })).resolves.toMatchObject(terminal);
+  });
+
   it('preserves the original operation ID and frozen payload through a timeout', async () => {
     await connect();
     mockFetch.mockRejectedValueOnce(new TypeError('lost response'));

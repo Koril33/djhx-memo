@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // The modal can unmount while a write is in flight. A fresh instance must
+  // not read and expose the old link before that session's write settles.
+  const shareWrites = new WeakMap<import("./api").Session, Promise<unknown>>();
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import Icon from "../../desktop/src/Icon.svelte";
@@ -63,7 +69,13 @@
   let expiration = 604800;
   let generation = 0;
   let unknown = new Set<string>();
-  let anchorMismatch = false;
+  // A successful revocation can report a newer note revision. It does not
+  // constitute the user's approval to share that revision.
+  $: anchorMismatch = !!noteId && !!shares && (
+    shareAnchor?.id !== noteId ||
+    shares[0]?.note_id !== noteId ||
+    shares[0]?.note_rev !== shareAnchor.rev
+  );
   $: t = createTranslator(language);
 
   function words(zh: string, en: string): string {
@@ -90,14 +102,17 @@
         if (alive && call === generation && owner === session.session_tag)
           devices = next;
       } else if (current === "share" && allowShare) {
+        const pending = shareWrites.get(session);
+        if (pending) {
+          await pending.catch(() => {});
+          if (!alive || call !== generation || owner !== session.session_tag) return;
+        }
         const next = noteId
           ? [await getShare(noteId, session.epoch)]
           : await listShares(session.epoch);
         if (alive && call === generation && owner === session.session_tag) {
           shares = next;
           unknown = new Set();
-          anchorMismatch =
-            !!noteId && !!shareAnchor && next[0]?.note_rev !== shareAnchor.rev;
         }
       } else if (current === "account" && allowImages) {
         const next = await attachmentLimits(session.epoch);
@@ -188,13 +203,17 @@
     row: Share,
     action: "create" | "rotate" | "revoke",
   ): Promise<void> {
-    if (action !== "revoke" && !noteId && !row.share) {
+    if (action !== "revoke" && !noteId) {
       // Creating a link grants current-and-future image access; confirm the
       // actual note and revision before issuing it.
       onOpenShareNote(row.note_id);
       return;
     }
-    if (anchorMismatch) {
+    if (busy || unknown.has(row.note_id) || shareWrites.has(session)) return;
+    if (
+      action !== "revoke" &&
+      (shareAnchor?.id !== row.note_id || shareAnchor.rev !== row.note_rev)
+    ) {
       failure = words(
         "笔记已在其他设备更新，请返回查看后再分享。",
         "This note changed on another device. Review it before sharing.",
@@ -221,9 +240,10 @@
     busy = true;
     failure = "";
     notice = "";
-    unknown.add(row.note_id);
+    unknown = new Set(unknown).add(row.note_id);
+    const owner = session;
     try {
-      const next = await manageShare(row.note_id, session.epoch, {
+      const writing = manageShare(row.note_id, session.epoch, {
         action,
         expected_version: row.version,
         request_id: crypto.randomUUID(),
@@ -231,8 +251,14 @@
           ? {}
           : { expected_note_rev: row.note_rev, expires_in: expiration }),
       });
+      shareWrites.set(owner, writing);
+      const next = await writing;
       if (!alive || call !== generation) return;
+      if (action === "rotate" && next.share?.url === row.share?.url) {
+        throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
+      }
       unknown.delete(row.note_id);
+      unknown = new Set(unknown);
       shares = (shares ?? []).flatMap((item) =>
         item.note_id === next.note_id
           ? noteId || next.share
@@ -242,10 +268,10 @@
       );
     } catch (error) {
       if (alive && call === generation) {
-        unknown.add(row.note_id);
         failure = onError(error);
       }
     } finally {
+      shareWrites.delete(owner);
       if (alive && call === generation) busy = false;
     }
   }
@@ -530,7 +556,7 @@
               {#if !noteId}<strong
                   >{noteTitles.get(row.note_id) ?? row.note_id}</strong
                 >{/if}
-              {#if row.share}
+              {#if row.share && !unknown.has(row.note_id)}
                 <label class="share-url"
                   ><span>{words("分享链接", "Share link")}</span><input
                     readonly
@@ -571,7 +597,7 @@
                   <button
                     class="small-button"
                     type="button"
-                    disabled={busy || unknown.has(row.note_id)}
+                    disabled={busy || anchorMismatch || unknown.has(row.note_id)}
                     on:click={() =>
                       noteId
                         ? void share(row, "rotate")
@@ -585,20 +611,19 @@
                     on:click={() => void share(row, "revoke")}
                     >{t("shareRevoke")}</button
                   >
-                  {#if unknown.has(row.note_id)}<span class="quiet">
-                      {words(
-                        "状态未确认，请刷新后重试。",
-                        "State unconfirmed. Refresh and retry.",
-                      )}
-                    </span>{/if}
                 {:else}<button
                     class="primary-button"
                     data-testid="create-share"
                     type="button"
-                    disabled={busy || unknown.has(row.note_id)}
+                    disabled={busy || anchorMismatch || unknown.has(row.note_id)}
                     on:click={() => void share(row, "create")}
                     >{t("shareCreate")}</button
                   >{/if}
+                {#if !busy && unknown.has(row.note_id)}
+                  <span class="quiet" role="status">
+                    {words("状态未确认，请刷新后重试。", "State unconfirmed. Refresh and retry.")}
+                  </span>
+                {/if}
               </div>
             </li>
           {:else}<li class="quiet">{t("shareEmpty")}</li>{/each}

@@ -90,8 +90,10 @@ function decodeKey(storageKey: string): { tabId: string; session: string } {
   return { tabId: storageKey, session: '' };
 }
 
-async function currentKey(): Promise<{ tabId: string; session: string }> {
-  return { tabId: tab(), session: await fingerprint(boundSessionTag()) };
+// The queue can outlive the initiating account. Pin every key to the caller.
+async function draftKey(tag?: string): Promise<{ tabId: string; session: string }> {
+  if (!tag) throw new Error('Missing draft session');
+  return { tabId: tab(), session: await fingerprint(tag) };
 }
 
 function entry(accountId: string, draft: Draft, tabId: string, session: string): StoredDraft {
@@ -140,9 +142,9 @@ async function project(records: StoredDraft[]): Promise<Draft[]> {
 }
 
 export const drafts = {
-  write(accountId: string, draft: Draft): Promise<void> {
+  write(accountId: string, draft: Draft & { sessionTag: string }): Promise<void> {
     return queue(async () => {
-      const key = await currentKey();
+      const key = await draftKey(draft.sessionTag);
       const record = entry(accountId, draft, key.tabId, key.session);
       await editRecords(accountId, (records, store) => {
         const others = records.filter(
@@ -159,9 +161,13 @@ export const drafts = {
     });
   },
 
-  remove(accountId: string, noteId: string, storageKey?: string): Promise<void> {
+  remove(
+    accountId: string,
+    noteId: string,
+    { storageKey, sessionTag }: Pick<Draft, 'storageKey' | 'sessionTag'>,
+  ): Promise<void> {
     return queue(async () => {
-      const key = storageKey ? decodeKey(storageKey) : await currentKey();
+      const key = storageKey ? decodeKey(storageKey) : await draftKey(sessionTag);
       await editRecords(accountId, (_records, store) => {
         store.delete([accountId, noteId, key.tabId, key.session]);
       });
@@ -170,12 +176,12 @@ export const drafts = {
 
   discard(accountId: string, draft: Draft): Promise<void> {
     if (!draft.storageKey) return Promise.resolve();
-    return this.remove(accountId, draft.id, draft.storageKey);
+    return this.remove(accountId, draft.id, draft);
   },
 
-  replace(accountId: string, fromNoteId: string, draft: Draft): Promise<void> {
+  replace(accountId: string, fromNoteId: string, draft: Draft & { sessionTag: string }): Promise<void> {
     return queue(async () => {
-      const key = await currentKey();
+      const key = await draftKey(draft.sessionTag);
       const record = entry(accountId, draft, key.tabId, key.session);
       await editRecords(accountId, (records, store) => {
         // The superseded and the migrated drafts move in one transaction so a

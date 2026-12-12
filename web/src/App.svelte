@@ -46,14 +46,6 @@
   type Tab = 'account' | 'devices' | 'appearance' | 'editor' | 'share';
   type Change = 'delete' | 'restore' | 'purge';
   type Frozen = { opId: string; content: string };
-  type PendingDelete = {
-    id: string;
-    baseRev: string;
-    epoch: string;
-    opId: string;
-    deleted: boolean;
-    content: string;
-  };
   type Document = {
     key: number;
     id: string;
@@ -166,9 +158,22 @@
   let syncDetails = false;
   let saveBlocked = false;
   let shareAnchor: { id: string; rev: string } | null = null;
-  const pendingChanges = new Map<string, PendingDelete>();
-  const pendingPurges = new Map<string, string>();
-  const deletingIds = new Set<string>();
+  const pendingChanges = new Map<string, PendingOp>();
+  let deletingIds = new Set<string>();
+  // Svelte must observe a new Set for the editor and preview to become
+  // read-only before the first asynchronous read or write for this note.
+  function lockNote(id: string): boolean {
+    if (deletingIds.has(id) || (doc?.id === id && (composing || saving || isDirty))) return false;
+    deletingIds = new Set(deletingIds).add(id);
+    return true;
+  }
+
+  function unlockNote(active: Session, id: string): void {
+    if (profile !== active) return;
+    deletingIds.delete(id);
+    deletingIds = new Set(deletingIds);
+  }
+
   $: language = resolveLanguage(preferences.language, systemLanguage);
   $: t = createTranslator(language);
   $: mark = brandNames[language];
@@ -214,6 +219,12 @@
         return t('shareLimit');
       case 'NOTE_PURGED':
         return t('notePurged');
+      case 'WEB_NOTE_CHANGED':
+      case 'PURGE_CONFLICT':
+        return words(
+          '笔记已变化，操作未执行。请刷新并核对后再试。',
+          'The note changed. No action was taken. Refresh and review it before retrying.',
+        );
       case 'ATTACHMENTS_DISABLED':
         return words('此实例暂停图片上传。', 'This server has paused image uploads.');
       case 'ATTACHMENT_QUOTA_EXCEEDED':
@@ -332,9 +343,8 @@
     storageError = '';
     saveBlocked = false;
     shareAnchor = null;
-    deletingIds.clear();
+    deletingIds = new Set();
     pendingChanges.clear();
-    pendingPurges.clear();
     authError = message;
   }
 
@@ -527,6 +537,9 @@
               doc === opened &&
               error instanceof ApiError &&
               error.code === 'NOT_FOUND' &&
+              !composing &&
+              !saving &&
+              !opened.frozen &&
               opened.content === opened.confirmed
             ) {
               doc = null;
@@ -651,7 +664,8 @@
   }
 
   async function newNote(content = '', recovery?: Document['recovery']): Promise<void> {
-    if (!profile || !(await flush())) return;
+    const active = profile;
+    if (!active || !(await flush()) || profile !== active) return;
     rememberPosition();
     noteAbort?.abort();
     noteOpening = false;
@@ -725,7 +739,7 @@
         !target.frozen &&
         (target.content === target.confirmed || (target.rev === '0' && !target.content.trim()))
       ) {
-        await drafts.remove(account.user_id, target.id);
+        await drafts.remove(account.user_id, target.id, { sessionTag: account.session_tag });
       } else {
         await drafts.write(account.user_id, {
           id: target.id,
@@ -809,7 +823,11 @@
         }
         if (target.recovery) {
           const recovered = target.recovery;
-          await drafts.remove(active.user_id, recovered.id, recovered.storageKey).catch(() => {});
+          await drafts.remove(active.user_id, recovered.id, {
+            storageKey: recovered.storageKey,
+            sessionTag: active.session_tag,
+          }).catch(() => {});
+          if (profile !== active || doc !== target) return false;
           target.recovery = undefined;
           recoveryDrafts = recoveryDrafts.filter(
             (item) => item.id !== recovered.id || item.storageKey !== recovered.storageKey,
@@ -836,10 +854,12 @@
 
   function flush(): Promise<boolean> {
     stopTimers();
-    if (!doc || !profile || (doc.content === doc.confirmed && !doc.frozen))
-      return Promise.resolve(true);
-    if (saveBlocked) return Promise.resolve(false);
-    if (composing || needsRecovery) return Promise.resolve(false);
+    if (!doc || !profile) return Promise.resolve(true);
+    // Even an unchanged buffer may still be finishing an IME session. Keep
+    // its editor mounted until the deferred composition end has run.
+    if (composing) return Promise.resolve(false);
+    if (doc.content === doc.confirmed && !doc.frozen) return Promise.resolve(true);
+    if (saveBlocked || needsRecovery) return Promise.resolve(false);
     if (savingDocument === doc && saveInFlight) return saveInFlight;
     const target = doc;
     saving = true;
@@ -864,45 +884,73 @@
     }
   }
 
-  async function reconcileOperations(active: Session): Promise<void> {
-    let pending: PendingOp[];
+  // Both paths must retire the same frozen request only on an acknowledged
+  // write or an explicit rejection. Ambiguous failures keep its original ID.
+  async function applyChange(active: Session, op: PendingOp): Promise<string> {
+    const action = op.kind === 'purge' ? 'purge' : op.deleted ? 'delete' : 'restore';
+    const key = `${op.id}:${op.baseRev}:${action}`;
+    pendingChanges.set(key, op);
+    let settled = false;
     try {
-      pending = await operations.list(active.user_id);
+      if (op.kind === 'purge') {
+        const note = await purgeNote(op);
+        settled = true;
+        return note.rev;
+      }
+      const result = await setDeleted(op);
+      if (result.status === 'conflict' || !result.rev) throw Error('stale change');
+      settled = true;
+      return result.rev;
+    } catch (error) {
+      settled = error instanceof ApiError && error.status === 409 && error.retryable === false &&
+        (op.kind === 'purge'
+          ? error.code === 'PURGE_CONFLICT'
+          : error.code === 'WEB_NOTE_CHANGED' || error.code === 'NOTE_PURGED');
+      throw error;
+    } finally {
+      if (settled) {
+        if (pendingChanges.get(key) === op) pendingChanges.delete(key);
+        await operations.remove(active.user_id, op.opId).catch(() => {});
+      }
+    }
+  }
+
+  async function reconcileOperations(active: Session): Promise<void> {
+    let receipts: Awaited<ReturnType<typeof operations.list>>;
+    try {
+      receipts = await operations.list(active);
     } catch {
       return;
     }
-    if (profile !== active || !pending.length) return;
-    const stale = pending.filter((op) => op.epoch !== active.epoch);
-    if (stale.length) {
+    if (profile !== active) return;
+    if (receipts.stale) {
       notice = words(
-        '有较早会话的删除操作尚未确认，请核对列表后重试。',
-        'Some deletions from an earlier session are unconfirmed. Check the list and retry.',
+        '有较早会话的删除或恢复操作尚未确认，请核对列表后重试。',
+        'Some deletions or restores from an earlier session are unconfirmed. Check the list and retry.',
       );
     }
-    for (const op of pending) {
-      if (op.epoch !== active.epoch) continue;
+    for (const op of receipts.pending) {
+      if (profile !== active || needsRecovery) return;
+      if (!lockNote(op.id)) continue;
       try {
-        if (op.kind === 'purge') {
-          await purgeNote({ id: op.id, baseRev: op.baseRev, epoch: active.epoch, opId: op.opId });
-        } else {
-          await setDeleted({
-            id: op.id, baseRev: op.baseRev, epoch: active.epoch,
-            opId: op.opId, deleted: op.deleted, content: op.content,
-          });
+        await applyChange(active, op);
+        if (profile === active && doc?.id === op.id) {
+          doc = null;
+          mobileEditor = false;
         }
-        await operations.remove(active.user_id, op.opId).catch(() => {});
       } catch (error) {
-        if (profile === active && error instanceof ApiError && error.code === 'NOTE_PURGED')
-          await operations.remove(active.user_id, op.opId).catch(() => {});
-        // Other outcomes keep the receipt for the next reconcile.
+        if (profile !== active) return;
+        actionError = handleError(error);
+      } finally {
+        unlockNote(active, op.id);
       }
     }
-    void refreshList();
+    if (profile === active && receipts.pending.length) void refreshList();
   }
 
   async function recover(draft: Draft): Promise<void> {
     const active = profile;
-    if (!active || !(await flush())) return;
+    if (!active || !(await flush()) || profile !== active) return;
     showDrafts = false;
     if (draft.sessionTag !== active.session_tag || draft.epoch !== active.epoch) {
       await newNote(draft.content, draft);
@@ -983,59 +1031,55 @@
 
   async function changeRows(targets: Summary[], action: Change, strictUndo = false): Promise<void> {
     const active = profile;
-    if (!active || !targets.length || actionBusy || !(await flush()) || profile !== active) return;
+    if (!active || !targets.length || actionBusy || !(await flush())) return;
+    if (profile !== active || actionBusy || needsRecovery) return;
     actionBusy = true;
     actionError = '';
     notice = '';
     const completed: { note: Summary; deleted: boolean }[] = [];
     const failed = new Set<string>();
     for (const original of targets) {
-      if (profile !== active) break;
+      if (profile !== active || needsRecovery) break;
       const current = activeSummary();
       const target =
         !strictUndo && action !== 'purge' && current?.id === original.id ? current : original;
       const key = `${target.id}:${target.rev}:${action}`;
-      if (action !== 'purge') deletingIds.add(target.id);
+      if (!lockNote(target.id)) {
+        failed.add(target.id);
+        actionError = words(
+          '此笔记正在编辑或等待确认，请稍后重试。',
+          'This note is being edited or awaiting confirmation. Retry later.',
+        );
+        continue;
+      }
       try {
-        if (action === 'purge') {
-          const opId = pendingPurges.get(key) ?? crypto.randomUUID();
-          pendingPurges.set(key, opId);
-          await operations.put(active.user_id, {
-            kind: 'purge', id: target.id, baseRev: target.rev, epoch: active.epoch,
-            opId, content: '', deleted: true,
-          });
-          await purgeNote({ id: target.id, baseRev: target.rev, epoch: active.epoch, opId });
-          await operations.remove(active.user_id, opId).catch(() => {});
-          pendingPurges.delete(key);
-          completed.push({ note: target, deleted: true });
-        } else {
-          const deleted = action === 'delete';
-          let data = pendingChanges.get(key);
-          if (!data) {
+        let data = pendingChanges.get(key);
+        if (!data) {
+          let content = '';
+          if (action !== 'purge') {
             const note = await getNote(target.id);
+            if (profile !== active || needsRecovery) break;
             if (note.rev !== target.rev) throw Error('stale note');
-            data = {
-              id: target.id,
-              baseRev: target.rev,
-              epoch: active.epoch,
-              opId: crypto.randomUUID(),
-              deleted,
-              content: note.content,
-            };
-            pendingChanges.set(key, data);
-            await operations.put(active.user_id, {
-              kind: 'delete', id: data.id, baseRev: data.baseRev, epoch: data.epoch,
-              opId: data.opId, content: data.content, deleted: data.deleted,
-            });
+            content = note.content;
           }
-          if (profile !== active) break;
-          const result = await setDeleted(data);
-          if (result.error || result.status === 'conflict' || !result.rev)
-            throw Error('stale change');
-          await operations.remove(active.user_id, data.opId).catch(() => {});
-          pendingChanges.delete(key);
-          completed.push({ note: { ...target, rev: result.rev, deleted }, deleted: !deleted });
+          data = {
+            kind: action === 'purge' ? 'purge' : 'delete',
+            id: target.id,
+            baseRev: target.rev,
+            epoch: active.epoch,
+            opId: crypto.randomUUID(),
+            deleted: action !== 'restore',
+            content,
+          };
+          await operations.put(active, data);
+          if (profile !== active || needsRecovery) break;
         }
+        const rev = await applyChange(active, data);
+        if (profile !== active) break;
+        completed.push({
+          note: { ...target, rev, deleted: data.deleted },
+          deleted: !data.deleted,
+        });
         if (profile === active && doc?.id === target.id) {
           doc = null;
           mobileEditor = false;
@@ -1051,7 +1095,7 @@
                   'Some actions did not complete. Notes may have changed on another device. Refresh and retry.',
                 );
       } finally {
-        if (action !== 'purge') deletingIds.delete(target.id);
+        unlockNote(active, target.id);
       }
     }
     if (profile === active) {
