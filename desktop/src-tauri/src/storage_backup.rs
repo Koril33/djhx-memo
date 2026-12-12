@@ -211,7 +211,9 @@ pub(crate) async fn check_dataset_backup(
             format!("归档核验完成 · {spaces} 个空间 · {missing} 个缺失或损坏的附件\n\n将在所选目录创建独立的数据集：\n{parent}\n\n账号空间以离线只读方式恢复。{restart}")
         } else {
             let restart = if options.activate { "\nThe app will restart into the new dataset after restoring it." } else { "" };
-            format!("Verified backup · {spaces} spaces · {missing} missing or corrupt attachments\n\nCreate a separate dataset in:\n{parent}\n\nAccount spaces will open offline and read-only.{restart}")
+            let space_label = if spaces == 1 { "space" } else { "spaces" };
+            let file_label = if missing == "1" { "attachment" } else { "attachments" };
+            format!("Verified backup · {spaces} {space_label} · {missing} missing or corrupt {file_label}\n\nCreate a separate dataset in:\n{parent}\n\nAccount spaces will open offline and read-only.{restart}")
         };
         if !confirm(&window, &summary) {
             return Ok(None);

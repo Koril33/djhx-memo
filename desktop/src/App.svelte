@@ -29,7 +29,15 @@
     readyForInstall,
   } from './lib/update-state';
   import { installAfterSave, runUpdateCommand, updateCommandPending } from './lib/update-commands';
-  import { call, native, errorText, coreErrorText, decodeCore, InvokeError } from './lib/bridge';
+  import {
+    call,
+    native,
+    confirmSettingsRemoval,
+    errorText,
+    coreErrorText,
+    decodeCore,
+    InvokeError,
+  } from './lib/bridge';
   import type { ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
@@ -1986,8 +1994,7 @@
       revoking ||
       !device.can_remove ||
       !device.revoked_at ||
-      !state ||
-      !window.confirm(t('forgetDeviceConfirm'))
+      state?.profile.kind !== 'account'
     )
       return;
     const profile = state.profile.id;
@@ -1995,7 +2002,20 @@
     const current = () => epoch === deviceActionEpoch && state?.profile.id === profile;
     forgetting = device.id;
     forgetError = null;
+    const navigation = settingsNavigation;
     try {
+      if (!(await confirmSettingsRemoval('revoked_device'))) return;
+      if (
+        !current() ||
+        !settings ||
+        settingsTab !== 'accounts' ||
+        settingsNavigation !== navigation ||
+        !devices.some(
+          (row) =>
+            row.id === device.id && row.revoked_at === device.revoked_at && row.can_remove === true,
+        )
+      )
+        return;
       await call({ action: 'forget_device', profile_id: profile, id: device.id });
       if (!current()) return;
       devicesSession++; // A pre-delete list response must not resurrect the row.

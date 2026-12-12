@@ -12,7 +12,7 @@
   const busy = writable(false);
   const cancelRequested = writable(false);
   const report = writable<Report | null>(null);
-  const error = writable('');
+  const error = writable<{ code: string; reading: boolean } | null>(null);
   const completed = writable('');
 </script>
 
@@ -45,7 +45,7 @@
     const restoring = { restore: action === 'restore', activate, preferences: restorePreferences };
     $busy = true;
     $cancelRequested = false;
-    $error = '';
+    $error = null;
     $completed = '';
     $report = null;
     try {
@@ -63,7 +63,10 @@
       else $completed = action;
     } catch (failure) {
       const value = typeof failure === 'string' ? failure : '';
-      $error = /^STORAGE_[A-Z_]+$/.test(value) ? value : 'STORAGE_TARGET_UNAVAILABLE';
+      $error = {
+        code: /^STORAGE_[A-Z_]+$/.test(value) ? value : 'STORAGE_TARGET_UNAVAILABLE',
+        reading: action !== 'backup',
+      };
     } finally {
       $busy = false;
     }
@@ -204,7 +207,14 @@
   {/if}
   {#if $error}
     <p role="alert">
-      {zh ? '备份操作未完成' : 'Backup operation incomplete'} · {$error}
+      {#if $error.reading && ['STORAGE_FORMAT_INVALID', 'STORAGE_CORRUPT_ARCHIVE'].includes($error.code)}
+        {zh
+          ? '无法读取备份，请检查文件是否完整、格式是否正确。'
+          : 'Cannot read this backup. Check the file format and make sure the file is complete.'}
+      {:else}
+        {zh ? '备份操作未完成' : 'Backup operation incomplete'}
+      {/if}
+      · {$error.code}
     </p>
   {/if}
   {#if notice}<p role="status">{notice}</p>{/if}
@@ -218,9 +228,13 @@
           ? '归档有缺失'
           : 'Archive incomplete'}
       · {$report.profiles.length}
-      {zh ? '个空间' : 'spaces'}
+      {zh ? '个空间' : $report.profiles.length === 1 ? 'space' : 'spaces'}
       · {$report.missing_count}
-      {zh ? '个缺失或损坏的附件' : 'missing or corrupt attachments'}
+      {zh
+        ? '个缺失或损坏的附件'
+        : $report.missing_count === '1'
+          ? 'missing or corrupt attachment'
+          : 'missing or corrupt attachments'}
     </p>
     <details>
       <summary>{zh ? '核验详情' : 'Verification details'}</summary>

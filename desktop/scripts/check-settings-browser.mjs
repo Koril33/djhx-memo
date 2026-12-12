@@ -28,8 +28,13 @@ const profile={id:'fixture',kind:'account',label:'Synthetic account',server_url:
 const devices=Array.from({length:18},(_,i)=>({id:String(i),name:'Synthetic device '+i,created_at:'2026-11-24T00:00:00Z',last_seen_at:null,expires_at:'2027-01-01T00:00:00Z',revoked_at:null,current:i===0}));
 let deviceReads=0,shareReads=0,installRequests=0,starts=0,importRequests=0,returnReads=0,noteReads=0,installerCalls=0,released=0,lifecycleRejected=false;
 const memo={id:'test-note',title:'Synthetic update return',content:'Synthetic update return',created_at:'2026-11-24T00:00:00Z',updated_at:'2026-11-24T00:00:00Z',save_state:'saved',generation:'1',sync_state:'synced',deleted:innerWidth===829,conflict:null};
+Object.assign(devices.at(-1),{revoked_at:'2026-11-25T00:00:00Z',can_remove:true});
+const jobs=[{task_id:'one',dataset_id:'a',target:{kind:'native',path:'/tmp/backups'},enabled:true}];
+let finishConfirmation,confirmations=0,forgotten=0,removed=0;
+window.confirm=()=>{throw new Error('must await host confirmation');};
 let finishInstall;
 let finishBackup;
+let verifications=0,failBackup=false;
 let status={service_id:'service',revision:1,network:'metered',phase:'idle',target:'linux-x86_64-deb',current_version:'1.0.0',auto_check:true,download_policy:'unmetered',download_source:'memo'};
 let presentation={theme:'system',language:'en',time_zone:'Asia/Shanghai',markdown_lint_enabled:true,split_scroll_sync:true,editor_mode:'source',outline_visible:false,note_list_visible:true};
 let writeFailure=false;
@@ -49,8 +54,27 @@ mockIPC((cmd,args)=>{
  if(cmd==='abandon_update_install'){if(args.attemptId==='attempt')released++;return;}
  if(cmd==='write_presentation'){if(writeFailure)throw 'PREFERENCES_STORAGE';presentation=args.display;return;}
  if(cmd==='storage_overview')return {registered:true,locations_revision:'1',categories:[{category:'config',path:'/tmp/'+('long-path-'.repeat(80)),source:'saved',readable:true,writable:true,bytes:17,backup_scope:'excluded'}]};
- if(cmd==='backup_schedule_status')return JSON.stringify({dataset_id:'a',jobs:[]});
- if(cmd==='write_dataset_backup'){starts++;return new Promise(resolve=>{finishBackup=resolve;});}
+ if(cmd==='backup_schedule_status')return JSON.stringify({dataset_id:'a',jobs});
+ if(cmd==='confirm_settings_removal'){
+  confirmations++;
+  return new Promise((resolve,reject)=>{finishConfirmation={action:args.action,resolve,reject};});
+ }
+ if(cmd==='delete_backup_schedule'){removed++;if(args.taskId==='one')jobs.pop();return;}
+ if(cmd==='write_dataset_backup'){
+  if(failBackup)throw 'STORAGE_FORMAT_INVALID';
+  starts++;return new Promise(resolve=>{finishBackup=resolve;});
+ }
+ if(cmd==='check_dataset_backup'){
+  verifications++;
+  if(verifications===3)return JSON.stringify({completeness:'complete',missing_count:'0',
+   profiles:[{profile_id:'only',kind:'local',schema_version:3}],missing_attachments:[],truncated:false});
+  if(verifications===4)throw 'STORAGE_FORMAT_INVALID';
+  if(verifications===5)throw 'STORAGE_CORRUPT_ARCHIVE';
+  const single=verifications===1;
+  return JSON.stringify({completeness:single?'incomplete':'complete',missing_count:single?'1':'0',
+   profiles:Array.from({length:single?1:2},(_,i)=>({profile_id:'space-'+i,kind:'local',schema_version:3})),
+   missing_attachments:single?[{profile_id:'space-0',digest:'fixture',reason:'missing'}]:[],truncated:false});
+ }
  if(cmd==='import_preferences')importRequests++;
  if(cmd==='begin_update_install'){installRequests++;return 'attempt';}
  if(cmd==='runtime_info')return {version:'1.0.0',linux:true,tray_available:true,debug_http:false};
@@ -58,6 +82,7 @@ mockIPC((cmd,args)=>{
  if(cmd==='core_invoke'){
   const r=JSON.parse(args.requestJson);if(r.action==='devices')deviceReads++;if(r.action.includes('share'))shareReads++;
   if(r.action==='get')noteReads++;
+  if(r.action==='forget_device'){forgotten++;if(r.profile_id===profile.id&&r.id==='17')devices.pop();}
   const data=r.action==='get'?memo:r.action==='state'?{profile,profiles:[profile],share_session:profile.kind==='account'?'fixture-session':null,sync:{state:'synced',pending:0,error:null,last_success:'2026-11-24T00:00:00Z'},event_seq:'0',credential_persistent:true,local_import_count:0}:r.action==='devices'?devices:r.action==='list'?[]:r.action==='local_image_usage'?{local_bytes:0}:null;
   return JSON.stringify({ok:true,data});
  }
@@ -120,6 +145,46 @@ try{
  }
  assert(deviceReads===1,'device list refetched on navigation');
  assert(importRequests===0,'unexpected preferences import');
+ const exerciseRemoval=async(page,label,action,count)=>{
+  await go(page);
+  const findRemoval=()=>[...body.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  for(const result of ['cancel','failure','unexpected','navigate','accept']){
+   const button=findRemoval(),before=confirmations;
+   assert(button&&!button.disabled,'cannot retry '+label+' '+result);
+   button.click();button.click();await settle();
+   assert(button.disabled&&confirmations===before+1&&finishConfirmation.action===action&&count()===0,'early or duplicate '+action);
+   if(result==='navigate')await go('appearance');
+   if(result==='failure')finishConfirmation.reject('DIALOG_FAILED');
+   else finishConfirmation.resolve(result==='unexpected'?'true':result!=='cancel');
+   await settle();
+   if(result==='navigate')await go(page);
+   assert(count()===(result==='accept'?1:0),'unexpected '+action+' after '+result);
+  }
+  assert(!findRemoval(),'wrong target '+action);
+ };
+ await exerciseRemoval('accounts','Remove record','revoked_device',()=>forgotten);
+ await exerciseRemoval('backup','Remove schedule','backup_schedule',()=>removed);
+ await go('backup');
+ const archive=dialog.querySelector('[data-option=archive]');
+ const verify=[...archive.querySelectorAll('button')].find(button=>button.textContent.trim()==='Verify backup…');
+ const receipt=()=>archive.querySelector('[role=status]')?.textContent.replace(/\\s+/g,' ').trim();
+ verify.click();await settle();
+ assert(receipt()==='Archive incomplete · 1 space · 1 missing or corrupt attachment','single backup counts: '+receipt());
+ verify.click();await settle();
+ assert(receipt()==='Archive complete · 2 spaces · 0 missing or corrupt attachments','plural backup counts: '+receipt());
+ verify.click();await settle();
+ assert(receipt()==='Archive complete · 1 space · 0 missing or corrupt attachments','independent counts: '+receipt());
+ verify.click();await settle();
+ const alertText=archive.querySelector('[role=alert]')?.textContent;
+ assert(!receipt()&&alertText?.includes('file format')&&alertText.includes('STORAGE_FORMAT_INVALID'),'invalid backup replaced prior report');
+ verify.click();await settle();
+ assert(archive.querySelector('[role=alert]')?.textContent.includes('file format'),'corrupt archive has no guidance');
+ failBackup=true;
+ archive.querySelector('button').click();await settle();
+ const createError=archive.querySelector('[role=alert]')?.textContent;
+ assert(createError?.includes('STORAGE_FORMAT_INVALID')&&!createError.includes('file format'),'creation reported unreadable archive');
+ failBackup=false;
+ await go('appearance');
  const themes=dialog.querySelectorAll('[name=theme]');
  themes[2].click();await settle();assert(document.documentElement.dataset.theme==='dark'&&themes[2].checked,'dark preference not applied');
  writeFailure=true; themes[1].click();await settle();

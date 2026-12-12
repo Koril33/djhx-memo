@@ -170,6 +170,59 @@ fn runtime_info(state: State<'_, Backend>) -> RuntimeInfo {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SettingsRemoval {
+    BackupSchedule,
+    RevokedDevice,
+}
+
+// A tray action can hide and reopen the main window while a GTK prompt
+// is still open. Never hold the lifecycle mutex across a native UI call.
+fn removal_context(window: &tauri::WebviewWindow) -> Option<u64> {
+    if !storage::trusted(window) || !window.is_visible().ok()? {
+        return None;
+    }
+    let state = window.state::<Backend>();
+    let pending = state.pending_lifecycle.lock().ok()?;
+    pending
+        .is_none()
+        .then(|| state.next_lifecycle.load(Ordering::Relaxed))
+}
+
+// The dialog plugin replaces window.confirm with an async function. Keep
+// confirmation in the trusted host and expose only these fixed prompts.
+#[tauri::command]
+async fn confirm_settings_removal(window: tauri::WebviewWindow, action: SettingsRemoval) -> bool {
+    let Some(context) = removal_context(&window) else {
+        return false;
+    };
+    let chinese = window.state::<Backend>().chinese.load(Ordering::Acquire);
+    let message = match (action, chinese) {
+        (SettingsRemoval::BackupSchedule, true) => "停止这个备份计划？现有归档会保留。",
+        (SettingsRemoval::BackupSchedule, false) => {
+            "Remove this schedule and keep its existing archives?"
+        }
+        (SettingsRemoval::RevokedDevice, true) => {
+            "删除这条已吊销设备记录？设备上的笔记仍会保留，重新登录后记录会再次出现。"
+        }
+        (SettingsRemoval::RevokedDevice, false) => {
+            "Remove this revoked device record? Notes on the device remain. Signing in again makes the record visible."
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .message(message)
+            .parent(&window)
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+            && removal_context(&window) == Some(context)
+    })
+    .await
+    .unwrap_or(false)
+}
+
 fn reveal_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -884,6 +937,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             core_invoke,
             runtime_info,
+            confirm_settings_removal,
             finish_lifecycle,
             open_external,
             export_notes,

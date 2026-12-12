@@ -104,3 +104,10 @@ export function errorText(error: unknown, language: Language = 'zh-CN'): string 
   return t(Object.hasOwn(nativeErrorKeys, message) ? nativeErrorKeys[message] : 'genericError');
 }
 export const native = invoke;
+
+/** Only an explicit native approval may authorize a removal. IPC errors propagate to the row. */
+export async function confirmSettingsRemoval(
+  action: 'backup_schedule' | 'revoked_device',
+): Promise<boolean> {
+  return (await native<unknown>('confirm_settings_removal', { action })) === true;
+}
