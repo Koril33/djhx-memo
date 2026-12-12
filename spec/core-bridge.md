@@ -1,23 +1,18 @@
 # v1 平台桥接接口
 
-> 0.3.0 待实施的特权存储桥接、成功/失败信封及 STORAGE_* 稳定错误以[存储 API](client-storage-api.md)和[S0 格式](client-storage-s0.md)为准，不复用普通笔记 action 取得本机文件权限。
-> 0.3.0 的[存储规范](client-storage.md)待实施；本页现有构造器、固定 source 和不返回文件路径的笔记接口仍反映现有实现。新增路径设置、镜像和备份的目标签名已在存储 API 细化，仍待编码，不将任意路径/URL 参数开放给 Markdown。
-
-0.1.4 增量以[单条彻底删除与协议 2 契约](permanent-deletion.md)为准，替代下文旧基线中不提供永久删除及保留正文的对应范围。普通删除/恢复行为不变；永久删除不生成冲突副本。
-
 本文件细化 [core-api](core-api.md) 的语言包装，不改变同步协议。Rust 导出 UniFFI 对象 `MemoApp`，桌面 Rust 后端直接使用同一对象。所有调用在平台的后台线程执行。
 
-## 账号图片容量（0.2.10 之后的客户端增量）
+## 账号图片容量
 
-设置的「空间与账号」为支持附件的当前账号展示云图片空间和此设备待传空间的剩余量／上限（字节换算），提供刷新；不以张数承诺容量。打开页面或手动刷新才查询，不在常规状态轮询中请求网络。本机空间不显示账号配额。响应只展示给发起查询的空间；离线或无法确认云端状态时显示未知，绝不按零用量推算。
+设置的「空间与账号」为支持附件的当前账号展示云图片空间和此设备待传空间的已用量／上限（字节换算），提供刷新；不以张数承诺容量。打开页面或手动刷新才查询，不在常规状态轮询中请求网络。本机空间不显示账号配额。响应只展示给发起查询的空间；离线或无法确认云端状态时显示未知，绝不按零用量推算。
 
 `local_image_usage(profile_id)` 仅接受当前本机空间，返回 `{local_bytes}`：按本 profile 唯一的已登记本地文件代次校验并统计，不读云端，不包含临时文件、备份。错误不应作为零占用。预览节点的 `width/height` 是可信本地对象尺寸；尚无本地对象时可为零。
 
-只读桥接 `attachment_usage(profile_id)` 要求当前可用账号，与附件工作器共用会话和 epoch 边界。返回 `{pending_bytes,pending_limit_bytes,cloud}`，`cloud` 为 `{stored_bytes,quota_bytes,uploads_enabled}` 或 `null`。本地计量与插图待传预算相同；云端数字来自当次认证 limits 请求，0.2.12 改为展示实际已用字节对应的十进制 MB，不因超额截断已用量，进度封顶。关闭上传时明确提示暂停；该视图不启动传输或改变凭据。
+只读桥接 `attachment_usage(profile_id)` 要求当前可用账号，与附件工作器共用会话和 epoch 边界。返回 `{pending_bytes,pending_limit_bytes,cloud}`，`cloud` 为 `{stored_bytes,quota_bytes,uploads_enabled}` 或 `null`。本地计量与插图待传预算相同；云端数字来自当次认证 limits 请求，展示实际已用字节对应的十进制 MB，不因超额截断已用量，进度封顶。关闭上传时明确提示暂停；该视图不启动传输或改变凭据。
 
 ## 入口与凭据
 
-构造：`MemoApp(root: String, credentials: CredentialStore, allow_insecure_http: bool)`。`root` 由平台选择，不能来自笔记正文或前端任意路径。发布构建传入 false；测试/调试构建可以显式传入 true。
+桌面和 Android 使用 `MemoApp.open_native(paths: StoragePaths, application_id: String, credentials: CredentialStore, allow_insecure_http: bool)`，先按[存储引导信息](client-storage.md)打开选定的数据集，再启动同步协调器。路径和应用身份由原生端提供，不能来自笔记正文或前端任意路径。发布构建传入 false，测试或调试构建可显式允许 HTTP。隔离目录构造器 `MemoApp.new(root, credentials, allow_insecure_http)` 不代替原生存储引导。
 
 `CredentialStore` 提供 `load(key) -> String?`、`save(key, token) -> bool` 和 `remove(key)`。S2 由 core 以引导上下文、活动数据集、空间及设备组成不透明键，原生回调直接使用该键。保存失败时令牌只留在进程内，UI 提示该状态。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化，UI 不接收秘密或系统凭据键。
 
@@ -31,7 +26,7 @@
 |---|---|---|
 | state | 无 | `{profile,profiles,event_seq,sync,credential_persistent,local_import_count}` |
 | list | query="", deleted=false | NoteView 数组 |
-| search_notes | query, scope{kind: current\|all_local\|account, space_ids?, include_deleted} | `{hits:[SearchHit],truncated}`；见 [core-api §0.1.11 搜索扩展](core-api.md) |
+| search_notes | query, profile_id?, scope{kind: current\|all_local\|account\|local_and_current_account, space_ids?, include_deleted} | `{hits:[SearchHit],truncated,initializing_profile_ids?}`，固定范围必传 profile_id，见[搜索目标](#搜索目标) |
 | get | id | NoteView |
 | create | content, request_id（UUID） | NoteView；重试同 request_id 返回同笔记 |
 | import_markdown | profile_id, filename, bytes_base64, request_id（UUID） | NoteView；UTF-8/BOM/行尾及大小由 core 校验，同请求幂等 |
@@ -75,43 +70,43 @@ create 的同 request_id 重试返回该笔记当前 NoteView，可能与本次�
 
 笔记读写、列表、导入和导出请求同时携带 UI 已读取的 `profile_id`。当前空间已变化时返回 PROFILE_CHANGED，不把旧空间缓冲写入新账号。state 可返回 `redirects` 对象（原笔记 ID → 冲突副本 ID）；UI 在 event_seq 更新时消费一次映射并迁移焦点，不能因此覆盖未提交缓冲。
 
-`search_notes` 为**跨空间只读动作**，按 `scope` 枚举目标空间（既有模式经 `fixed_profile` 打开非选中库，不受 `profile()` 的 `PROFILE_CHANGED` 守卫约束；v1 范围跳过 `recovery` 空间）。它不修改笔记/凭据、不触发同步，正常开库校验/迁移机制保持；搜索期间空间被切换，本次结果按旧范围返回，UI 作废旧回执并按新上下文重查，不产生脏写。下文 0.1.13 新模式另有发起时的 selected 锚点校验，不能把既有模式的无守卫解释为允许新模式错搜账号。
+`search_notes` 为**跨空间只读动作**，按 `scope` 枚举目标空间（既有模式经 `fixed_profile` 打开非选中库，不受 `profile()` 的 `PROFILE_CHANGED` 守卫约束；v1 范围跳过 `recovery` 空间）。它不修改笔记/凭据、不触发同步，正常开库校验/迁移机制保持；搜索期间空间被切换，本次结果按旧范围返回，UI 作废旧回执并按新上下文重查，不产生脏写。固定范围模式另有发起时的 selected 锚点校验，不能把既有模式的无守卫解释为允许新模式错搜账号。
 
 state 的 event_seq 变化提示重新读取；前台可定期调用 state。不得在 UI 生成 base_rev/op_id、裁决冲突或从显示时间推导同步状态。导出 ZIP 的目标选择和原子落盘由平台完成。
 
-## 0.1.13 搜索目标
+## 搜索目标
 
-当前请求表与[0.1.13](client-0.1.13.md)已实现范围合并使用；新增签名为 `search_notes(query, profile_id, scope{kind: local_and_current_account, include_deleted})`，详细字段与错误约束见 [core-api 的 0.1.13 扩展](core-api.md#0113-搜索目标扩展)。
+固定范围请求使用 `search_notes(query, profile_id, scope{kind: local_and_current_account, include_deleted})`。字段与错误见[搜索接口](core-api.md#搜索目标扩展)。
 
 - 新模式根 `profile_id` 必填；格式错误为 `INVALID_REQUEST`，与同一 registry 快照 selected 不同为 `PROFILE_CHANGED`。枚举全部本机＋selected 为账号时的该一个账号，不聚合其他账号，不包含 recovery。
-- 不得同时传 `scope.space_ids`；混用为 `INVALID_REQUEST`。0.1.13 UI 固定 `include_deleted=true`，该字段对旧模式仍沿用默认 false。旧接口调用兼容。
-- 响应和 SearchHit 不变；一库失败为整次错误，无部分成功 DTO。profile/note 复合身份、来源快照、请求失效与跳转规则见 [版本规范](client-0.1.13.md)。
+- 不得同时传 `scope.space_ids`，混用为 `INVALID_REQUEST`。原生界面固定 `include_deleted=true`，旧模式仍默认 false。
+- 除[首次引导](#首次云同步引导扩展)中跳过尚未发布的账号外，一库读取失败即整次查询失败。profile/note 复合身份、来源快照、请求失效与跳转规则见[客户端搜索](client/search.md#固定范围的本地全局搜索)。
 - 仍经 JSON 桥接调用；不新增 UniFFI 方法，不触发云搜索或同步。UI 可丢弃过期回执，但不可声称因此终止了原生调用。
 
-## 首次云同步引导扩展（未发布）
+## 首次云同步引导扩展
 
-行为以[首次引导规范](sync-bootstrap.md)为准；以下字段和 action 已定稿，既有客户端不支持。继续用现有 JSON 桥接，不新增 UniFFI 方法。
+初始化状态通过 JSON 桥接返回。[首次引导规范](sync-bootstrap.md)定义可见性与重试边界。
 
-- `SyncInfo` 可选 `bootstrap: {mode,phase}`。`mode` 为 `snapshot`、`legacy_pull`、`null`（尚未选路径）；`phase` 为 `preparing`、`downloading`、`catching_up`、`retry_wait`、`paused`、`failed`。仅对符合资格但未发布的空间返回，完成后省略。错误用既有 `sync.error`，不得把未发布账号标作 `synced`。`state` 与 `sync` 使用同一 SyncInfo；不把会话指纹、远端作业标识或暂存正文返回 UI。
-- 选中未发布账号时，`list`、`get`、导出和笔记读写（含复制导入）返回 `BOOTSTRAP_NOT_READY`，不能返回伪成功空列表或包含部分笔记的 ZIP。`search_notes` 按选定作用域跳过初始化中的账号，可用可选 `initializing_profile_ids` 提示被排除的 profile；不阻止独立本机结果。其他库的读取失败仍按原契约返回整次错误。
+- `SyncInfo` 可选 `bootstrap: {mode,phase}`。`mode` 为 `snapshot`、`legacy_pull`、`null`（尚未选路径）；`phase` 为 `preparing`、`downloading`、`catching_up`、`retry_wait`、`paused`、`failed`。仅对符合资格但尚未完成初始化的空间返回，完成后省略。错误用既有 `sync.error`，不得把初始化中的账号标作 `synced`。`state` 与 `sync` 使用同一 SyncInfo；不把会话指纹、远端作业标识或暂存正文返回 UI。
+- 选中初始化中的账号时，`list`、`get`、导出和笔记读写（含复制导入）返回 `BOOTSTRAP_NOT_READY`，不能返回伪成功空列表或包含部分笔记的 ZIP。`search_notes` 按选定作用域跳过初始化中的账号，可用可选 `initializing_profile_ids` 提示被排除的 profile；不阻止独立本机结果。其他库的读取失败仍按原契约返回整次错误。
 - `cancel_bootstrap(profile_id)` 返回 `{canceled: boolean}`：与发布事务串行。取消赢才清理未发布正文、持久暂停；发布先完成则 `canceled=false`、不得撤销提交。发起时非选中空间返回 `PROFILE_CHANGED`。UI 等确认后用现有 `switch(local)` 返回本机；不能把发出取消当已停止。
-- `resume_bootstrap(profile_id)` 返回 `SyncInfo`：只在当前未发布账号显式解除暂停/失败，重置自动替换预算并合并调度；已经发布时只返回常规状态，不重置游标或再建快照。SSE、前台或背景任务及普通同步触发不自动解除显式暂停。`event_seq` 仍可提示重读加载状态，暂存阶段不能触发可见笔记出现；提交后再通知实际笔记变化。
+- `resume_bootstrap(profile_id)` 返回 `SyncInfo`：只在当前初始化中的账号显式解除暂停/失败，重置自动替换预算并合并调度；已经发布时只返回常规状态，不重置游标或再建快照。SSE、前台或背景任务及普通同步触发不自动解除显式暂停。`event_seq` 仍可提示重读加载状态，暂存阶段不能触发可见笔记出现；提交后再通知实际笔记变化。
 
-## 图片附件原生接口（0.2.10 开发分支，本机空间）
+## 图片附件原生接口
 
 以下是本机、账号与恢复空间的原生图片桥接。账号插图需已发布首次引导并确认能力，恢复空间只读。Markdown 不得触发选图。
 
 - `attachment_editor_anchor(profile_id)` 返回 `{selection_revision}`；平台另外捕获笔记或草稿及编辑会话身份。空间切走再切回也会改变这个进程内代次。重新打开进程后须重新获取，不能当成持久会话标识。
 - `state.attachments` 返回 `insert` 和十进制字符串 `revision`。账号另返回待上传 `uploads`、待下载 `downloads` 和带退避或阻塞的 `stalled`。`attachment_retry_downloads(profile_id)` 重新调度已耗尽次数且仍有引用的下载。
 - `import` 的 `attachments` 可选 `complete`（默认）或 `text`。返回 `imported`、未完整复制的 `blocked[{id,reason,digests}]` 和仅文本模式的 `omitted_attachments`。UI 可在原空间锚点下确认仅复制受影响笔记的文字。
-- 原生 `prepare_note_set_export` 接受 `profile_id`、`selection_revision`、`include_deleted`、`deleted_only`、`text_only`，与单篇入口共用分块作业。无图片引用时保持已有 ZIP 清单格式。
+- 原生 `prepare_note_set_export` 接受 `profile_id`、`selection_revision`、`include_deleted`、`deleted_only`、`text_only`，与单篇入口共用分块作业。无图片引用时使用[整空间文字导出的 ZIP 清单](client/list-actions.md#整空间文字导出)。
 - `MemoApp.insert_local_image(request, input)` 是 UniFFI 方法，桌面 Rust 等价入口为 `insert_local_image_from(request, reader)`。`request` 是 JSON：`profile_id`、`selection_revision`、稳定 UUID `request_id`、`source`、UTF-8 半开区间 `start/end`，已有笔记还带 `id/expected_generation`。回调 `AttachmentInput.read_chunk(maximum)` 返回至多请求长度（最多 64 KiB）的字节、空数组表示 EOF、`None` 表示失败；不得在回调中重入 Core。总输入不超过 64 MiB。响应使用 JSON 信封，成功的 `data` 为 `{note,may_shift_color}`，不含图片或路径。平台须独立锁定编辑会话或拒绝过期选择，旧笔记代次不会覆盖新正文。
 - `local_image_receipt(profile_id,selection_revision,request_id)` 可不重读图片就确认落盘结果。成功回执含 `committed:true,note_id,generation,may_shift_color`；只在原保存代次仍是活动笔记时返回 `note`，否则为 `null`，不得据此覆盖新编辑。尚无回执为 `{committed:false}`。
 - `MemoApp.read_local_image(request)` 只返回与 `profile_id,selection_revision,id,expected_generation,digest` 一致的当前本机正文所引用且已校验的二进制 `LocalImage{bytes,mime,width,height}`，不会取网，也不返回文件路径。预览使用 `local_preview_nodes`（桌面 `prepare_local_preview`）：对已保存快照返回 UTF-16 `start/end`、纯文本 `alt` 和可空的不透明对象授权。`read_local_preview_object`（桌面 `read_preview_object`）复核确切文件代次；失败为 `ATTACHMENT_BUSY` 或 `ATTACHMENT_UNAVAILABLE`。平台还要绑定当前窗口和正文快照、精确匹配节点、限制可见图片并发，不按全局 digest 或 Markdown URL 暴露文件。
 - `prepare_local_note_export(request)` 使用 `profile_id,selection_revision,id,expected_generation,content,text_only` 捕获本机单篇缓冲。草稿省略 `id/expected_generation`，已有笔记仍复核其保存代次，不要求缓冲已提交。返回 `{filename,zip,missing,omitted,over_budget,job}`；缺图或超预算的完整导出没有作业，只有用户显式确认才能用 `text_only` 重试。有作业时仅原生持有，`read_chunk()` 每次至多 64 KiB，空块为结束；取消可 `discard()` 或释放句柄。无附件时仍导出 Markdown；图片 ZIP 使用 manifest v2，不跨桥接传整包或文件路径。
 - 写入归入既有更新屏障。搜索收到 `SEARCH_INDEX_NOT_READY` 时不得回退到原文目录筛选或全文搜索；正常打开和编辑笔记不受影响。
 
-## 笔记分享（默认关闭，待试点）
+## 笔记分享
 
 `state.share_session` 为当前已发布账号空间的临时绑定字符串，空值表示当前不可用。调用方绑定发出请求时的 `profile_id` 和 `share_session`，界面关闭、切空间、退出或换会话后丢弃旧结果。绑定只在进程内有效。
 
@@ -123,17 +118,20 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 
 状态中仅包含分享 URL，无设备凭据。UI 保留 URL 仅供本次交互显示及显式复制。分享调用使用独立退避，取消本地等待后以公开状态或再次查询的结果为准。
 
-## 原生更新接口（0.1.5）
+## 原生更新接口
 
-更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(root,target,version,version_code,application_id)` 使用编译时公钥，公开 `snapshot/check/download/cancel/preferences/defer`；平台 UI 只能提交固定意图。`prepare_install` 返回路径/包身份仅供可信原生安装适配器，不作为 WebView 可调用动作。返回的更新状态与固定错误码见 [自动更新](automatic-updates.md)。
+更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(paths: StoragePaths, target, version, version_code, application_id)` 使用编译时公钥及本机引导信息。平台通过 `snapshot/check/download/cancel/preferences/defer` 查看状态或发起固定操作。`prepare_install` 返回的包路径和身份仅供可信原生安装适配器使用，不作为 WebView 可调用动作。[自动更新](automatic-updates.md)规定检查、下载和安装条件。
 
-`MemoApp.pause_for_update()` 在 UI 最终保存后阻止新调用、等待已有工作并 checkpoint；失败自动恢复并返回 Storage。`resume_after_update()` 释放取消/失败的屏障。暂停期间普通 JSON action 返回 `UPDATE_BUSY`，不读取或改写同步语义，不删除未发送操作。该接口由原生安装协调器使用，不能由 Markdown 触发。
+`MemoApp.pause_for_update()` 在 UI 最终保存后阻止新调用、等待已有工作并对可写空间执行 checkpoint，失败自动恢复并返回 Storage。确认可安全恢复后，`resume_after_update()` 释放取消或失败的屏障。暂停期间普通 JSON action 返回 `UPDATE_BUSY`，不删除未发送操作。该接口由原生安装协调器使用，不能由 Markdown 触发。
 
-## 0.2.2 原生更新意图
+## 原生更新意图
 
-`UpdateService`新增`set_download_source(source)`、`manual_download_url()`，字段/错误见[core API](core-api.md#022-更新传输入口)。Android直接从后台调用UniFFI，更新偏好等待跨设置页生命周期保持；笔记JSON桥接无新action。
+Android 在后台线程调用 UniFFI，离开设置页后仍跟踪在途的偏好请求。Tauri 的 `update_invoke` 只接受主窗口的固定操作。传输字段与错误见[core API](core-api.md#更新传输入口)。
 
-Tauri `update_invoke`新增固定意图`source`（字段`downloadSource`只为memo/github）、`download_page`（Linux最新入口）、`release_page`（固定GitHub发布页）。不接受UI传URL或路径；浏览器打开失败为`UPDATE_BROWSER`。Windows安装仍走已有保存/IME/outbox屏障，Linux浏览器操作不进入安装屏障。
+- `source` 通过 `downloadSource` 选择 `memo` 或 `github`，也可提供 `customBaseUrl` 调用 `set_custom_download_base`。用户可配置镜像基础地址，不能指定待安装的资产 URL、文件路径、命令或公钥。
+- `download_page` 使用 `manual_download_url()` 提供的 Linux 浏览器入口，`release_page` 打开固定 GitHub 发行页。无可用地址返回 `UPDATE_SOURCE`，浏览器打开失败返回 `UPDATE_BROWSER`。浏览器操作不进入安装屏障。
+- `clear_cache` 只清理更新器拥有的安装包缓存。另存已验证包使用独立的 `export_verified_update` 命令，由原生端取得用户选择的目标。
+- Windows 和受支持的 Linux DEB 通过独立的 `install_update(version, sha256)` 交接。原生端重新核验候选并比对用户确认的版本和摘要，匹配后才进入保存后的安装屏障。Linux 系统授权及安装结果不明时的处理见[DEB 更新](linux-deb-updates.md)。
 
 ## 已吊销设备记录移除
 

@@ -1,10 +1,10 @@
-# 0.3.0 存储 S0：文件、归档与事务契约
+# 存储文件、归档与事务
 
-## 1. 状态与规范层级
+## 1. 格式版本与验证边界
 
-本文件细化[存储行为规范](client-storage.md)，与[接口契约](client-storage-api.md)、[JSON Schema](schemas/client-storage-v1.schema.json)及[依赖决策](../docs/adr/0031-storage-contract-dependencies.md)共同构成 S0。目标发行 0.3.0；本批仅文档、声明式 schema/样例与隔离调查，不修改功能代码、锁文件或版本元数据。独立复核及实际验证见[本轮记录](../docs/reviews/client-storage-s0-review.md)。
+本文细化[客户端存储规范](client-storage.md)。文件格式 `format_version=1`、数据布局 `layout_version=1`、[接口格式](client-storage-api.md)、SQLite schema 和软件发行版本分别演进。统一操作、计划与回执格式属于接口目标，已接入的专用入口按各自契约使用。
 
-文件格式 `format_version=1`、布局 `layout_version=1`、接口格式 1 各自演进，不等于 SQLite schema 或软件版本。JSON Schema 2020-12 负责结构；本文件的字节限制、归属、路径、唯一性和事务规则也必须同时满足。不能用“schema 通过”代替运行时安全校验。
+[JSON Schema 2020-12](schemas/client-storage-v1.schema.json) 与[正反例](schemas/client-storage-v1.examples.json)用于结构验证。运行时还须核对字节与资源预算、路径和文件身份、唯一性、跨文件归属及事务顺序。通过 Schema 不能授权操作或证明文件安全。依赖见 [ADR-0031](../docs/adr/0031-storage-contract-dependencies.md)，设计复核见[评审记录](../docs/reviews/client-storage-s0-review.md)。
 
 ## 2. JSON 编码与解析
 
@@ -32,9 +32,9 @@
 | 普通状态根 `device-state.json` | DeviceState / device_state | 按数据集隔离的选择、设备绑定和系统凭据引用 |
 | 普通状态根 `update-state.json` | UpdateState / update_state | 普通检查/延后/尝试状态及安装会话恢复，不能覆盖固定安全锚 |
 | 普通状态根 `backup-jobs.json`、`backup-ledger.json` | BackupJobs、BackupLedger | 本机任务、授权/秘密引用、成功输出身份及轮换范围 |
-| 固定 bootstrap 的 `operations/<operation-id>.json` | Transaction / transaction | 跨目录/手动输出事务与提交恢复证据，不进入用户数据备份 |
-| 同目录 `backup-publication.json` | BackupPublication / backup_publication | 定期任务持有跨进程排他锁时的单个输出回执，嵌入同一 OutputCommit 定义，不含临时能力或秘密 |
-| 同目录 `results/<operation-id>.json`、`reports/<operation-id>.json` | OperationReceipt、ValidationReport | 持久请求回执与只读报告；能力 ID 不作为持久授权 |
+| 固定 bootstrap 的 `operations/<operation-id>.json` | Transaction / transaction | 统一接口目标，跨目录/手动输出事务与提交恢复证据，不进入用户数据备份 |
+| 固定 bootstrap 的 `backup-publication.json` | BackupPublication / backup_publication | 定期任务持有跨进程排他锁时的单个输出回执，嵌入同一 OutputCommit 定义，不含临时能力或秘密 |
+| 同目录 `results/<operation-id>.json`、`reports/<operation-id>.json` | OperationReceipt、ValidationReport | 统一接口目标，持久请求回执与只读报告；能力 ID 不作为持久授权 |
 | 空间库单行 `storage_identity` 的逻辑投影 | SpaceBinding / space_binding | dataset/profile/kind/server/user、identity_revision、来源绑定；不是另一份可手改 JSON 文件 |
 | 归档根 `manifest.json` | BackupManifest / backup_manifest | 文件角色、确切大小/hash、库 schema、缺失对象和备份范围 |
 
@@ -44,7 +44,7 @@
 
 ### 3.1 数据集与空间
 
-数据集恰有一个 local，正常 account 的规范服务器 URL + user_id 唯一，recovery 可有相同账号的多个只读副本。注册表、库内单行归属及目录派生结果必须一致。SQL 表的具体版本号在 S2 追加迁移时分配，不重编号既有迁移。
+数据集恰有一个 local，正常 account 的规范服务器 URL + user_id 唯一，recovery 可有相同账号的多个只读副本。登记表、库内单行归属及目录派生结果必须一致。本机迁移 [0008](../core/migrations/0008_storage_identity.sql) 追加空间归属表，不重编号既有迁移。
 
 普通空间路径 `spaces/<profile-id>/notes.sqlite`，恢复空间路径 `recovery/<profile-id>/notes.sqlite`，附件在各空间的 `attachments/blob-<object-generation>`。对象代次为 UUID，内容 SHA-256 与库内登记一致；最大 3 MiB，沿用既有图片约束，不在备份时重编码。JSON 不接受用户指定空间相对路径。
 
@@ -171,10 +171,8 @@ Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF
 
 默认 memo 和 GitHub 沿既有来源；custom 只接受用户在可信设置中选择的 HTTPS 基址：无 userinfo、query、fragment，使用 IDNA 规范主机和有效端口，路径由标准 URL 库拼接固定 `v<version>/<产品文件名>`。拒绝 `.`/`..`、编码分隔符、控制字符与 scheme-relative URL；不从目录的任意字段拼接目标路径。镜像请求不发账号 token/cookie，不复用账号 HTTP 客户端，不跟随镜像重定向。
 
-签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。0.3.0–0.3.1 的 Linux 浏览器适配器在使用自定义镜像时，取已签名的统一发行版本号拼接 DEB 地址。该目录的 Windows 条目只绑定 Windows 制品。0.3.2 的受支持 DEB 使用独立签名目标绑定 Linux 包摘要和大小，其余镜像路径约束继续适用。见 [Linux DEB 更新](linux-deb-updates.md)。
+签名目录、应用 ID、包大小/摘要/平台/签名/撤回检查不变；新配置不接受任意 feed URL、公钥或路径。GitHub 原源仅沿现有受限资产主机跳转；“镜像可达”不表示包可信。正式 DEB 使用独立的签名目标绑定包摘要和大小。其他安装渠道可以打开浏览器手动下载。[Linux DEB 更新](linux-deb-updates.md)
 
-## 9. 声明式验证与实施边界
+## 声明式验证
 
-Schema 与[契约样例](schemas/client-storage-v1.examples.json)必须通过开发期离线校验；示例中无真实路径/账号/凭据。日期、URI、重复键、u64、跨文件映射和文件 hash 另按本文规则验证。校验工具不启用网络 `$ref` 或隐式可选 format 依赖；Schema format 不是自动执行的安全策略。
-
-本批可完成结构、样例及静态契约一致性检查。S1/S2/S4 仍须验证真实平台原子性/编译、故障注入、库归属/恢复转换、RSS/KDF预算、age 互操作和三端矩阵；没有这些证据不能声称功能已实现或风险已由运行测试消除。
+开发期离线校验 Schema 和[契约样例](schemas/client-storage-v1.examples.json)。日期、URI、重复键、u64、跨文件映射和文件摘要还须按本文规则核验。校验器不联网解析引用，也不假设 `format` 一定会被执行。平台原子性、故障注入、内存和 KDF 预算、age 互操作及三端恢复需要单独的[运行验收](client-storage.md#11-验收与实施门槛)。

@@ -12,7 +12,7 @@
 
 以上四项已由实施协作者修复，评审者重新读取关键路径确认：组合期间不消费 redirect、原代次 flush 在锁外执行；Worker 仅对明确 retryable 错误重试；凭据回调拦截平台异常并双路撤销；flush 按实际返回内容持续 drain，创建未知后清空也不跳过原请求确认。后台首次建立核心默认 foreground=false，避免在没有 Activity 时持续持有 SSE。
 
-最终签名 APK 纳入核心 `0549c3e`，Android 最后修正为 `f55effa`。11-04 执行的 11 项仪器测试通过；11-05 引用任务列偏移增量经 6 项 JVM 测试、detekt 与 release GUI 验证，Lint 0 errors/19 warnings。范围包括上述回归、真实 Go 双设备、同版本 Pull 后继续保存、IME 与 Keystore 异常。release 安装、实际编辑/任务、强停重启、SAF ZIP 内容及同签名覆盖安装保留数据已验证；详情见 [Android 验证](../android-validation.md)。这些平台测试由实施协作者运行，本报告不将其描述为评审者亲自操作。
+最终签名 APK 纳入核心 `0549c3e`，Android 最后修正为 `f55effa`。11-04 执行的 11 项仪器测试通过；11-05 引用任务列偏移增量经 6 项 JVM 测试、detekt 与 release GUI 验证，Lint 0 errors/19 warnings。范围包括上述回归、真实 Go 双设备、同版本 Pull 后继续保存、IME 与 Keystore 异常。release 安装、实际编辑/任务、强停重启、SAF ZIP 内容及同签名覆盖安装保留数据已验证；详情见 [Android 验证](../verification/android-validation.md)。这些平台测试由实施协作者运行，本报告不将其描述为评审者亲自操作。
 
 ## 已核对
 

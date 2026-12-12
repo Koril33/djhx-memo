@@ -1,6 +1,6 @@
 # GitHub Actions CI/CD 可行性评估与建设计划
 
-当前统一发行见[规范](../spec/release-versioning.md)，自动公开与部署见[生产发行](production-release.md)和[自动化契约](../spec/automated-release-deployment.md)。以下是首次建设CI时的历史计划；其中draft后人工公开、published事件触发catalog、本机输入密码部署的边界已由[ADR-0028](adr/0028-automated-release-deployment.md)替代，不再用于正常发行。版本治理历史测试见[治理验证](release-versioning-validation.md)。
+当前统一发行见[规范](../spec/release-versioning.md)，自动公开与部署见[生产发行](production-release.md)和[自动化契约](../spec/automated-release-deployment.md)。以下是首次建设CI时的历史计划；其中draft后人工公开、published事件触发catalog、本机输入密码部署的边界已由[ADR-0028](adr/0028-automated-release-deployment.md)替代，不再用于正常发行。版本治理历史测试见[治理验证](verification/release-versioning-validation.md)。
 
 - 日期：2026-11-19
 - 状态：已实施并经 `workflow_dispatch` 演练通过（版本校验、core/server 测试、四类产物**构建+签名**、draft Release 逻辑）；tag 触发的 draft Release 尚未演练。决策见 [ADR-0017](adr/0017-github-actions-ci.md)。
@@ -87,7 +87,7 @@ CI 中必须在 workflow 内**显式安装并固定**上述版本，不依赖 ru
 
 - CI 在 runner 内完成签名：Windows 用 `TAURI_SIGNING_PRIVATE_KEY` 生成 `.exe.sig`；Android 用原证书 keystore（`DJHX_ANDROID_KEYSTORE_B64` + 口令 + alias）产出已签名 APK。
 - 密钥经 GitHub Secrets 注入，不进仓库、不进日志（GitHub 自动脱敏）。
-- Release 为 draft，随附正式 `SHA256SUMS`；**更新目录签名已 CI 化**（`catalog.yml`，Release 公开后触发，catalog 钥经 `DJHX_CATALOG_SIGNING_KEY` 注入）；**官网部署为 CI 构建 + 半自动脚本**（服务器写权限与 sudo 密码不进 CI）。见 [ADR-0019](adr/0019-update-catalog-website-ci.md) 与 [下载镜像运行手册](download-mirror-deployment.md)。
+- Release 为 draft，随附正式 `SHA256SUMS`；**更新目录签名已 CI 化**（`catalog.yml`，Release 公开后触发，catalog 钥经 `DJHX_CATALOG_SIGNING_KEY` 注入）；**官网部署为 CI 构建 + 半自动脚本**（服务器写权限与 sudo 密码不进 CI）。见 [ADR-0019](adr/0019-update-catalog-website-ci.md) 与 [下载镜像运行手册](operations/download-mirror-deployment.md)。
 - 后续硬化：签名 job 绑定 Environment + Required reviewers + tag ruleset；action 固定 commit SHA。
 
 ## 7. 分阶段实施计划

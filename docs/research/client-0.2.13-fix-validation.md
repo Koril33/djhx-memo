@@ -6,7 +6,7 @@
 
 ## 1. 最终实现
 
-正式行为以 [修复契约](../../spec/client-fixes-0.2.13.md)、[原生 API](../../spec/openapi.yaml)、[Web API](../../spec/web-openapi.yaml)、[bridge](../../spec/core-bridge.md) 为准。无新增依赖、协议变更或本机 schema 变更；服务端追加 schema8，不修改已有迁移。现有客户端版本元数据不作为新的公开发行版本，本轮服务端候选构建注入 `0.1.11-dev` 与上面的完整实现提交。
+正式行为以 [修复契约](../history/release-scopes/client-fixes-0.2.13.md)、[原生 API](../../spec/openapi.yaml)、[Web API](../../spec/web-openapi.yaml)、[bridge](../../spec/core-bridge.md) 为准。无新增依赖、协议变更或本机 schema 变更；服务端追加 schema8，不修改已有迁移。现有客户端版本元数据不作为新的公开发行版本，本轮服务端候选构建注入 `0.1.11-dev` 与上面的完整实现提交。
 
 ### 首次同步
 

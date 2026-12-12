@@ -2,15 +2,21 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
-## 0.3.3 客户端发行范围
+## 下一次发行准备
 
-桌面草稿首次保存修复、Web 笔记本和搜索改进、Windows/Linux 的 `mxm` 首版一并交付。范围见[发行契约](spec/client-0.3.3.md)，候选检查和未验项见[验证记录](docs/releases/0.3.3-validation.md)。
+计划随下一版交付[发行状态查询重试与公开附件分段核验](spec/automated-release-deployment.md)以及[按主题整理的规范](spec/README.md)。发行前按[生产发行操作](docs/production-release.md)核对服务器部署工具版本与模块完整性，单独记录生产核验。此次合并不创建发行标签。
 
-## 0.3.2 客户端发行范围
+## 历史发行范围
 
-本次交付目标为 Linux DEB 应用内更新、桌面新建笔记进入编辑模式并聚焦正文，以及 Linux 选区高亮修复。各端边界、发布门槛和实际验收入口见[发行契约](spec/client-0.3.2.md)和[开发与验收计划](docs/client-0.3.2-development.md)。
+### 0.3.3 与 0.3.4
 
-## 0.3.0 客户端开发范围（历史计划）
+桌面草稿首次保存修复、Web 笔记本和搜索改进、Windows/Linux 的 `mxm` 首版纳入 [0.3.3 范围](docs/history/release-scopes/client-0.3.3.md)。[整合验证](docs/releases/0.3.3-validation.md)后正式构建在 Windows CLI 补全验收处失败，后续修正见 [0.3.4 验证](docs/releases/0.3.4-validation.md)。
+
+### 0.3.2 客户端发行范围
+
+Linux DEB 应用内更新、桌面新建笔记进入编辑模式并聚焦正文，以及 Linux 选区高亮修复。见[发行范围](docs/history/release-scopes/client-0.3.2.md)、[开发与验收计划](docs/history/plans/client-0.3.2-development.md)和[生产恢复及验收记录](docs/releases/0.3.2-validation.md)。
+
+### 0.3.0 客户端开发范围（历史计划）
 
 维护者确定本次范围包含存储和应用身份重设计，以及桌面 TODO 对齐、预览勾选闪动和 Linux 光标绘制残影三项修复。按[发行契约](spec/client-0.3.0.md)与[开发验收计划](docs/client-0.3.0-development.md)实施。存储使用 `site.djhx.memo`，profiles 保留 JSON，v1 前可重建身份和布局，实施前先保全实际数据。以下历史版本中的旧 ID 与当时的身份保持约束保留原背景。
 
@@ -28,7 +34,7 @@
 
 ## 1. 目标与范围
 
-后续平台路线为 Windows、Linux、Android、Web、CLI。当前专项以 0.2.12 为基线，推进账号在线 Web，详见 [Web 首版契约](spec/web-client.md) 与 [开发和验证计划](docs/web-client-development.md)。CLI 已完成阶段 0–4，阶段 5 的补全、独立包与更新进入候选验收，本机笔记、脚本、账号同步、图片、分享、备份和断网恢复已有开发构建实测，详见 [mxm 开发与验收计划](docs/cli-development-plan.md)。原生三端交付与验收沿用既有范围。
+Windows、Linux、Android 沿用原生三端验收矩阵。浏览器账号访问见 [Web 契约](spec/web-client.md)及[开发和验证计划](docs/web-client-development.md)。命令行使用独立的本机数据集，见 [mxm 契约](spec/cli-client.md)与[开发和验收计划](docs/cli-development-plan.md)。
 
 让项目负责人在 Windows、Android、Linux 上日常记录 Markdown 笔记，本地断网可用，联网自动同步到自有服务器。面向个人与少数受邀朋友，不做公开社区服务。
 

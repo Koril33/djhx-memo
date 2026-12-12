@@ -1,6 +1,6 @@
 # Windows 原生开发
 
-本文面向 Windows x64 开发主机，介绍原生桌面、core 和 Android 构建。桌面已在 Windows 10 22H2 x64 虚拟机完成原生构建、安装及部分交互验收。设备覆盖范围见[桌面验证](desktop-validation.md)、[界面预览验证](desktop-ui-preview-validation.md)与[验收清单](validation.md)。
+本文面向 Windows x64 开发主机，介绍原生桌面、core 和 Android 构建。桌面已在 Windows 10 22H2 x64 虚拟机完成原生构建、安装及部分交互验收。设备覆盖范围见[桌面验证](desktop-validation.md)、[界面预览验证](verification/desktop-ui-preview-validation.md)与[验收清单](validation.md)。
 
 以下 PowerShell 命令从仓库根目录执行，路径可自行选择，不需要维护者的 `.local/` 文件。已有工具可复用；只开发桌面时无需 JDK、Android Studio、SDK/NDK、Go 或 MinGW。
 

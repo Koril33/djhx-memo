@@ -1,7 +1,7 @@
 # 0.1.1 统一界面预览独立复核
 
 - 日期：2026-11-08。
-- 范围：[产品规范 §11](../../spec/product-v1.md#11-011-界面预览轻量与统一)、桌面与 Android 展示入口、共用图标及安装升级身份。
+- 范围：[产品规范 §11](../../spec/product-v1.md#客户端布局)、桌面与 Android 展示入口、共用图标及安装升级身份。
 - 分工：桌面与 Android 由不同协作者实施；桌面协作者独立只读复核 Android，品牌协作者独立复核桌面并在 Windows 原生构建和验收，整合者复核共同资源、两端编辑实例与 Ubuntu 原生窗口。此记录不替代既有同步、迁移、鉴权评审。
 
 ## 发现与处理
@@ -27,7 +27,7 @@
 
 ## 结论与边界
 
-修复后只读复核未发现新增阻断。Ubuntu 与 Windows 的实际编辑、预览撤销、菜单删除恢复、偏好和覆盖安装结果见[桌面验证](../desktop-ui-preview-validation.md)，Android 完整设备结果见[Android 验证](../android-ui-preview-validation.md)。截图均为隔离的演示内容；Windows 原用户目录在测试后恢复并校验原笔记哈希。
+修复后只读复核未发现新增阻断。Ubuntu 与 Windows 的实际编辑、预览撤销、菜单删除恢复、偏好和覆盖安装结果见[桌面验证](../verification/desktop-ui-preview-validation.md)，Android 完整设备结果见[Android 验证](../verification/android-ui-preview-validation.md)。截图均为隔离的演示内容；Windows 原用户目录在测试后恢复并校验原笔记哈希。
 
 这不是 v1 发布批准。物理 arm64/API29、Ubuntu24.04 原生桌面、完整中文输入法/大字与辅助技术矩阵、三端同账号 GUI 与连续 7 天使用仍需补足；静态复核不等同于这些设备验收。
 

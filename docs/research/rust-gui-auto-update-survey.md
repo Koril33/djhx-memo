@@ -191,7 +191,7 @@ Krokiet 官方 README 指向同仓 Releases 的多平台预编译包及 cargo �
 
 [Tauri 2.14.1 固定源码](https://github.com/tauri-apps/plugins-workspace/blob/updater-v2.14.1/plugins/updater/src/updater.rs)还提供 `restore_update`、包验证和绑定版本的签名校验。本次实际执行本机已有 CLI 的 `signer sign --help`，确认支持 `--app-version`；没有生成或使用真实私钥，也没有进行签名安装试验。
 
-后续设计见[自动更新方案](../automatic-update-design.md)、[提案规范](../../spec/automatic-updates.md)与[ADR-0016](../adr/0016-automatic-updates.md)。
+后续设计见[自动更新方案](automatic-update-design.md)、[提案规范](../../spec/automatic-updates.md)与[ADR-0016](../adr/0016-automatic-updates.md)。
 
 ## 6. 可复核性与许可
 

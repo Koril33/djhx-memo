@@ -1,6 +1,6 @@
 # ADR-0019：更新目录签名与官网部署的自动化边界
 
-- 状态：已接受（目录签名 CI 化已实施；官网部署为 CI 构建 + 半自动脚本，运行手册见 [download-mirror-deployment](../download-mirror-deployment.md)）
+- 状态：已接受（目录签名 CI 化已实施；官网部署为 CI 构建 + 半自动脚本，运行手册见 [download-mirror-deployment](../operations/download-mirror-deployment.md)）
 - 日期：2026-11-20
 - 延伸：ADR-0017 中"更新目录签名与官网部署仍在维护者服务器（catalog 钥不进入 GitHub）"的边界
 
@@ -15,7 +15,7 @@
 
 1. **更新目录签名 → CI 自动化**（方案 A）：新增 `catalog` 工作流，`on: release: published`。从公开 Release 下载资产 → 构造 manifest → 用 catalog 钥（GitHub Secret `DJHX_CATALOG_SIGNING_KEY`，与 `TAURI_SIGNING_PRIVATE_KEY` package 钥分开）经 [prepare-update-catalog.py](../../scripts/prepare-update-catalog.py) 签名 → 产物附着回 Release。`sequence` 读线上 `current.json` +1。
 2. **官网部署 → CI 构建 + 半自动脚本**：CI 负责所有可自动的步骤（构建 `website/dist/`、更新 `downloads.json`、打包部署产物），推送服务器保留为维护者本机一条脚本，**查看简要信息后输入服务器 sudo 密码**完成 rsync + 软链切换 + nginx reload + 健康检查（失败自动回滚）。
-   同版本官网独立改版是例外：仅当 Release 目录与线上签名字节已一致，维护者可从已审核 `origin/main` 的固定提交重建静态页，使用原线上下载清单，受同一把部署锁保护。不能借此推广任何签名目录或下载附件。详见[同版本运行手册](../download-mirror-deployment.md#官网改版与同版本重发)。
+   同版本官网独立改版是例外：仅当 Release 目录与线上签名字节已一致，维护者可从已审核 `origin/main` 的固定提交重建静态页，使用原线上下载清单，受同一把部署锁保护。不能借此推广任何签名目录或下载附件。详见[同版本运行手册](../operations/download-mirror-deployment.md#官网改版与同版本重发)。
 3. **不把服务器写权限交给 CI**：不向 GitHub 放 SSH 部署钥；服务器写操作仍由维护者 sudo 密码在脚本内触发。
 
 ## 边界
@@ -26,7 +26,7 @@
 
 ## 影响
 
-- 新增 `.github/workflows/catalog.yml`、`scripts/build-catalog-manifest.py`；后续新增官网部署脚本（见 [download-mirror-deployment](../download-mirror-deployment.md)）。
+- 新增 `.github/workflows/catalog.yml`、`scripts/build-catalog-manifest.py`；后续新增官网部署脚本（见 [download-mirror-deployment](../operations/download-mirror-deployment.md)）。
 - `config/update-trust.json` 不变（仍只放公钥）。
 - 维护者一次性动作：把 `catalog.key.dpapi` 导出为 GitHub Secret `DJHX_CATALOG_SIGNING_KEY`（同 Android keystore 导出流程）。
 

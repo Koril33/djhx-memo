@@ -2,7 +2,7 @@
 
 - 状态：接受；维护者已批准实施，代码与受限生产设施已建立。首次正式发行及真实客户端覆盖升级仍须单独验收。
 - 行为规范：[自动发行与服务端部署](../../spec/automated-release-deployment.md)。
-- 证据：[环境与隔离可行性验证](../release-automation-feasibility.md)。
+- 证据：[环境与隔离可行性验证](../research/release-automation-feasibility.md)。
 
 ## 决策
 

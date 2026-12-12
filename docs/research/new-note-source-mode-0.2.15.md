@@ -1,10 +1,10 @@
 # 0.2.15 桌面新建草稿继承预览或分屏
 
-日期：2026-12-11。状态：已调查并复现预览路径。下文保留当时的调查与候选方案。维护者已将桌面新建草稿行为纳入[0.3.2 发行契约](../../spec/client-0.3.2.md#2-新建草稿的模式与焦点)，候选结果见[发行验证](../releases/0.3.2-validation.md)。
+日期：2026-12-11。状态：已调查并复现预览路径。下文保留当时的调查与候选方案。维护者已将桌面新建草稿行为纳入[0.3.2 发行契约](../../spec/client/desktop-session.md#新建草稿的模式和焦点)，候选结果见[发行验证](../releases/0.3.2-validation.md)。
 
 ## 现状
 
-桌面的源码 `source`、预览 `preview` 和分屏 `split` 共用 App 中的一份 `mode`，本机和账号空间的笔记读取同一个值。工具栏手动选择会把值写入设备的 `preferences.editorMode`，当前 0.2.15 通过 WebView `localStorage` 保存，重启用于初始化模式。设备之间不通过笔记同步它。窄窗口分屏临时显示源码；查找、lint 等操作已有只改变当前模式的路径。[桌面模式定义](../../desktop/src/App.svelte#L410) · [偏好存储](../../desktop/src/lib/preferences.ts#L5) · [现有模式契约](../../spec/client-0.2.7.md#4-markdown-标题目录)
+桌面的源码 `source`、预览 `preview` 和分屏 `split` 共用 App 中的一份 `mode`，本机和账号空间的笔记读取同一个值。工具栏手动选择会把值写入设备的 `preferences.editorMode`，当前 0.2.15 通过 WebView `localStorage` 保存，重启用于初始化模式。设备之间不通过笔记同步它。窄窗口分屏临时显示源码；查找、lint 等操作已有只改变当前模式的路径。[桌面模式定义](../../desktop/src/App.svelte#L410) · [偏好存储](../../desktop/src/lib/preferences.ts#L5) · [现有模式契约](../../spec/client/editor.md#markdown-标题目录)
 
 桌面左侧加号、`Ctrl+N`、欢迎页和系统托盘的新建入口共用 `newNote()`。它先通过 `editor.open(null)` 完成上一文档的保存屏障，再通过 `enterDraft()` 打开空草稿；两者均未切换模式，`enterDraft()` 也未定位输入焦点。普通打开笔记同样不设置独立模式。因此，预览状态下新建会得到没有输入框的“空白笔记”预览，从分屏新建会沿用当前分屏规则。[桌面新建入口](../../desktop/src/App.svelte#L883) · [草稿状态](../../desktop/src/App.svelte#L1633)
 

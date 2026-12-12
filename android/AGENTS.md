@@ -1,6 +1,6 @@
 # android 协作规范
 
-存储重建设计以[客户端存储规范](../spec/client-storage.md)为准，目标待实施；v1 前不要求旧 ID/布局/格式兼容，但须保护实际数据、事务和安全状态。当前文档阶段不改功能代码，后续按[实施计划](../docs/client-storage-implementation.md)补接口、独立评审和目标端验证。
+存储行为以[客户端存储规范](../spec/client-storage.md)为准。v1 前不要求旧 ID、布局或格式兼容，须保护实际数据、事务和安全状态。区分[实施计划](../docs/client-storage-implementation.md)、已实现行为和[逐版验证](../docs/releases/)。纯文档任务不改功能代码，后续改动按范围完成独立评审和目标端验证。
 
 遵循 [全局规范](../AGENTS.md)，全部禁止事项适用于本目录。
 

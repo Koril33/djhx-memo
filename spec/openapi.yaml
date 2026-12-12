@@ -3,7 +3,7 @@
   "info": {
     "title": "djhx-memo v1 API",
     "version": "0.3.4",
-    "description": "原生 HTTP API 描述；所属发行见 info.version，protocol_version=2。首次引导增量已定稿但未发布；新增端点和能力字段标为 x-djhx-status: not-released，见 sync-bootstrap.md。 笔记分享开发分支默认关闭，见 share.md。"
+    "description": "原生 HTTP API 描述；所属发行见 info.version，protocol_version=2。首次引导与附件按当前账号的能力启用。分享使用独立授权。"
   },
   "security": [
     {
@@ -42,7 +42,6 @@
       "get": {
         "operationId": "readNoteShare",
         "summary": "读取笔记分享",
-        "x-djhx-status": "not-released",
         "responses": {
           "200": {
             "description": "当前授权状态",
@@ -62,7 +61,6 @@
       "post": {
         "operationId": "writeNoteShare",
         "summary": "创建、重置或撤销笔记分享",
-        "x-djhx-status": "not-released",
         "responses": {
           "200": {
             "description": "当前授权状态",
@@ -113,7 +111,6 @@
       "get": {
         "operationId": "listNoteShares",
         "summary": "列出当前账号的有效授权",
-        "x-djhx-status": "not-released",
         "responses": {
           "200": {
             "description": "当前授权状态",
@@ -158,7 +155,6 @@
       "get": {
         "operationId": "readPublicNoteShare",
         "summary": "按持有者链接读取公开笔记",
-        "x-djhx-status": "not-released",
         "security": [],
         "responses": {
           "200": {
@@ -185,7 +181,6 @@
       "head": {
         "operationId": "checkPublicNoteShare",
         "summary": "按持有者链接读取公开笔记",
-        "x-djhx-status": "not-released",
         "security": [],
         "responses": {
           "200": {
@@ -438,7 +433,6 @@
     },
     "/v1/sync/bootstrap": {
       "post": {
-        "x-djhx-status": "not-released",
         "operationId": "createSyncBootstrap",
         "summary": "为首次同步创建一致分页快照",
         "description": "仅在 sync/status 广告 bootstrap_snapshot_v1 时调用。旧协议仍为 2。按账号、设备、确切会话、epoch、request_id 去重；复核会话后才返回齐备的快照。409 包含 SYNC_EPOCH_MISMATCH 或 BOOTSTRAP_TOO_LARGE；429/503 带 Retry-After。详见 sync-bootstrap.md。",
@@ -481,7 +475,6 @@
     },
     "/v1/sync/bootstrap/{snapshot_id}/pages/{page}": {
       "get": {
-        "x-djhx-status": "not-released",
         "operationId": "getSyncBootstrapPage",
         "summary": "读取同一快照的一页；只允许原设备的确切会话",
         "description": "完整 JSON 解压后不超过 8 MiB；按 note ID 字节升序，页边界固定。未知、他人作业、禁用和越界均为 404。仅能确认该会话拥有的作业已过期时可用 410 BOOTSTRAP_EXPIRED；epoch 不匹配为 409。详见 sync-bootstrap.md。",
@@ -1418,7 +1411,6 @@
             "const": 2
           },
           "capabilities": {
-            "x-djhx-status": "not-released",
             "description": "可选能力名。仅对符合启用范围的调用方广告 bootstrap_snapshot_v1、attachments_v1 或 note_share_v1。未知值忽略。",
             "type": "array",
             "uniqueItems": true,

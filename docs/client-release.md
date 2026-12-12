@@ -1,8 +1,8 @@
 # 统一产品发行
 
-> 0.3.0 正在进行[候选验证](releases/0.3.0-validation.md)。新 ID 和目录的安装及数据保全按[存储专项](../spec/client-storage.md)执行，同版编辑器验收见[开发与验收计划](client-0.3.0-development.md)。实际发行仍按下述版本、签名与授权流程。
+> 安装前按[存储规范](../spec/client-storage.md)核对应用身份和数据保全要求。历史验收见[发行记录](releases/)。
 
-版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行。日常操作见[生产发行入口](production-release.md)：维护者审阅合并后执行publish，以正式tag授权本次公开与部署。
+版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、mxm CLI、core、服务端共同发行。日常操作见[生产发行入口](production-release.md)：维护者审阅合并后执行publish，以正式tag授权本次公开与部署。
 
 ## 准备与检查
 
@@ -21,7 +21,7 @@ python scripts/manage-version.py check --tag vVERSION --previous-tag vPREVIOUS
 | 受管理副本 | 范围 |
 |---|---|
 | desktop/package.json、web/package.json 及各自 package-lock.json | 项目自身版本和锁文件根包版本 |
-| core/Cargo.toml、desktop/src-tauri/Cargo.toml 及各自 Cargo.lock | 两个内部 crate 的版本；不修改第三方依赖 |
+| core/Cargo.toml、desktop/src-tauri/Cargo.toml、cli/Cargo.toml 及各自 Cargo.lock | 内部 crate 的版本；不修改第三方依赖 |
 | desktop/src-tauri/tauri.conf.json | 桌面应用版本 |
 | android/app/build.gradle.kts | 正式默认 versionName/versionCode；保留 debug 和隔离测试覆盖 |
 | server/cmd/memo-server/version_generated.go | 普通 Go 构建的 `<version>-dev` 默认值 |
@@ -32,22 +32,22 @@ python scripts/manage-version.py check --tag vVERSION --previous-tag vPREVIOUS
 ## CI 与发行产物
 
 - `version-check.yml`：PR/main 的轻量只读检查，比较基线、检查副本及文档链接；不需要签名密钥。手动运行时指定用于比较的 base_ref。
-- `release.yml`：先检查所有版本、前一标签和当前tag，构建原生包、服务端、Web并核对包内版本。汇总job等待测试和全部平台成功后建立内部draft，再显式调用production-release。普通workflow_dispatch只构建；不能据tag或构建号宣称已公开。
+- `release.yml`：先检查所有版本、前一标签和当前tag，构建原生包、服务端、Web 和 CLI 并核对包内版本。汇总job等待测试和全部平台成功后建立内部draft，再显式调用production-release。普通workflow_dispatch只构建；不能据tag或构建号宣称已公开。
 - Web job运行本地检查，再用 `release-artifacts.py package-web` 写入构建输出的release.json并打包静态资源和许可证。正式tag的生产流水线部署该包到/app/；包内元数据不作为新的公网资源开放。
 - `release-artifacts.py verify` 在对应平台 job 核对 APK 身份和版本及有效签名、DEB 版本、Windows 安装器 file/product version、服务端 BUILD.txt 与二进制输出；Web 打包时核对归档内容和元数据。它不替代安装升级验收、原证书连续性复核或运行行为测试。
 - `production-release.yml` 使用同一审核提交的tag，按服务器预留序号签名、冻结附件、部署Go/Web、公开Release并最后推广current；`catalog.yml`改为只读检查，避免重复签名。失败恢复使用release.py resume，不覆盖旧附件。
 
 workflow 修改须经维护者审阅后再打 tag。测试、签名包验收、草稿转公开、镜像推广和生产部署各自记录实际结果；同号不代表所有环境已升级。
 
-## 本轮交付边界
+## 发行与验证边界
 
-版本治理的首次交付与测试事实保留在[治理验证记录](release-versioning-validation.md)。自动生产发行的契约见[spec](../spec/automated-release-deployment.md)，操作见[生产发行](production-release.md)；实施与首次真实发行分别验收。本轮自动化实施不代替维护者首次正式publish。
+版本治理的首次交付与测试事实保留在[治理验证记录](verification/release-versioning-validation.md)。自动生产发行的契约见[spec](../spec/automated-release-deployment.md)，操作见[生产发行](production-release.md)；实施与首次真实发行分别验收。正式发布按维护者对该次发行的授权执行。
 
 ## 历史发行记录
 
 以下是原有按版本追加的流程和事实，保留当时编号与上下文；与统一发行操作不同的旧编号方式不再用于新发行。
 
-> 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。
+> 0.2.2实施补充：个人源文件、两源核验、Linux别名与安全推广顺序见[下载镜像运行手册](operations/download-mirror-deployment.md)及[验证记录](releases/0.2.2-validation.md)。以下历史部署/回滚说明不授权将已推广的签名current回退低序号；0.2.2使用独立持久feed与文件区。当前未执行生产部署。
 
 0.1.10统一发布Windows EXE、Linux DEB、原证书Android APK（code11），以及Windows更新签名和SHA256SUMS。实际分发、官网签名目录及升级结果以[0.1.10记录](releases/0.1.10-validation.md)为准；图形与名称的固定变更入口见[品牌流程](brand-change-workflow.md)。Windows/Linux跳过0.1.9，Android保留0.1.9系统安装器兼容入口。
 
@@ -110,7 +110,7 @@ Android 核验 `app.djhx.memo`、`versionCode=5`、两种 ABI 和原发布证书
 
 Windows 核验安装、启动和版本，Linux 核验 DEB 架构、安装和启动，Android 核验 `app.djhx.memo`、`versionCode=4`、两种 ABI 与原发布证书。随 Release 提供 `SHA256SUMS`，每行由小写 SHA-256、两个空格和附件名组成。追加平台时一并更新校验文件与版本说明，再从公开链接核对下载。
 
-2026-11-09已补齐三个平台附件和统一校验清单，Windows保留原上传文件；实际来源、哈希及公开下载验证见[发布记录](website-deployment.md#github-release-附件)，本机构建验证见[Android](releases/0.1.3-android-validation.md)和[Linux](releases/0.1.3-linux-validation.md)。GitHub CLI/API登录与Git SSH推送是两种凭据能力，上传附件需要相应仓库的Contents写权限；令牌保存在系统keyring或仓库外私有配置，不写入命令示例、日志和源码。
+2026-11-09已补齐三个平台附件和统一校验清单，Windows保留原上传文件；实际来源、哈希及公开下载验证见[发布记录](operations/website-deployment.md#github-release-附件)，本机构建验证见[Android](releases/0.1.3-android-validation.md)和[Linux](releases/0.1.3-linux-validation.md)。GitHub CLI/API登录与Git SSH推送是两种凭据能力，上传附件需要相应仓库的Contents写权限；令牌保存在系统keyring或仓库外私有配置，不写入命令示例、日志和源码。
 
 ## mxm 独立归档
 

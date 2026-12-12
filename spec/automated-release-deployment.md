@@ -2,7 +2,7 @@
 
 ## 1. 状态、目标与适用范围
 
-本文是生产自动化的实现契约。环境可行性见[前期记录](../docs/release-automation-feasibility.md)，日常命令与设施见[生产发行操作](../docs/production-release.md)。实施测试、实际安装和首次正式发行分别记录，不以沙箱通过替代正式Release、生产切换或真实客户端覆盖升级验收。
+本文是生产自动化的实现契约。环境可行性见[前期记录](../docs/research/release-automation-feasibility.md)，日常命令与设施见[生产发行操作](../docs/production-release.md)。实施测试、实际安装和首次正式发行分别记录，不以沙箱通过替代正式Release、生产切换或真实客户端覆盖升级验收。
 
 目标：维护者完成源码审阅合并后，用一次明确的发行操作完成桌面、Android、Web、mxm、core 和 Go 服务端的发行检查、制品签名、正式 Release、Go/Web 部署和官网下载推广；日常不再手动公开 draft、设置部署环境变量或输入 sudo 密码。沿用[统一发行版本](release-versioning.md)，协议、API、本机/服务端 schema 和更新目录序号仍独立。
 
@@ -10,23 +10,9 @@
 
 ## 2. 实例与配置所有权
 
-| 项目 | 正式实例约定 |
-|---|---|
-| 域名 / SSH账户 | `memo.djhx.site` / `koril`，SSH端口22；主机公钥必须预先可信固定 |
-| Go systemd单元 / 运行账户 | `djhx-memo.service` / `djhx-memo` |
-| Go稳定入口 | `/usr/local/bin/memo-server` |
-| 生产数据 / epoch / 图片 | `/var/lib/djhx-memo/db/memo.db`、`/var/lib/djhx-memo/runtime/epoch`、`/var/lib/djhx-memo/attachments` |
-| Web稳定入口 | `/var/lib/djhx-memo/web`，由现有Go参数 `--web-dir` 指向 |
-| 官网 / 不可变安装包 / 更新目录 | `/var/www/memo.djhx.site`、`/var/www/memo.djhx.site-downloads`、`/var/www/memo.djhx.site-updates` |
-| 发布协调锁 | 复用 `/var/www/.djhx-memo-deploy.lock`，覆盖官网、目录和服务升级操作 |
-
-上表的既有路径已核实；部署设施如下：
-
-- `config/deploy-production.json`：仓库内非敏感实例入口，只包含目标域名、koril账户、端口和固定远程协议入口，不复制应用发行版本或数据库 schema。
-- `/etc/djhx-memo-deploy/production.json`：root拥有的实际路径和服务策略，不接受CI临时指定数据库、WWW根目录、systemd单元或任意可执行命令。
-- `/usr/local/libexec/djhx-memo-deploy` 及其依赖：root拥有、普通账户不可修改的控制器；不得从staging导入Python模块或执行上传的部署脚本。
-- `/var/lib/djhx-memo-deploy/`：root私有的状态账本、租约和独立恢复点；与应用数据库分离，不增加应用schema迁移。
-- `/opt/djhx-memo/releases/<release-id>/`：root管理的不可变程序、Web和站点材料。`release-id`由稳定版本和完整提交绑定，不使用客户端时间判断先后。
+仓库配置标识目标实例与远程协议入口。主机公钥须预先固定。
+实际数据库、服务单元、Web 根目录和目标白名单由主机上 root 拥有的配置决定。CI 不能覆盖路径或提交任意命令。
+控制器、账本、租约和恢复点与应用数据隔离。不可变程序目录按发行 ID 标识。生产取值见[实例布局](../docs/operations/production-layout.md)。
 
 生产参数在服务器保留。不得用发行包内示例service覆盖现有单元/drop-in；快照资格、图片允许范围、上传、分享、Web来源、代理等参数须逐项保留，并比较部署前后指纹。账号范围不输出到公开日志。
 
@@ -59,8 +45,8 @@ CLI契约：`publish [--dry-run] [--no-wait]` 默认跟进到完成或明确阻�
 本机预检、等待和恢复中的 `gh run list/view` 只读查询每次最多尝试 3 次（含首次），每次超时 30 秒。命令失败、超时、响应无法解码、字段缺失或类型无效时，分别等待 1 秒、2 秒后重试。持续失败按状态未知返回 5，保留远端任务。只有读取到工作流已完成且结果非成功时，才报告工作流失败。派发、重跑、tag 推送、公开和部署写操作均不适用此重试。
 
 - 发行主工作流直接编排jobs或调用同提交的 `workflow_call` 子工作流。不得依赖用 `GITHUB_TOKEN` 公开Release后必然触发 `release: published`；该事件链通常不会产生另一轮workflow。无需仅为串联工作流增加个人PAT。
-- 构建、包签名、更新目录签名沿用既有分离的Secrets。新增production Environment的专用部署SSH密钥；不把koril登录密码、sudo密码、备份解密私钥放入CI。
-- SSH必须固定主机公钥、BatchMode、连接及失联超时；禁止关闭主机校验。部署密钥对应koril，但使用 `restrict` 和root拥有的forced-command入口，只允许本协议操作，拒绝任意shell、SCP/SFTP通用命令、PTY和转发。
+- 构建、包签名、更新目录签名沿用既有分离的Secrets。新增production Environment的专用部署SSH密钥；不把部署账户登录密码、sudo密码、备份解密私钥放入CI。
+- SSH必须固定主机公钥、BatchMode、连接及失联超时；禁止关闭主机校验。部署密钥对应部署账户，但使用 `restrict` 和root拥有的forced-command入口，只允许本协议操作，拒绝任意shell、SCP/SFTP通用命令、PTY和转发。
 - root操作只经 `sudo -n` 调用固定控制器的列举操作；参数/JSON有长度和字段白名单。不得授予免密 `bash`、任意Python脚本、任意systemctl或执行staging脚本的权限。现有人工维护钥及sudo能力不因自动化被删除。
 - production凭据仅供已审核main上的发行tag或限定的resume使用。隔离演练使用单独Environment/密钥/目录，不能借构建分支获取正式部署权限。
 
@@ -144,9 +130,9 @@ Go/Web已就绪但Release公开失败时，保留真实的部分完成状态，�
 
 ## 10. 权限与文件处理边界
 
-staging不可公开，只允许koril写入指定命名空间；root控制器不得信任其中脚本、所有者信息、符号/硬链接或路径。归档拒绝绝对路径、上跳、特殊设备、链接和异常大小；文件打开/提取/替换需防符号链接和TOCTOU，不以校验后再次按可替换路径读取作为安全边界。
+staging不可公开，只允许部署账户写入指定命名空间；root控制器不得信任其中脚本、所有者信息、符号/硬链接或路径。归档拒绝绝对路径、上跳、特殊设备、链接和异常大小；文件打开/提取/替换需防符号链接和TOCTOU，不以校验后再次按可替换路径读取作为安全边界。
 
-root只写固定白名单目录，控制器及依赖不置于koril/应用可改写位置；从应用可写路径读取旧链接时，不以其目标决定root递归删除或写入。生产参数、租约和信任配置不能由上传清单覆盖。
+root只写固定白名单目录，控制器及依赖不置于部署账户/应用可改写位置；从应用可写路径读取旧链接时，不以其目标决定root递归删除或写入。生产参数、租约和信任配置不能由上传清单覆盖。
 
 日志只输出版本、commit、摘要、阶段、退出类别和健康结果。密码、SSH私钥、token、邀请码、笔记正文、原始数据库/epoch、完整运行参数不输出、不附GitHub artifact。清理只作用于本次已经核定的临时目录；不能自动删除旧安装包、历史catalog或未确认恢复点。
 
@@ -168,7 +154,7 @@ root只写固定白名单目录，控制器及依赖不置于koril/应用可改�
 
 ## 12. 实施和验收门槛
 
-验证结果见[实施记录](../docs/release-automation-validation.md)，前期环境能力见[可行性记录](../docs/release-automation-feasibility.md)。实现与正式发行的验收门槛如下，逐项以实际记录为准：
+验证结果见[实施记录](../docs/verification/release-automation-validation.md)，前期环境能力见[可行性记录](../docs/research/release-automation-feasibility.md)。实现与正式发行的验收门槛如下，逐项以实际记录为准：
 
 1. 发布CLI的脏工作区、版本/code、Gitea/GitHub main/tag身份、既有资产摘要冲突和resume测试。
 2. 主工作流/可复用工作流串联、最小权限、生产tag门禁、draft读取及自动公开测试；不借事件递归假设连接任务。

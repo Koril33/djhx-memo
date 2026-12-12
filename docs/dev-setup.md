@@ -7,6 +7,8 @@
 | Linux 桌面、core、服务端 | [Linux 公共开发说明](dev-setup-linux-portable.md) | Ubuntu 24.04 构建基线；实际 GUI 系统另见验证记录 |
 | Windows 原生桌面、core | [Windows 公共开发说明](dev-setup-windows.md) | 已有 Windows 10 x64 原生桌面构建与安装记录 |
 | Android | [Android README](../android/README.md) | Linux Bash 或 Windows 原生 PowerShell，均从当前源码生成绑定和 JNI |
+| Web | [Web README](../web/README.md) | 共享桌面编辑组件，浏览器端到端测试另需隔离的 Go 实例 |
+| 命令行客户端 | [mxm README](../cli/README.md) | Windows x64、Linux x86_64，独立数据集和凭据 |
 | 服务端部署、备份与恢复 | [运维说明](operations.md) | Linux/systemd/Nginx；不由 Windows 桌面构建结果替代 |
 
 ## 工具与锁定来源
@@ -14,8 +16,8 @@
 | 工具 | 当前工程要求与参考组合 | 哪些任务需要 |
 |---|---|---|
 | Git / Python | Git；Python 3.11+（标准库脚本，实测3.13.5） | 获取源码、文档/契约/安全检查；品牌再生成另需ADR-0010工具 |
-| Rust | core 与桌面 Cargo.toml 声明 `rust-version` 1.99；已实测 1.99.1，配套 rustfmt/Clippy | core、桌面、Android 原生库 |
-| Node / npm | 桌面要求 Node 22.12+；已实测 Node 22.23.2 / npm 10.9.8 | 桌面前端及 Tauri CLI |
+| Rust | core、桌面与 CLI 的 Cargo.toml 声明 `rust-version` 1.99；已实测 1.99.1，配套 rustfmt/Clippy | core、桌面、CLI、Android 原生库 |
+| Node / npm | 桌面要求 Node 22.12+；已实测 Node 22.23.2 / npm 10.9.8 | 桌面前端、Tauri CLI、Web 前端 |
 | Go | [go.mod](../server/go.mod) 声明 1.27.0；已实测 1.27.3 | 服务端及真实 Go/core 联调；纯客户端可不安装 |
 | JDK | Android 当前实测 JDK 21；Java/Kotlin 产物目标为 17 | Android；纯桌面不需要 |
 | Android 工具 | AGP 8.13.0 / Gradle Wrapper 8.13 / Kotlin 2.0.21，compile/target API 36、最低 API 29、NDK 30.0.16248370 | Android；以当前工程为准，不沿用历史探针版本 |
@@ -25,8 +27,8 @@
 
 保留并使用以下文件：
 
-- Rust：`core/Cargo.lock`、`desktop/src-tauri/Cargo.lock`，构建和检查使用 `--locked`。
-- npm：`desktop/package-lock.json`，首次安装用 `npm ci`，Windows PowerShell 用 `npm.cmd ci`；使用仓库内 Tauri CLI，不要求全局安装。
+- Rust：`core/Cargo.lock`、`desktop/src-tauri/Cargo.lock`、`cli/Cargo.lock`，构建和检查使用 `--locked`。
+- npm：`desktop/package-lock.json`、`web/package-lock.json`，各自在模块目录首次安装用 `npm ci`，Windows PowerShell 用 `npm.cmd ci`；使用仓库内 Tauri CLI，不要求全局安装。
 - Go：`server/go.mod`、`server/go.sum`。
 - Android：`gradlew` / `gradlew.bat`、Wrapper 配置与 SHA256、Gradle 依赖锁文件；不需要全局 Gradle 或 Kotlin。
 
@@ -34,22 +36,28 @@
 
 ## 从源码验证
 
-各模块的开发、运行和产物路径见 [core](../core/README.md)、[server](../server/README.md)、[desktop](../desktop/README.md)、[Android](../android/README.md)。Linux 可使用统一入口：
+各模块的开发、运行和产物路径见 [core](../core/README.md)、[server](../server/README.md)、[desktop](../desktop/README.md)、[Android](../android/README.md)、[Web](../web/README.md) 和 [CLI](../cli/README.md)。Linux 可按需选择以下命令。
 
 ```sh
 bash scripts/validate-local.sh core
 bash scripts/validate-local.sh server
 bash scripts/validate-local.sh integration
+# 桌面与 Web 共享源码，开发 Web 时两个目录都要安装依赖。
+npm --prefix desktop ci
 bash scripts/validate-local.sh desktop
+npm --prefix web ci
+bash scripts/validate-local.sh web
+bash scripts/validate-local.sh cli
 # 首次需先按 Android README 生成 JNI/UniFFI 产物。
 bash scripts/validate-local.sh android
 ```
 
-每条选择并检查一个模块；桌面完整格式/lint 与原生 Clippy/测试另见平台说明。Windows 原生命令见 Windows 入口，该 Bash 脚本不是 PowerShell 脚本。自动测试不替代托盘、中文输入法、原生文件对话框及设备安装验收。
+每次调用 `validate-local.sh` 检查一个模块。Web 的检查包括类型检查、单元测试与构建，浏览器端到端测试按 Web README 单独运行。CLI 检查包含 Rust 格式、Clippy 和测试，跨进程测试需要 Python 3。桌面完整格式/lint 与原生 Clippy/测试另见平台说明。Windows 原生命令见 Windows 入口，该 Bash 脚本不是 PowerShell 脚本。自动测试不替代托盘、中文输入法、原生文件对话框及设备安装验收。
 
-文档与契约引用检查：
+交付前检查统一版本、文档与契约引用。
 
 ```sh
+python3 scripts/manage-version.py check
 python3 scripts/check-docs.py
 git diff --check
 ```
@@ -65,6 +73,6 @@ SDK/JDK 绝对路径、`.local/`、`android/local.properties`、签名材料、�
 以下材料保留当时的安装路径、探针组合和处理过程，供追溯使用；不作为新主机配置步骤，也不表示当前设备矩阵已完成：
 
 - [M0 UniFFI 绑定探针](../tools/native-probe/README.md)。
-- [桌面实现验证](desktop-validation.md)、[0.1.1 界面验证](desktop-ui-preview-validation.md)及[0.1.2 修正验证](client-fixes-0.1.2-validation.md)。
+- [桌面实现验证](desktop-validation.md)、[0.1.1 界面验证](verification/desktop-ui-preview-validation.md)及[0.1.2 修正验证](verification/client-fixes-0.1.2-validation.md)。
 
 完整三端矩阵与物理 arm64 Android 仍以[验收清单](validation.md)的实际状态为准；连续 7 天试用已由维护者确认完成。

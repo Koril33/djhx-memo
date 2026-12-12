@@ -1,6 +1,6 @@
 # ADR-0020：jade-ivory母版与可重复渲染资源包
 
-- 日期：2026-11-21；状态：维护者已确认新母版并授权多端替换，资源接入与[本地检查](../brand-jade-ivory-validation.md)完成；原生安装与线上部署待验收。
+- 日期：2026-11-21；状态：维护者已确认新母版并授权多端替换，资源接入与[本地检查](../verification/brand-jade-ivory-validation.md)完成；原生安装与线上部署待验收。
 - 延续 [ADR-0010](0010-brand-assets.md)与[品牌固定流程](../brand-change-workflow.md)。旧sunrise包、paper-v1、应用身份、黑白托盘保持可恢复。
 
 原玉白SVG遗失后，已根据维护者的PNG预览重绘纯矢量母版，SHA256为 `1970cef1201bc15581156631df4c403c217626b92f7f30944b7e0d8296771cb4`；维护者确认采用。原样归档该来源，生产SVG/PNG/ICO/Android层由其派生，不冒充遗失文件或沿用旧provenance声明。

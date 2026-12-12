@@ -1,6 +1,6 @@
 # mxm CLI 首版规范
 
-首版随 [0.3.3](client-0.3.3.md) 交付。本文规定命令、数据归属和安装更新行为。历史阶段与平台实测见[开发与验收计划](../docs/cli-development-plan.md)，整合候选的实测见[发行验证记录](../docs/releases/0.3.3-validation.md)。
+本文规定命令、数据归属和安装更新行为。CLI 首版纳入 [0.3.3 候选](../docs/releases/0.3.3-validation.md)，随 [0.3.4](../docs/releases/0.3.4-validation.md) 首次公开。阶段与平台实测见[开发与验收计划](../docs/cli-development-plan.md)。
 
 ## 1. 平台、数据与身份
 

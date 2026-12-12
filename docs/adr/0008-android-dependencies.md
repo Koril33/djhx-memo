@@ -1,6 +1,6 @@
 # ADR-0008：Android v1 原生客户端依赖
 
-- 状态：实施采用，实际设备验收见 [Android 验证](../android-validation.md)
+- 状态：实施采用，实际设备验收见 [Android 验证](../verification/android-validation.md)
 - 日期：2026-11-03
 - 依据：[ADR-0001](0001-v1-baseline.md)、[桥接契约](../../spec/core-bridge.md)
 

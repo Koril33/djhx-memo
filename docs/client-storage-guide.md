@@ -1,6 +1,6 @@
 # 客户端存储与恢复
 
-Windows、Linux 和 Android 原生客户端的活动数据集使用应用标识 `site.djhx.memo`。每个数据集有独立的空间登记、笔记库及附件。Web 使用浏览器存储。具体路径、文件格式与权限由[存储规范](../spec/client-storage.md)定义，实际制品进度见[0.3.0 候选验证](releases/0.3.0-validation.md)。
+Windows、Linux 和 Android 原生客户端的活动数据集使用应用标识 `site.djhx.memo`。每个数据集有独立的空间登记、笔记库及附件。Web 使用浏览器存储。具体路径、文件格式与权限由[存储规范](../spec/client-storage.md)定义。
 
 ## 查看与移动数据
 

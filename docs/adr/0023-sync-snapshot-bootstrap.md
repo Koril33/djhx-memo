@@ -1,7 +1,7 @@
 # ADR-0023：首次云同步采用一致快照与增量追赶
 
 - 日期：2026-12-01。状态：**维护者已接受 D01–D12；规范已定稿，分支实现未发布或部署**。同步、鉴权、迁移的独立交叉评审仍是实现合并前置条件。
-- 关联：[ADR-0001](0001-v1-baseline.md)、[ADR-0015](0015-permanent-deletion.md)；规范见[首次引导契约](../../spec/sync-bootstrap.md)，背景、决策明细与证据见[设计记录](../sync-snapshot-bootstrap-design.md)及[验证计划](../sync-snapshot-bootstrap-validation.md)。
+- 关联：[ADR-0001](0001-v1-baseline.md)、[ADR-0015](0015-permanent-deletion.md)；规范见[首次引导契约](../../spec/sync-bootstrap.md)，背景、决策明细与证据见[设计记录](../research/sync-snapshot-bootstrap-design.md)及[验证计划](../verification/sync-snapshot-bootstrap-validation.md)。
 
 ## 背景
 
