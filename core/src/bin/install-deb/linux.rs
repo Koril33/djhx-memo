@@ -333,6 +333,20 @@ impl Read for Input {
     }
 }
 
+// Noble normally passes --no-triggers to explicit dpkg calls and relies on a
+// final --configure --pending. Process triggers during this plan instead:
+// neither global pending pass belongs in an application update.
+const PLAN_OPTIONS: [&str; 8] = [
+    "-o",
+    "PackageManager::Configure=all",
+    "-o",
+    "DPkg::ConfigurePending=false",
+    "-o",
+    "DPkg::TriggersPending=false",
+    "-o",
+    "DPkg::NoTriggers=false",
+];
+
 fn install() -> Result<&'static str> {
     check_system()?;
     if installed()? != env!("CARGO_PKG_VERSION") {
@@ -405,12 +419,9 @@ fn install() -> Result<&'static str> {
             "APT::Get::Fix-Broken=false",
             "-o",
             "DPkg::Lock::Timeout=0",
-            "-o",
-            // Configure this plan's packages explicitly: Noble's default
-            // "smart" mode leaves them unpacked when ConfigurePending is off.
-            "PackageManager::Configure=all",
-            "-o",
-            "DPkg::ConfigurePending=false",
+        ])
+        .args(PLAN_OPTIONS)
+        .args([
             "-o",
             "DPkg::Pre-Install-Pkgs::=/usr/libexec/djhx-memo/check-apt-plan",
             "-o",
@@ -422,13 +433,24 @@ fn install() -> Result<&'static str> {
         .stdin(Stdio::from(tx.lock.try_clone().map_err(|_| STORAGE)?))
         .status()
         .map_err(|_| APT)?;
-    if installed()? == release.version {
-        Ok("INSTALLED")
-    } else if !apt.success() {
+    installation_result(apt.success(), &installed()?, &release.version)
+}
+
+// A failed post-install hook can leave the new version configured. Only
+// report a clean handoff when both checks succeed, or the UI may relaunch.
+fn installation_result(success: bool, configured: &str, target: &str) -> Result<&'static str> {
+    if !success {
         Err(APT.into())
+    } else if configured == target {
+        Ok("INSTALLED")
     } else {
         Err(STATE_ERROR.into())
     }
+}
+
+fn audit_clean(output: &std::process::Output) -> bool {
+    // dpkg --audit exits successfully even for pending triggers.
+    output.status.success() && output.stdout.is_empty() && output.stderr.is_empty()
 }
 
 fn check_apt_plan() -> Result<&'static str> {
@@ -455,7 +477,67 @@ fn check_apt_plan() -> Result<&'static str> {
     if archive != staged {
         return Err(APT.into());
     }
+    // Even an explicit configure can process triggers left by other packages.
+    // Check under APT's lock, before unpack, and never expose the report.
+    let audit = command("/usr/bin/dpkg")
+        .arg("--audit")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| APT)?;
+    if !audit_clean(&audit) {
+        return Err(APT.into());
+    }
     let file = File::open(archive).map_err(|_| APT)?;
     protocol::receive_package(file, io::sink(), release.size, &release.sha256)?;
     Ok("VERIFIED")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+
+    #[test]
+    fn configured_target_does_not_mask_a_failed_apt_transaction() {
+        assert_eq!(installation_result(true, "2", "2").unwrap(), "INSTALLED");
+        assert_eq!(installation_result(false, "2", "2").unwrap_err(), APT);
+        assert_eq!(installation_result(false, "1", "2").unwrap_err(), APT);
+        assert_eq!(
+            installation_result(true, "1", "2").unwrap_err(),
+            STATE_ERROR
+        );
+    }
+
+    #[test]
+    fn plan_allows_normal_triggers_without_global_pending_actions() {
+        let settings = PLAN_OPTIONS.chunks_exact(2).map(|pair| {
+            assert_eq!(pair[0], "-o");
+            pair[1]
+        });
+        let values: Vec<_> = settings.collect();
+        assert!(values.contains(&"PackageManager::Configure=all"));
+        assert!(values.contains(&"DPkg::NoTriggers=false"));
+        assert!(values.contains(&"DPkg::TriggersPending=false"));
+        assert!(values.contains(&"DPkg::ConfigurePending=false"));
+    }
+
+    #[test]
+    fn audit_rejects_pending_work_even_with_a_zero_exit_status() {
+        let mut report = Output {
+            status: ExitStatus::from_raw(0),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        assert!(audit_clean(&report));
+        report.stdout = b"triggers-pending: unrelated".to_vec();
+        assert!(!audit_clean(&report));
+        report.stdout.clear();
+        report.stderr = b"dpkg: warning".to_vec();
+        assert!(!audit_clean(&report));
+        report.stderr.clear();
+        report.status = ExitStatus::from_raw(1 << 8);
+        assert!(!audit_clean(&report));
+    }
 }

@@ -96,8 +96,8 @@ export const updateErrors: Record<string, [string, string]> = {
     'Check the installation status in your system package manager.',
   ],
   UPDATE_LINUX_APT: [
-    '安装未完成。请检查系统包管理器中的依赖或安装记录。',
-    'Installation did not complete. Check package dependencies and the system package log.',
+    '安装未完成。请在系统包管理器中检查待处理任务、依赖和安装记录后重试。',
+    'Installation did not complete. Check pending tasks, dependencies and logs in your package manager, then retry.',
   ],
   UPDATE_INSTALL: [
     '安装未完成，可以重试或手动安装。',
