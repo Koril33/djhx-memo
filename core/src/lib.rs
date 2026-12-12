@@ -9,6 +9,7 @@ mod bootstrap;
 mod cli_operations;
 mod dataset;
 mod db;
+pub mod desktop_handoff;
 mod highlight;
 mod list_actions;
 mod markdown_export;

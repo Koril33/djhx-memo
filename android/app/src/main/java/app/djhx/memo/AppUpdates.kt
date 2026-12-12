@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -12,10 +11,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -61,8 +60,25 @@ class AppUpdates internal constructor(
         private set
     private var pendingCommands by mutableIntStateOf(0)
     val operationPending: Boolean get() = pendingCommands > 0
-    private var automaticReady = false
-    private var started = false
+    private val order = UpdateSnapshotOrder()
+    private val scheduler = ForegroundUpdates(
+        app,
+        scope,
+        { service },
+        { installing || recoveryRequired || operationPending || preferencesPending },
+        { operationPending },
+        ::publish,
+        { ticket -> perform("automatic", ticket) }
+    )
+    private var verification: Pair<UpdateIdentity, Long>? = null
+    private var preparedVersion: String? = null
+    private var verificationId = 0L
+    internal var ready by mutableStateOf<UpdateIdentity?>(null)
+        private set
+    internal var platformFailure by mutableStateOf<String?>(null)
+        private set
+    internal var foreground by mutableStateOf(false)
+        private set
     private var submissionActive = false
     private var finishing = false
     var recoveryRequired by mutableStateOf(compatibility.needsCleanup)
@@ -74,46 +90,94 @@ class AppUpdates internal constructor(
     val canCancelInstallation: Boolean get() = !submissionActive && !finishing &&
         (recoveryRequired || installing && (journal.getInt("session", -1) >= 0 || compatibility.pending))
 
-    /** Cancels unfinished background downloads and checks when the foreground deadline is due. */
+    /** A replaced Activity cannot invalidate the new foreground session. */
     fun foreground(screen: MainActivity?, active: Boolean) {
+        if (!active && screen !== activity.get()) return
+        // A replacement Activity may start before the old one stops. Never reuse a pending
+        // APK check whose completion is tied to the previous foreground ticket.
+        ready = null
+        verification = null
         activity = WeakReference(if (active) screen else null)
-        if (!active && nativeService.isInitialized()) service.cancel()
+        foreground = active && screen != null
         if (active) reconcileInstallation()
-        if (started) {
-            if (active && automaticReady && !installing) action("automatic")
-            return
-        }
-        started = true
-        scope.launch {
-            refresh()
-            reconcileInstallation()
-            delay(30000 + (0..30000L).random())
-            automaticReady = true
-            while (true) {
-                if (activity.get() != null && !installing) perform("automatic")
-                delay(3600000)
-            }
-        }
+        if (screen != null) scheduler.foreground(foreground)
     }
 
-    /** Recovers a process death between journaling a session and committing it to Android. */
+    /** Verify process identity first, even when the installer already discarded its session. */
     internal fun reconcileInstallation() {
         if (!installing || submissionActive || finishing) return
-        if (compatibility.pending) {
-            if (compatibility.installedTarget()) finish(true)
-            return
-        }
+        if (resolveInstalled()) return
+        if (compatibility.pending) return
         val id = journal.getInt("session", -1)
         val session = app.packageManager.packageInstaller.getSessionInfo(id)
-        if (session == null || !session.isCommitted) {
-            if (session != null) runCatching { app.packageManager.packageInstaller.abandonSession(id) }
+        if (session == null) {
+            showInstallError("UPDATE_INSTALL_UNKNOWN")
+        } else if (!session.isCommitted) {
+            runCatching { app.packageManager.packageInstaller.abandonSession(id) }
             finish(false)
         }
     }
 
-    /** Copies the non-sensitive native snapshot without running network work on the main thread. */
+    private fun resolveInstalled(): Boolean {
+        return when (journal.installedResult(app)) {
+            InstallationResult.MATCH -> {
+                finish(true)
+                true
+            }
+            InstallationResult.SUPERSEDED -> {
+                finish(false, superseded = true)
+                true
+            }
+            InstallationResult.UNKNOWN -> false
+        }
+    }
+
+    /** Snapshot reads never schedule an HTTP operation. */
     suspend fun refresh() {
-        status = updateState { service.snapshot() }
+        publish(updateState { service.snapshot() })
+    }
+
+    internal suspend fun preferencesImported() {
+        refresh()
+        scheduler.wake()
+    }
+
+    private suspend fun publish(state: JSONObject) {
+        if (!order.accept(state.optString("instance_id"), state.optLong("revision"))) {
+            if (state.optString("error") != "UPDATE_STORAGE" || state.has("instance_id")) return
+        }
+        status = state
+        val approved = state.optJSONObject("candidate")?.takeIf {
+            state.optString("phase") == "ready" && state.optBoolean("package_verified") &&
+                state.optBoolean("catalog_verified") && state.optBoolean("operation_finished") &&
+                state.optLong("catalog_expires_at") > System.currentTimeMillis() / 1000L
+        }?.updateIdentity()
+        // Reuse success, failure and ongoing APK parsing for the same native package operation.
+        // Network/progress-only snapshots can arrive faster than PackageManager returns.
+        val key = approved?.let { it to state.optLong("operation_id") }
+        if (key != null && verification == key) return
+        verification = null
+        ready = null
+        platformFailure = null
+        val id = ++verificationId
+        if (approved == null || !foreground) return
+        verification = key
+        val ticket = scheduler.generation
+        val error = withContext(Dispatchers.IO) {
+            try {
+                val packageFile = File(state.getString("cache_location"), "package.bin")
+                UpdateInstaller(app).verify(packageFile, state.getJSONObject("candidate"))
+                null
+            } catch (failure: UpdateFailure) {
+                failure.code
+            } catch (_: Exception) {
+                "UPDATE_PACKAGE"
+            }
+        }
+        if (id != verificationId || !scheduler.current(ticket)) return
+        if (state.optLong("catalog_expires_at") <= System.currentTimeMillis() / 1000L) return
+        platformFailure = error
+        if (error == null) ready = approved
     }
 
     private suspend fun updateState(read: () -> String): JSONObject = withContext(Dispatchers.IO) {
@@ -127,20 +191,23 @@ class AppUpdates internal constructor(
     /** Sends a fixed UI intent; paths, signing keys and URLs never come from this interface. */
     fun action(name: String) { scope.launch { perform(name) } }
 
-    private suspend fun perform(name: String) {
-        if (installing || recoveryRequired) return
-        if (name != "cancel" && (operationPending || preferencesPending)) return
+    private suspend fun perform(name: String) = perform(name, scheduler.generation)
+
+    private suspend fun perform(name: String, ticket: Long) {
+        if (!scheduler.current(ticket)) return
+        if (installing || recoveryRequired || preferencesPending) return
+        if (operationPending && name != "cancel" && name != "check") return
         if (name == "check" || name == "download") showInstallError(null)
         pendingCommands++
+        if (name == "check" || name == "download") scheduler.wake()
         try {
-            status = updateState {
+            if (name != "cancel" && name != "automatic") scheduler.sample()
+            if (!scheduler.current(ticket)) return
+            val result = updateState {
+                if (!scheduler.current(ticket)) return@updateState service.snapshot()
                 when (name) {
                     "check" -> service.check(true)
-                    "automatic" -> {
-                        service.check(false)
-                        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                        service.download(false, !cm.isActiveNetworkMetered)
-                    }
+                    "automatic" -> service.automaticStep()
                     "download" -> service.download(true, false)
                     "defer" -> service.defer()
                     "cancel" -> {
@@ -150,18 +217,23 @@ class AppUpdates internal constructor(
                     else -> service.snapshot()
                 }
             }
-        } finally { pendingCommands-- }
+            if (scheduler.current(ticket)) publish(result)
+        } finally {
+            pendingCommands--
+            if (name != "automatic") scheduler.wake()
+        }
     }
 
     /** Serializes preference edits so rapid controls cannot overwrite each other's fields. */
     fun preferences(autoCheck: Boolean, policy: String) {
-        if (preferencesPending || installing || operationPending) return
+        if (preferencesPending || installing || recoveryRequired) return
         preferencesPending = true
         scope.launch {
             try {
-                status = updateState { service.preferences(autoCheck, policy) }
+                publish(updateState { service.preferences(autoCheck, policy) })
             } finally {
                 preferencesPending = false
+                scheduler.wake()
             }
         }
     }
@@ -174,14 +246,18 @@ class AppUpdates internal constructor(
         preferencesPending = true
         scope.launch {
             try {
-                status = updateState {
+                val result = updateState {
                     if (customBaseUrl == null) {
                         service.setDownloadSource(source)
                     } else {
                         service.setCustomDownloadBase(customBaseUrl)
                     }
                 }
-            } finally { preferencesPending = false }
+                publish(result)
+            } finally {
+                preferencesPending = false
+                scheduler.wake()
+            }
         }
     }
 
@@ -209,6 +285,7 @@ class AppUpdates internal constructor(
             }
         } finally {
             pendingCommands--
+            scheduler.wake()
         }
     }
 
@@ -224,23 +301,31 @@ class AppUpdates internal constructor(
     }
 
     /** Revalidates the candidate, asks for source permission, and saves before a native handoff. */
-    fun install(model: MemoModel) = startInstall(model, false)
+    fun install(model: MemoModel) = startInstall(model, false, ready)
 
-    /** Explicit compatibility route; it retains verification, save and source-permission gates. */
-    fun installWithSystemInstaller(model: MemoModel) = startInstall(model, true)
-
-    private fun startInstall(model: MemoModel, systemInstaller: Boolean) {
-        if (installing || recoveryRequired) return
-        if (operationPending || preferencesPending) return
-        val screen = activity.get() ?: return
+    private fun acceptInstallation(): Boolean {
+        val screen = activity.get() ?: return false
         if (!app.packageManager.canRequestPackageInstalls()) {
             try {
                 screen.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${app.packageName}".toUri())
                 )
             } catch (_: ActivityNotFoundException) { showInstallError("UPDATE_INSTALL_UNAVAILABLE") }
-            return
+            return false
         }
+        if (!app.updateExclusion.beginInstallation()) {
+            showInstallError("UPDATE_BUSY")
+            return false
+        }
+        return true
+    }
+
+    /** Both routes must retain the exact candidate bound to the visible action. */
+    internal fun startInstall(model: MemoModel, systemInstaller: Boolean, approved: UpdateIdentity?) {
+        if (installing || recoveryRequired) return
+        if (operationPending || preferencesPending) return
+        if (approved == null || approved != ready || !acceptInstallation()) return
+        val ticket = scheduler.generation
         scope.launch {
             installing = true
             submissionActive = true
@@ -248,22 +333,28 @@ class AppUpdates internal constructor(
             var staged: StagedUpdate? = null
             try {
                 if (recoveryRequired) updateFailure("UPDATE_INSTALL_RECOVERY")
-                val prepared = withContext(Dispatchers.IO) { JSONObject(service.prepareInstall()) }
-                if (!prepared.optBoolean("ok")) updateFailure(prepared.optString("error", "UPDATE_INSTALL"))
-                val data = prepared.getJSONObject("data")
+                if (!model.flushForScheduledBackup()) updateFailure("UPDATE_SAVE")
+                val data = prepareCandidate(approved)
                 val file = File(data.getString("path"))
                 val release = data.getJSONObject("release")
-                withContext(Dispatchers.IO) { UpdateInstaller(app).verify(file, release) }
                 staged = if (systemInstaller) withContext(Dispatchers.IO) { compatibility.stage(file, release) } else null
+                if (!scheduler.current(ticket)) updateFailure("UPDATE_INSTALL_BACKGROUND")
                 if (!model.prepareUpdate()) updateFailure("UPDATE_SAVE")
                 val external = staged
                 if (external != null) {
-                    withContext(Dispatchers.IO) { compatibility.begin(external, release) }
+                    withContext(Dispatchers.IO) {
+                        requireHandoff(ticket, approved)
+                        compatibility.begin(external, release)
+                        requireHandoff(ticket, approved)
+                    }
                     // Resolve after the journal write: rotation/backgrounding may replace the Activity.
+                    if (!scheduler.current(ticket)) updateFailure("UPDATE_INSTALL_BACKGROUND")
                     val active = activity.get() ?: updateFailure("UPDATE_INSTALL_BACKGROUND")
                     active.launchUpdateInstaller(external)
                 } else {
-                    withContext(Dispatchers.IO) { UpdateInstaller(app).submit(file) }
+                    withContext(Dispatchers.IO) {
+                        UpdateInstaller(app).submit(file, release) { requireHandoff(ticket, approved) }
+                    }
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 finish(false)
@@ -280,19 +371,43 @@ class AppUpdates internal constructor(
                 finish(false)
             } finally {
                 submissionActive = false
-                staged?.takeIf { compatibility.attempt != it.attempt }?.let {
-                    if (!compatibility.discard(it)) {
-                        recoveryRequired = true
-                        try {
-                            compatibility.deferCleanup(
-                                it
-                            )
-                        } catch (_: Exception) { /* Keep the visible recovery state. */ }
-                        showInstallError("UPDATE_INSTALL_RECOVERY")
-                    }
-                }
+                staged?.takeIf { compatibility.attempt != it.attempt }?.let(::discardUnused)
             }
             refresh()
+        }
+    }
+
+    private suspend fun prepareCandidate(approved: UpdateIdentity): JSONObject {
+        val prepared = withContext(Dispatchers.IO) {
+            JSONObject(service.prepareInstallFor(approved.version, approved.sha256))
+        }
+        if (!prepared.optBoolean("ok")) updateFailure(prepared.optString("error", "UPDATE_INSTALL"))
+        preparedVersion = approved.version
+        val data = prepared.getJSONObject("data")
+        val release = data.getJSONObject("release")
+        if (release.updateIdentity() != approved) updateFailure("UPDATE_PACKAGE")
+        withContext(Dispatchers.IO) { UpdateInstaller(app).verify(File(data.getString("path")), release) }
+        return data
+    }
+
+    private fun requireHandoff(ticket: Long, approved: UpdateIdentity) {
+        val state = JSONObject(service.snapshot())
+        if (state.optLong("catalog_expires_at") <= System.currentTimeMillis() / 1000L) updateFailure("UPDATE_EXPIRED")
+        if (state.optString("phase") != "preparing" || !state.optBoolean("catalog_verified") ||
+            state.optJSONObject("candidate")?.updateIdentity() != approved
+        ) {
+            updateFailure("UPDATE_CHANGED")
+        }
+        if (!scheduler.current(ticket)) updateFailure("UPDATE_INSTALL_BACKGROUND")
+    }
+
+    private fun discardUnused(staged: StagedUpdate) {
+        if (!compatibility.discard(staged)) {
+            recoveryRequired = true
+            try {
+                compatibility.deferCleanup(staged)
+            } catch (_: Exception) { /* Keep the visible recovery state. */ }
+            showInstallError("UPDATE_INSTALL_RECOVERY")
         }
     }
 
@@ -300,6 +415,9 @@ class AppUpdates internal constructor(
     @Suppress("DEPRECATION") // API 29 has no typed Parcelable overload.
     fun receive(intent: Intent) {
         if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != journal.getInt("session", -1)) return
+        val attempt = journal.getString("attempt", null)
+        if (attempt != null && intent.action != "${app.packageName}.UPDATE_STATUS.$attempt") return
+        if (finishing || resolveInstalled()) return
         installing = true
         val result = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (result == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -310,18 +428,27 @@ class AppUpdates internal constructor(
                 return
             }
             confirmationIntent = Intent(confirmation)
-            journal.edit().remove("continuation").putBoolean("confirmation_pending", true).commit()
+            if (!journal.edit().remove("continuation").putBoolean("confirmation_pending", true).commit()) {
+                showInstallError("UPDATE_INSTALL_RECOVERY")
+                return
+            }
             needsConfirmation = true
             continueInstallation()
+        } else if (result == PackageInstaller.STATUS_SUCCESS) {
+            // The old process cannot confirm the new code. Retain the attempt for startup reconciliation.
+            confirmationIntent = null
+            needsConfirmation = false
+            showInstallError("UPDATE_INSTALL_UNKNOWN")
         } else {
-            if (result != PackageInstaller.STATUS_SUCCESS) showInstallError(installFailureCode(result))
-            finish(result == PackageInstaller.STATUS_SUCCESS)
+            showInstallError(installFailureCode(result))
+            finish(false)
         }
     }
 
     /** Reopens a system-supplied confirmation only when the Activity is available. */
     fun continueInstallation() {
         val screen = activity.get() ?: return
+        if (screen.isDestroyed || screen.isFinishing || !screen.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         try {
             val pending = confirmationIntent?.let(::Intent) ?: return
             screen.startActivity(pending)
@@ -332,7 +459,7 @@ class AppUpdates internal constructor(
 
     /** Ends local waiting; only an owned PackageInstaller session can actually be abandoned. */
     fun cancelInstallation() {
-        if (!canCancelInstallation) return
+        if (!canCancelInstallation || resolveInstalled()) return
         val id = journal.getInt("session", -1)
         if (id >= 0) runCatching { app.packageManager.packageInstaller.abandonSession(id) }
         showInstallError(if (compatibility.pending) "UPDATE_INSTALL_WAIT_CANCELED" else "UPDATE_INSTALL_CANCELED")
@@ -344,7 +471,7 @@ class AppUpdates internal constructor(
         if (!compatibility.pending || compatibility.attempt != attempt || finishing) return
         try {
             compatibility.acknowledge(attempt)
-            if (compatibility.installedTarget()) finish(true, attempt) else showInstallError("UPDATE_INSTALL_UNKNOWN")
+            if (!resolveInstalled()) showInstallError("UPDATE_INSTALL_UNKNOWN")
         } catch (_: Exception) { showInstallError("UPDATE_INSTALL_UNKNOWN") }
     }
 
@@ -363,34 +490,46 @@ class AppUpdates internal constructor(
         }
     }
 
-    private fun finish(success: Boolean, expectedAttempt: String? = compatibility.attempt) {
-        if (finishing || expectedAttempt != compatibility.attempt) return
-        finishing = true
-        if (success) showInstallError(null)
-        confirmationIntent = null
-        try {
-            recoveryRequired = !compatibility.clear(expectedAttempt)
-            if (!journal.edit().remove("session").remove("continuation").remove("confirmation_pending").commit()) {
-                recoveryRequired = true
+    private suspend fun settleAttempt(version: String?, success: Boolean) {
+        if (recovery != null) {
+            if (!success) recovery.markFailed()
+            return
+        }
+        withContext(Dispatchers.IO) {
+            if (version != null) {
+                val receipt = JSONObject(service.finishInstallation(version, success))
+                val refused = receipt.optString("outcome") !in setOf("completed", "merged")
+                val blocked = refused || receipt.optString("error") == "UPDATE_STORAGE"
+                if (blocked) updateFailure("UPDATE_INSTALL_RECOVERY")
+            } else if (!success) {
+                service.installationFailed()
             }
-        } catch (_: Exception) { recoveryRequired = true }
-        if (recoveryRequired) showInstallError("UPDATE_INSTALL_RECOVERY")
+        }
+    }
+
+    private fun finish(success: Boolean, expectedAttempt: String? = compatibility.attempt, superseded: Boolean = false) {
+        if (finishing || expectedAttempt != compatibility.attempt) return
+        val version = journal.getString("version", null) ?: preparedVersion
+        finishing = true
+        if (success || superseded) showInstallError(null)
+        confirmationIntent = null
         needsConfirmation = false
         scope.launch {
-            // Failure reporting is best effort and must never prevent releasing the core gate.
-            if (!success) {
-                try {
-                    if (recovery != null) {
-                        recovery.markFailed()
-                    } else {
-                        withContext(
-                            Dispatchers.IO
-                        ) { service.installationFailed() }
-                    }
-                } catch (_: Exception) {
-                    recoveryRequired = true
-                    showInstallError("UPDATE_INSTALL_RECOVERY")
+            // Preserve the binding across a crash until the core has consumed its attempt.
+            try {
+                settleAttempt(version, success)
+                preparedVersion = null
+                val cleaned = withContext(Dispatchers.IO) {
+                    val discarded = compatibility.clear(expectedAttempt)
+                    val reset = journal.edit().clearAttempt()
+                        .remove("session").remove("continuation").remove("confirmation_pending")
+                    discarded && reset.commit()
                 }
+                recoveryRequired = !cleaned
+                if (!cleaned) showInstallError("UPDATE_INSTALL_RECOVERY")
+            } catch (_: Exception) {
+                recoveryRequired = true
+                showInstallError("UPDATE_INSTALL_RECOVERY")
             }
             try {
                 if (recovery != null) recovery.resume() else app.gateway.resumeAfterUpdate()
@@ -413,7 +552,9 @@ class AppUpdates internal constructor(
                 // A new attempt must not race a delayed release from this installation.
                 installing = false
                 finishing = false
+                app.updateExclusion.finishInstallation()
                 refresh()
+                scheduler.wake()
             }
         }
     }

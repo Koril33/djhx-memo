@@ -1,10 +1,5 @@
-<script lang="ts">
-  import { onMount } from 'svelte';
-  import { native } from './lib/bridge';
-
-  export let language: string;
-  export let flush: () => Promise<unknown>;
-
+<script module lang="ts">
+  import { writable } from 'svelte/store';
   interface Category {
     category: string;
     path: string | null;
@@ -22,6 +17,19 @@
     datasets_total: number;
     retired_sources: number;
   }
+
+  const busy = writable(false);
+  const feedback = writable('');
+  const error = writable(false);
+  const overview = writable<Overview | null>(null);
+</script>
+
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { native } from './lib/bridge';
+
+  export let language: string;
+  export let flush: () => Promise<unknown>;
 
   type Change =
     'move_data' | 'open_data' | 'new_data' | 'move_config' | 'move_state' | 'move_cache';
@@ -117,39 +125,44 @@
     STORAGE_RECOVERY_REQUIRED: 'recovery',
   };
 
-  let overview: Overview | null = null;
-  let busy = false;
   let includePaths = false;
-  let feedback = '';
-  let error = false;
+
   $: chinese = language.startsWith('zh');
   const translator = (translated: boolean) => (key: string) =>
     labels[key]?.[translated ? 1 : 0] ?? key;
   $: t = translator(chinese);
 
   async function run(action: () => Promise<void>): Promise<void> {
-    if (busy) return;
-    busy = true;
-    feedback = '';
-    error = false;
+    if ($busy) return;
+    $busy = true;
+    $feedback = '';
+    $error = false;
     try {
       await action();
     } catch (cause) {
-      feedback = errorMessages[String(cause)] ?? 'failure';
-      error = true;
+      $feedback = errorMessages[String(cause)] ?? 'failure';
+      $error = true;
     } finally {
-      busy = false;
+      $busy = false;
     }
   }
 
-  function refresh(): Promise<void> {
-    return run(async () => {
-      overview = await native<Overview>('storage_overview');
-    });
+  async function refresh(): Promise<void> {
+    if ($busy) return;
+    $busy = true;
+    try {
+      $overview = await native<Overview>('storage_overview');
+    } catch {
+      $overview = null;
+      $feedback = 'failure';
+      $error = true;
+    } finally {
+      $busy = false;
+    }
   }
 
   async function choose(change: Change): Promise<void> {
-    const expectedRevision = overview?.locations_revision;
+    const expectedRevision = $overview?.locations_revision;
     if (!expectedRevision) return;
     await run(async () => {
       await flush();
@@ -170,18 +183,31 @@
     );
   }
 
-  onMount(() => void refresh());
+  let loading = Promise.resolve();
+  export function whenLoaded() {
+    return loading;
+  }
+  onMount(() => {
+    loading = refresh();
+  });
 </script>
 
-<section class="storage" aria-label={t('title')}>
+<section
+  class="storage"
+  data-option="locations"
+  data-fallback
+  tabindex="-1"
+  aria-busy={$busy}
+  aria-label={t('title')}
+>
   <div class="storage-heading">
     <h3>{t('title')}</h3>
-    <button on:click={() => void refresh()} disabled={busy}>{t('refresh')}</button>
+    <button on:click={() => void refresh()} disabled={$busy}>{t('refresh')}</button>
   </div>
-  {#if overview}
-    {#if !overview.registered}<p role="alert">{t('storageUnavailable')}</p>{/if}
+  {#if $overview}
+    {#if !$overview.registered}<p role="alert">{t('storageUnavailable')}</p>{/if}
     <ul class="storage-list">
-      {#each overview.categories as row (row.category)}
+      {#each $overview.categories as row (row.category)}
         <li>
           <strong>{t(row.category)}</strong>
           <span>{t(row.source)} · {t(row.backup_scope)}</span>
@@ -194,19 +220,19 @@
             </span>
             <div class="storage-actions">
               <button
-                disabled={busy || !row.readable}
+                disabled={$busy || !row.readable}
                 on:click={() =>
                   void run(async () => {
                     await native('open_storage_directory', { category: row.category });
                   })}>{t('open')}</button
               >
               <button
-                disabled={busy}
+                disabled={$busy}
                 on:click={() =>
                   void run(async () => {
                     if (!row.path) return;
                     await navigator.clipboard.writeText(row.path);
-                    feedback = 'copied';
+                    $feedback = 'copied';
                   })}>{t('copy')}</button
               >
             </div>
@@ -214,10 +240,12 @@
         </li>
       {/each}
     </ul>
-    {#if overview.registered}
+    {#if $overview.registered}
       <div class="storage-actions">
         {#each changes as change (change)}
-          <button disabled={busy} on:click={() => void choose(change)}>{t(change)}</button>
+          <button data-option={change} disabled={$busy} on:click={() => void choose(change)}
+            >{t(change)}</button
+          >
         {/each}
       </div>
       <details>
@@ -225,25 +253,27 @@
         <p>{t('advancedHint')}</p>
         <div class="storage-actions">
           {#each advancedChanges as change (change)}
-            <button disabled={busy} on:click={() => void choose(change)}>{t(change)}</button>
+            <button data-option={change} disabled={$busy} on:click={() => void choose(change)}
+              >{t(change)}</button
+            >
           {/each}
         </div>
       </details>
     {/if}
-    <div class="storage-actions">
+    <div class="storage-actions" data-option="manifest" tabindex="-1">
       <button
-        disabled={busy}
+        disabled={$busy}
         on:click={() =>
           void run(async () => {
             if (await native<boolean>('export_storage_manifest', { includePaths }))
-              feedback = 'reportSaved';
+              $feedback = 'reportSaved';
           })}>{t('report')}</button
       >
       <label
-        ><input type="checkbox" bind:checked={includePaths} disabled={busy} /> {t('paths')}</label
+        ><input type="checkbox" bind:checked={includePaths} disabled={$busy} /> {t('paths')}</label
       >
       <button
-        disabled={busy}
+        disabled={$busy}
         on:click={() =>
           void run(async () => {
             await native('inspect_native_storage');
@@ -253,7 +283,7 @@
       </button>
     </div>
   {/if}
-  {#if feedback}<div role={error ? 'alert' : 'status'}>{t(feedback)}</div>{/if}
+  {#if $feedback}<div role={$error ? 'alert' : 'status'}>{t($feedback)}</div>{/if}
 </section>
 
 <style>

@@ -17,6 +17,7 @@ import org.junit.runner.RunWith
 import uniffi.djhx_memo_core.CredentialStore
 import uniffi.djhx_memo_core.MemoApp
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -67,7 +68,7 @@ class UpdatePlatformTest {
         )
         context.filesDir.resolve("update-test-note-id.txt").writeText(note.getString("id"))
         app.gateway.pauseForUpdate()
-        val id = UpdateInstaller(context).submit(file)
+        val id = UpdateInstaller(context).submit(file, release(context, file)) { Unit }
         val journal = context.getSharedPreferences("updates-install", Context.MODE_PRIVATE)
         val deadline = android.os.SystemClock.elapsedRealtime() + 15000
         fun confirmationReady() = app.updates.needsConfirmation &&
@@ -122,7 +123,18 @@ class UpdatePlatformTest {
             PackageManager.GET_SIGNING_CERTIFICATES
         )!!
         val signer = info.signingInfo!!.apkContentsSigners.single().toByteArray()
-        return JSONObject().put("version", info.versionName).put(
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(65536)
+            var count = stream.read(buffer)
+            while (count > 0) {
+                digest.update(buffer, 0, count)
+                count = stream.read(buffer)
+            }
+        }
+        val metadata = JSONObject().put("version", info.versionName)
+            .put("size", file.length()).put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
+        return metadata.put(
             "android",
             JSONObject().put("application_id", info.packageName).put("version_code", info.longVersionCode)
                 .put("min_sdk", info.applicationInfo!!.minSdkVersion).put("certificate_sha256", sha256(signer))
@@ -162,7 +174,7 @@ class UpdatePlatformTest {
         )
         val app = context.applicationContext as MemoApplication
         val file = candidateFile(context, candidate!!)
-        val metadata = release(context, file).put("size", file.length()).put("sha256", sha256(file.readBytes()))
+        val metadata = release(context, file)
         UpdateInstaller(context).verify(file, metadata)
         val compatibility = UpdateCompatibility(context)
         val staged = compatibility.stage(file, metadata)

@@ -16,7 +16,7 @@
 - [ADR-0014：静态官网构建](0014-static-website.md)
 
 - [ADR-0015：单条彻底删除与同步协议 2](0015-permanent-deletion.md)
-- [ADR-0016：三端自动更新与静态签名发行目录（Windows/Android 已实现，Linux 待实现）](0016-automatic-updates.md)
+- [ADR-0016：三端自动更新与静态签名发行目录](0016-automatic-updates.md)（后续 DEB 方案见 ADR-0033）
 - [ADR-0017：GitHub Actions CI/CD（构建、测试自动化与发布草案）](0017-github-actions-ci.md)
 - [ADR-0018：CodeMirror 笔记内查找](0018-codemirror-search.md)
 - [ADR-0019：更新目录签名与官网部署的自动化边界](0019-update-catalog-website-ci.md)
@@ -38,3 +38,4 @@
 - [ADR-0033：Linux 应用内使用 APT 安装已验证的 DEB](0033-linux-deb-in-app-updates.md)（0.3.2 候选采用）
 - [ADR-0034：mxm 独立包、补全及自更新](0034-cli-standalone-updates.md)
 - [ADR-0035：mxm 的设备凭据与一次性同步](0035-cli-account-credentials.md)
+- [ADR-0036：原生更新协调与桌面重开](0036-update-coordination.md)

@@ -71,13 +71,13 @@ pub(crate) async fn import_preferences(
         };
         let path = chosen.into_path().map_err(|_| "STORAGE_PATH_UNSAFE")?;
         let bytes = NativePreferences::read_selected_file(&path).map_err(preference_error)?;
-        store
-            .validate_document(bytes.clone())
-            .map_err(preference_error)?;
         let chinese = app
             .state::<super::Backend>()
             .chinese
             .load(std::sync::atomic::Ordering::Acquire);
+        let (revision, summary) = store
+            .review_import(&bytes, chinese)
+            .map_err(preference_error)?;
         let question = if chinese {
             "导入此文件会替换显示、编辑和软件更新偏好。继续吗？"
         } else {
@@ -85,7 +85,7 @@ pub(crate) async fn import_preferences(
         };
         if !app
             .dialog()
-            .message(question)
+            .message(format!("{summary}\n\n{question}"))
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()
         {
@@ -93,7 +93,7 @@ pub(crate) async fn import_preferences(
         }
         updates
             .service
-            .import_preferences(bytes)
+            .import_reviewed_preferences(bytes, Some(revision))
             .map(Some)
             .map_err(preference_error)
     })

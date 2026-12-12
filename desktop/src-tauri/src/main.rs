@@ -223,6 +223,14 @@ fn request_lifecycle(app: &tauri::AppHandle, desired: Lifecycle) {
     let Ok(mut pending) = state.pending_lifecycle.lock() else {
         return;
     };
+    // Serialize this check with installation reservation, not only the initial UI guard.
+    if app
+        .state::<Arc<update::Updates>>()
+        .installing
+        .load(Ordering::Acquire)
+    {
+        return;
+    }
     if let Some((id, kind)) = *pending {
         let _ = app.emit_to("main", "memo-lifecycle", json!({ "id": id, "kind": kind }));
         show_window(app);
@@ -277,8 +285,8 @@ fn finish_lifecycle(
         return Err("窗口操作已过期。".into());
     }
     *pending = None;
-    drop(pending);
     if !saved {
+        drop(pending);
         show_window(&app);
         return Ok(());
     }
@@ -648,6 +656,7 @@ fn open_native_window(
     paths: djhx_memo_core::StoragePaths,
     id: String,
     window_config: tauri::utils::config::WindowConfig,
+    launch: Option<uuid::Uuid>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     if !update::linux::may_open(app, &paths, &id) {
@@ -676,28 +685,22 @@ fn open_native_window(
         0,
         id.clone(),
     );
-    let updates = Arc::new(update::Updates {
-        service: updates,
-        installing: AtomicBool::new(false),
-        operation: update::OperationGate::default(),
+    let navigation = djhx_memo_core::desktop_handoff::recover(
+        &app.state::<storage::BootstrapPaths>().0,
+        &id,
+        env!("CARGO_PKG_VERSION"),
+        launch,
+    )
+    .and_then(|recovery| {
+        let matched = recovery.version == env!("CARGO_PKG_VERSION");
+        let status: Value =
+            serde_json::from_str(&updates.finish_installation(recovery.version, matched)).ok()?;
+        (matched && status["phase"] == "completed")
+            .then_some(recovery.navigation)
+            .flatten()
     });
-    if supports_updates {
-        let scheduler = updates.clone();
-        std::thread::spawn(move || {
-            let jitter = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.subsec_millis() as u64 % 30);
-            std::thread::sleep(std::time::Duration::from_secs(30 + jitter));
-            loop {
-                if let Some(_operation) = scheduler.operation.enter() {
-                    scheduler.service.check(false);
-                    scheduler.service.download(false, false);
-                }
-                std::thread::sleep(std::time::Duration::from_secs(3600));
-            }
-        });
-    }
-    app.manage(updates);
+    let updates = Arc::new(update::Updates::new(updates, navigation));
+    app.manage(updates.clone());
     let open = MenuItem::with_id(app, "open", "Open main window", true, None::<&str>)?;
     let create = MenuItem::with_id(app, "new", "New note", true, None::<&str>)?;
     let sync = MenuItem::with_id(app, "sync", "Sync now (local only)", false, None::<&str>)?;
@@ -785,6 +788,7 @@ fn open_native_window(
         account_active: AtomicBool::new(false),
         frontend_ready: AtomicBool::new(false),
     });
+    updates.start(app.clone(), supports_updates);
     tauri::WebviewWindowBuilder::from_config(app, &window_config)?
         .data_directory(webview_data)
         .build()?;
@@ -792,6 +796,18 @@ fn open_native_window(
 }
 
 fn main() {
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let launch = update::handoff::launch_id(&args);
+    #[cfg(target_os = "linux")]
+    if let Some(id) = launch
+        && !update::linux::wait_for_exit(id)
+    {
+        // Never race the previous instance for its data locks.
+        return;
+    }
     let mut context = tauri::generate_context!();
     let config = context.config_mut();
     if cfg!(debug_assertions) && config.identifier == djhx_memo_core::APPLICATION_ID {
@@ -828,7 +844,7 @@ fn main() {
                 }
             };
             let open = move |handle: tauri::AppHandle| {
-                if open_native_window(&handle, paths.clone(), id.clone(), window_config).is_err() {
+                if open_native_window(&handle, paths.clone(), id.clone(), window_config,launch).is_err() {
                     tauri::async_runtime::spawn_blocking(move || {
                         let report = storage::inspection_message(paths, id, false);
                         let handle_for_exit = handle.clone();
@@ -900,7 +916,8 @@ fn main() {
             storage_backup::check_dataset_backup,
             storage_backup::cancel_dataset_backup,
             system_appearance
-            ,update::update_invoke, update::install_update, update::export_verified_update
+            ,update::update_invoke, update::handoff::begin_update_install,update::handoff::abandon_update_install,
+            update::handoff::install_update, update::handoff::take_update_return,update::export_verified_update
         ])
         .run(context)
         .expect("DJHX Memo could not start. Check data-directory permissions and the system WebView. / 应用启动失败，请检查数据目录权限与 WebView。");

@@ -91,6 +91,8 @@ pub(crate) async fn write_dataset_backup(
         return Err("STORAGE_PATH_UNSAFE");
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let updates = window.state::<Arc<Updates>>();
+        let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         let _job = PICKER_JOB.try_lock().map_err(|_| "STORAGE_BUSY")?;
         let name = if options.encrypted {
             "memo.djhx-backup.zip.age"
@@ -106,8 +108,6 @@ pub(crate) async fn write_dataset_backup(
         else {
             return Ok(None);
         };
-        let updates = window.state::<Arc<Updates>>();
-        let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         let destination = target.into_path().map_err(|_| "STORAGE_PATH_UNSAFE")?;
         let name = destination.file_name().ok_or("STORAGE_PATH_UNSAFE")?;
         let parent = destination.parent().ok_or("STORAGE_PATH_UNSAFE")?;
@@ -168,6 +168,8 @@ pub(crate) async fn check_dataset_backup(
         return Err("STORAGE_PATH_UNSAFE");
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let updates=window.state::<Arc<Updates>>();
+        let _roots=updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         let _job = PICKER_JOB.try_lock().map_err(|_| "STORAGE_BUSY")?;
         let Some(source) = window.dialog().file().set_parent(&window)
             .add_filter("Memo Backup", &["zip", "age"]).blocking_pick_file() else {
@@ -214,8 +216,6 @@ pub(crate) async fn check_dataset_backup(
         if !confirm(&window, &summary) {
             return Ok(None);
         }
-        let updates = app.state::<Arc<Updates>>();
-        let _roots = updates.operation.use_roots().ok_or("STORAGE_BUSY")?;
         let preferences = if options.preferences {
             verified.preferences_document().map_err(BackupError::code)?
         } else {

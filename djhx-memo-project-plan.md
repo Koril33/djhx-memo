@@ -2,9 +2,11 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
-## 下一次发行准备
+## 0.3.5 发行准备
 
-计划随下一版交付[发行状态查询重试与公开附件分段核验](spec/automated-release-deployment.md)以及[按主题整理的规范](spec/README.md)。发行前按[生产发行操作](docs/production-release.md)核对服务器部署工具版本与模块完整性，单独记录生产核验。此次合并不创建发行标签。
+产品范围为[原生自动更新](spec/automatic-updates.md)与[桌面设置改版](spec/client/native-settings.md)。目标及覆盖范围见[开发计划与验收](docs/client-0.3.5-development.md)和[交叉评审](docs/reviews/client-0.3.5-scope-review.md)。
+
+已经合入的[发行状态查询重试与公开附件分段核验](spec/automated-release-deployment.md)以及[按主题整理的规范](spec/README.md)随本版交付。发行前按[生产发行操作](docs/production-release.md)核对服务器部署工具版本与模块完整性，单独记录生产核验。制品、部署和设备验收分别记录。
 
 ## 历史发行范围
 

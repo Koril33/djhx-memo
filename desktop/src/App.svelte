@@ -16,7 +16,19 @@
   import StorageOverview from './StorageOverview.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
-  import { installAfterSave } from './lib/update-commands';
+  import SettingsNav from './SettingsNav.svelte';
+  import { categories, type Category } from './lib/settings-navigation';
+  import {
+    updateStatus,
+    updatePrompt,
+    updateFeedback,
+    updateErrors,
+    refreshUpdates,
+    watchUpdates,
+    installingUpdate,
+    readyForInstall,
+  } from './lib/update-state';
+  import { installAfterSave, runUpdateCommand, updateCommandPending } from './lib/update-commands';
   import { call, native, errorText, coreErrorText, decodeCore, InvokeError } from './lib/bridge';
   import type { ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
@@ -75,12 +87,13 @@
   let listVisible = true;
   let presentationWrites = Promise.resolve();
   let preferenceTransfer = false;
+  let transferCanceled = false;
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
   let shareTarget: ShareTarget | null = null;
   $: if (
     shareTarget &&
     (state?.share_session !== shareTarget.session ||
-      (!shareTarget.note && (!settings || settingsTab !== 'account')))
+      (!shareTarget.note && (!settings || settingsTab !== 'sync')))
   )
     shareTarget = null;
   async function openShare(noteMode: boolean): Promise<void> {
@@ -158,8 +171,44 @@
     if (preferences.theme === 'system') void refreshSystemAppearance();
     persistPresentation();
   }
-  function persistPresentation(): void {
-    const display: NativePresentation = {
+  let committingPreference = false;
+  let preferenceRetry: Partial<Preferences> | null = null;
+  async function commitPreference(change: Partial<Preferences>) {
+    if (preferenceTransfer || committingPreference || $installingUpdate) return;
+    committingPreference = true;
+    preferenceRetry = null;
+    presentationWrites = presentationWrites
+      .then(async () => {
+        const next = { ...preferences, ...change };
+        await native<void>('write_presentation', { display: presentation(next) });
+        preferences = { ...preferences, ...change };
+        if (next.theme === 'system') void refreshSystemAppearance();
+      })
+      .catch(() => {
+        if (!settings) failure = new LocalizedError('preferencesFailed');
+        preferenceRetry = change;
+      });
+    try {
+      await presentationWrites;
+    } finally {
+      committingPreference = false;
+    }
+  }
+  function choosePreference(key: 'language' | 'timeZone', control: HTMLSelectElement) {
+    const next = control.value;
+    control.value = preferences[key];
+    void commitPreference({ [key]: next });
+  }
+  function togglePreference(
+    key: 'markdownLintEnabled' | 'splitScrollSync',
+    control: HTMLInputElement,
+  ) {
+    control.checked = preferences[key];
+    void commitPreference({ [key]: !preferences[key] });
+  }
+  const themes = ['system', 'light', 'dark'] as const;
+  function presentation(preferences: Preferences): NativePresentation {
+    return {
       language: preferences.language,
       theme: preferences.theme,
       time_zone: preferences.timeZone,
@@ -169,8 +218,10 @@
       outline_visible: preferences.outlineVisible,
       note_list_visible: listVisible,
     };
+  }
+  function persistPresentation(): void {
     presentationWrites = presentationWrites
-      .then(() => native<void>('write_presentation', { display }))
+      .then(() => native<void>('write_presentation', { display: presentation(preferences) }))
       .catch(() => {
         failure = new LocalizedError('preferencesFailed');
       });
@@ -197,6 +248,7 @@
   }
   async function transferPreferences(importing: boolean): Promise<void> {
     if (preferenceTransfer) return;
+    transferCanceled = false;
     preferenceTransfer = true;
     try {
       await presentationWrites;
@@ -204,11 +256,13 @@
         const display = await native<NativePresentation | null>('import_preferences');
         if (display) {
           applyNativePresentation(display);
+          preferenceRetry = null;
+          await refreshUpdates();
           notify('preferencesImported');
-        }
+        } else transferCanceled = true;
       } else if (await native<boolean>('export_preferences')) {
         notify('preferencesExported');
-      }
+      } else transferCanceled = true;
     } catch (error) {
       const messages: Record<string, MessageKey> = {
         STORAGE_FORMAT_INVALID: 'preferencesInvalid',
@@ -494,8 +548,84 @@
   let notice: Message | null = null;
   let failure: unknown = null;
   let settings = false;
-  let settingsTab: 'account' | 'devices' | 'data' | 'appearance' | 'editor' | 'updates' =
-    'appearance';
+  let settingsTab: Category = 'appearance';
+  let settingsNav: SettingsNav;
+  let settingsBody: HTMLElement;
+  let storageOverview: StorageOverview;
+  let settingsNavigation = 0;
+  let failedRestart = false;
+  let gear: HTMLButtonElement;
+  let devicesRequested = false;
+  let fromSettingsSearch = false;
+  $: zh = language === 'zh-CN';
+  $: prompt = updatePrompt($updateStatus);
+  $: updateTitle = zh ? '重启并更新' : 'Restart and update';
+  $: gearLabel =
+    prompt === 'badge' ? (zh ? '设置 · 有可用更新' : 'Settings · Update available') : t('settings');
+  let startupInteraction = false;
+  let startupRestorePending = true;
+  function touchStartup() {
+    if (startupRestorePending) startupInteraction = true;
+  }
+  async function restoreUpdatedNote() {
+    const initial = state?.profile.id;
+    const current = () =>
+      !!initial &&
+      state?.profile.id === initial &&
+      editorPage === 'welcome' &&
+      !editor.unsaved &&
+      !noteNavigating &&
+      !state?.sync.bootstrap &&
+      !busy &&
+      !lifecyclePending &&
+      !activeMismatch &&
+      !transitioning &&
+      !startupInteraction &&
+      !editorDisposed &&
+      !trash &&
+      !query &&
+      !modalDepth;
+    try {
+      const target = await native<{ profile_id: string; note_id: string } | null>(
+        'take_update_return',
+      );
+      if (
+        !target ||
+        !current() ||
+        initial !== target.profile_id ||
+        !target.note_id ||
+        state?.redirects?.[target.note_id]
+      )
+        return;
+      const note = await call<Note>({ action: 'get', profile_id: initial, id: target.note_id });
+      if (
+        !current() ||
+        note.deleted ||
+        note.id !== target.note_id ||
+        note.redirected_from ||
+        state?.redirects?.[target.note_id]
+      )
+        return;
+      if (await editor.open(note, current)) {
+        enterNote();
+        documentKey++;
+      }
+    } catch {
+      // A one-use navigation hint never gates normal startup or access to local notes.
+    } finally {
+      startupRestorePending = false;
+    }
+  }
+  function returnFocus() {
+    if (!settings && document.activeElement === document.body) gear?.focus({ preventScroll: true });
+  }
+  function updateFocus(node: HTMLElement) {
+    return {
+      destroy() {
+        if (node.contains(document.activeElement)) void tick().then(returnFocus);
+      },
+    };
+  }
   let sourceView: EditorView | undefined;
   let openLint: (() => void) | undefined;
   let authMode: 'login' | 'register' = 'login';
@@ -515,6 +645,8 @@
   function closeAuthForm(): void {
     authVisible = false;
     reauthProfile = null;
+    username = '';
+    serverUrl = addServerDraft;
     password = '';
     invite = '';
   }
@@ -933,6 +1065,8 @@
       force || !state || next.profile.id !== state.profile.id || next.event_seq !== state.event_seq;
     const bootstrapCompleted =
       state?.profile.id === next.profile.id && !!state.sync.bootstrap && !next.sync.bootstrap;
+    if (state?.profile.id === next.profile.id && state?.share_session !== next.share_session)
+      invalidateDevices();
     if (state?.profile.id !== next.profile.id) {
       invalidateDevices();
       clearListActions();
@@ -981,7 +1115,7 @@
       state?.profile.id === next.profile.id &&
       next.local_import_count > 0
     ) {
-      settings = false;
+      closeSettings();
       showImport = true;
     }
   }
@@ -1225,7 +1359,7 @@
         throw new LocalizedError('authSpaceChanged');
       closeAuthForm();
       settings = result.import_count === 0;
-      settingsTab = 'account';
+      settingsTab = 'accounts';
       showImport = result.import_count > 0;
       notify(submittedMode === 'register' ? 'registered' : 'signedIn');
     } finally {
@@ -1683,19 +1817,74 @@
     await navigator.clipboard.writeText(editor.content);
     notify('copied');
   }
-  async function openSettings(tab: typeof settingsTab = 'appearance'): Promise<void> {
+  function closeSettings() {
+    settingsNavigation++;
+    settings = false;
+    closeAuthForm();
+  }
+  async function openSettings(
+    tab: Category = 'appearance',
+    target?: string,
+    search = false,
+  ): Promise<void> {
     closeMenus();
+    const navigation = ++settingsNavigation;
+    if (tab === 'updates' && !search) void refreshUpdates();
+    if (search && shareTarget && !shareTarget.note) shareTarget = null;
+    fromSettingsSearch = search;
     settingsTab = tab;
     settings = true;
-    const content = document.querySelector<HTMLElement>('.settings-dialog .dialog-content');
-    if (content) content.scrollTop = 0;
-    if (tab === 'devices' && state?.profile.kind === 'account') void loadDevices();
+    if (
+      tab === 'accounts' &&
+      !search &&
+      !devicesRequested &&
+      state?.profile.kind === 'account' &&
+      state.sync.state !== 'auth_required'
+    )
+      void loadDevices();
+    await tick();
+    if (!settings || !settingsBody || tab !== settingsTab) return;
+    settingsBody.scrollTop = 0;
+    if (!target) return;
+    if (tab === 'storage') {
+      const origin = document.activeElement;
+      await storageOverview?.whenLoaded();
+      await tick();
+      if (
+        navigation !== settingsNavigation ||
+        tab !== settingsTab ||
+        !settings ||
+        origin !== document.activeElement
+      )
+        return;
+    }
+    if (target === 'auth' && showAuthForm) target = 'auth-form';
+    let section = settingsBody.querySelector<HTMLElement>('[data-option="' + target + '"]');
+    if (!section) section = settingsBody.querySelector<HTMLElement>('[data-fallback]');
+    if (!section) section = settingsBody;
+    for (
+      let container = section.closest('details');
+      container;
+      container = container.parentElement?.closest('details') ?? null
+    )
+      container.open = true;
+    const interactive = 'input:enabled, select:enabled, button:enabled, summary';
+    const control = section.matches(interactive)
+      ? section
+      : (section.querySelector<HTMLElement>('input[type="radio"]:checked') ??
+        section.querySelector<HTMLElement>(interactive));
+    const focus =
+      control ?? (section.matches(':disabled') ? section.parentElement : section) ?? settingsBody;
+    if (!control) focus.tabIndex = -1;
+    focus.focus({ preventScroll: true });
+    focus.scrollIntoView({ block: 'center' });
   }
   async function loadDevices(force = false): Promise<void> {
     if (!state?.profile || state.profile.kind !== 'account') return;
     // Coalesce button-triggered refreshes; a post-revoke refresh forces through.
     if (!force && (devicesLoading || devicesRefreshing)) return;
     const profileId = state.profile.id;
+    devicesRequested = true;
     const session = ++devicesSession;
     if (devices.length === 0) devicesLoading = true;
     else devicesRefreshing = true;
@@ -1720,6 +1909,8 @@
     }
   }
   function invalidateDevices(): void {
+    closeAuthForm();
+    devicesRequested = false;
     deviceActionEpoch++;
     forgetting = null;
     forgetError = null;
@@ -1732,20 +1923,62 @@
     revoking = null;
     revokeError = null;
   }
-  async function installUpdate(version: string, sha256: string): Promise<void> {
-    if (busy || lifecyclePending) throw new Error('UPDATE_BUSY');
-    busy = true;
-    noteNavigation.cancel();
-    lifecyclePending = true;
-    let exiting = false;
-    try {
-      await installAfterSave(editor, () => native('install_update', { version, sha256 }));
-      // The Linux native dialog now owns the final restart or repair decision.
-      exiting = !!runtime?.linux;
-    } finally {
-      busy = exiting;
-      lifecyclePending = exiting;
-    }
+  async function installUpdate(): Promise<void> {
+    const approved = $updateStatus?.candidate;
+    if (
+      !approved ||
+      !readyForInstall($updateStatus) ||
+      busy ||
+      lifecyclePending ||
+      booting ||
+      imageInFlight ||
+      transitioning ||
+      activeMismatch ||
+      preferenceTransfer
+    )
+      return;
+    const { version, sha256 } = approved;
+    await runUpdateCommand(async () => {
+      busy = true;
+      failedRestart = false;
+      $installingUpdate = true;
+      $updateFeedback = '';
+      noteNavigation.cancel();
+      draftFocus.cancel();
+      lifecyclePending = true;
+      let attemptId: string | undefined;
+      let exiting = false;
+      try {
+        await presentationWrites;
+        attemptId = await native<string>('begin_update_install', { version, sha256 });
+        await installAfterSave(editor, () => {
+          const noteId =
+            editorPage !== 'welcome' && editor.note && !editor.note.deleted && !pendingRedirect
+              ? editor.note.id
+              : null;
+          return native('install_update', {
+            version,
+            sha256,
+            attemptId,
+            noteId,
+            profileId: noteId ? (state?.profile.id ?? null) : null,
+          });
+        });
+        exiting = true;
+      } catch (error) {
+        failedRestart = !settings;
+        $updateFeedback = error instanceof Error ? error.message : String(error);
+      } finally {
+        if (!exiting && attemptId)
+          await native('abandon_update_install', { attemptId }).catch(() => {
+            $updateFeedback = 'UPDATE_INSTALL';
+          });
+        busy = exiting;
+        lifecyclePending = exiting;
+        $installingUpdate = exiting;
+        if (!exiting) await refreshUpdates();
+      }
+    });
   }
   async function forgetDevice(device: Device): Promise<void> {
     if (
@@ -1811,6 +2044,7 @@
   function foreground(): void {
     draftFocus.deliver();
     if (lifecyclePending) return;
+    if (!booting && document.visibilityState === 'visible') void refreshUpdates();
     void call({
       action: 'foreground',
       active: document.visibilityState === 'visible',
@@ -1841,7 +2075,7 @@
     const focusable = () =>
       [
         ...node.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex="0"]',
+          'button:enabled:not([tabindex="-1"]), input:enabled:not([type="radio"]), input[type="radio"]:checked:enabled, select:enabled, textarea:enabled, a[href], summary, [tabindex="0"]',
         ),
       ].filter(
         (element) =>
@@ -1850,6 +2084,20 @@
       );
     queueMicrotask(() => (focusable()[0] ?? node).focus());
     const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      const inSettings = node.classList.contains('settings-dialog');
+      if (
+        inSettings &&
+        event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        event.key.toLowerCase() === 'k'
+      ) {
+        event.preventDefault();
+        settingsNav?.focusSearch();
+        return;
+      }
       if (event.key === 'Escape' && !busy) {
         const openMenu = node.querySelector<HTMLDetailsElement>('details[data-menu][open]');
         if (openMenu) {
@@ -1867,16 +2115,31 @@
           return;
         }
         event.preventDefault();
+        if (inSettings && shareTarget && !shareTarget.note) {
+          shareTarget = null;
+          void tick().then(() => document.getElementById('space-shares')?.focus());
+          return;
+        }
+        if (inSettings && settingsNav?.clearSearch()) return;
         close();
       }
       if (event.key === 'Tab') {
         const items = focusable();
         const first = items[0];
         const last = items[items.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        const before =
+          active &&
+          first &&
+          !!(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const after =
+          active &&
+          last &&
+          !!(active.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING);
+        if (event.shiftKey && (active === first || before)) {
           event.preventDefault();
           last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
+        } else if (!event.shiftKey && (active === last || after)) {
           event.preventDefault();
           first?.focus();
         }
@@ -1887,7 +2150,15 @@
       destroy() {
         modalDepth--;
         node.removeEventListener('keydown', keydown);
-        previous?.focus();
+        void tick().then(() => {
+          if (
+            previous?.isConnected &&
+            previous !== document.body &&
+            previous.getClientRects().length
+          )
+            previous.focus({ preventScroll: true });
+          if (node.classList.contains('settings-dialog')) returnFocus();
+        });
       },
     };
   }
@@ -2083,6 +2354,12 @@
       try {
         unlisteners.push(
           await listen<{ id: number }>('memo-lifecycle', async (event) => {
+            if ($installingUpdate) {
+              await native('finish_lifecycle', { id: event.payload.id, saved: false }).catch(
+                () => {},
+              );
+              return;
+            }
             if (lifecyclePending) return;
             draftFocus.cancel();
             noteNavigation.cancel();
@@ -2101,6 +2378,7 @@
         );
         unlisteners.push(
           await listen<number>('memo-new', ({ payload }) => {
+            touchStartup();
             void newNote(payload);
           }),
         );
@@ -2110,9 +2388,18 @@
           }),
         );
         await native('frontend_ready');
+        void watchUpdates()
+          .then((stop) => {
+            if (editorDisposed) stop();
+            else unlisteners.push(stop);
+          })
+          .catch(() => {
+            void refreshUpdates();
+          });
         runtime = await native<RuntimeInfo>('runtime_info');
         await refreshState(true);
         await readNativePresentation();
+        if (state) await restoreUpdatedNote();
         foreground();
         void checkScheduledBackup();
         scheduledBackupTimer = setInterval(() => void checkScheduledBackup(), 60_000);
@@ -2153,6 +2440,7 @@
 
 <svelte:window
   on:pointerdown={(event) => {
+    touchStartup();
     draftFocus.cancel();
     helpPointerOrigin = event.target instanceof Element && !!event.target.closest('[data-help]');
     closeMenus(event.target instanceof Node ? event.target : undefined);
@@ -2193,6 +2481,7 @@
     void call({ action: 'sync' }).catch(() => {});
   }}
   on:keydown={(event) => {
+    touchStartup();
     if (event.key === 'Tab' || event.key === 'Escape') draftFocus.cancel();
     // Guard 1: an inner handler (editor keymap, find panel, modal) already consumed the key.
     if (event.defaultPrevented) return;
@@ -2231,7 +2520,7 @@
         return;
       }
     }
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && !modalOpen) {
       if (editorFocused) {
         event.preventDefault();
         focusNoteList();
@@ -2251,7 +2540,16 @@
   }}
 />
 
-<main class="app-shell" class:list-collapsed={!listVisible} aria-busy={booting}>
+<!-- The installing workspace and any open settings dialog are inert. -->
+{#if $installingUpdate}<span class="handoff-status" role="status"
+    >{zh ? '正在保存并准备更新…' : 'Saving and preparing the update…'}</span
+  >{/if}
+<main
+  class="app-shell"
+  class:list-collapsed={!listVisible}
+  aria-busy={booting}
+  inert={modalDepth > 0 || ($installingUpdate && !editor.composing)}
+>
   <nav class="nav-rail" aria-label={t('navigation')}>
     <button
       class="rail-button primary-icon"
@@ -2281,9 +2579,12 @@
     <div class="rail-bottom">
       <button
         class="rail-button"
-        aria-label={t('settings')}
-        title={t('settings')}
-        on:click={() => run(() => openSettings())}><Icon name="settings" /></button
+        bind:this={gear}
+        class:update-badge={prompt === 'badge'}
+        aria-label={gearLabel}
+        title={gearLabel}
+        on:click={() => run(() => openSettings(prompt === 'badge' ? 'updates' : 'appearance'))}
+        ><Icon name="settings" /></button
       >
     </div>
   </nav>
@@ -2497,7 +2798,7 @@
       {#if !listVisible && state}<button
           class="space-chip"
           title={profileLabel(state.profile, t, language, preferences.timeZone)}
-          on:click={() => run(() => openSettings('account'))}
+          on:click={() => run(() => openSettings('accounts', 'profiles'))}
           >{profileLabel(state.profile, t, language, preferences.timeZone)}</button
         >{/if}
       {#if editorPage !== 'welcome'}<strong class="document-title"
@@ -2545,8 +2846,7 @@
               aria-label={t('splitScrollSync')}
               title={t('splitScrollSync')}
               on:click={() => {
-                preferences.splitScrollSync = !preferences.splitScrollSync;
-                updatePreferences();
+                void commitPreference({ splitScrollSync: !preferences.splitScrollSync });
               }}><Icon name="arrow-down-up" size={18} /></button
             >{/if}
           {#if preferences.markdownLintEnabled}<button
@@ -2641,12 +2941,12 @@
           on:click={() =>
             run(async () => {
               openAuthForm(true);
-              await openSettings('account');
+              await openSettings('accounts', 'auth-form');
             })}>{t('signInAgain')}</button
         >
       </div>{/if}
     {#if state?.sync.state === 'recovery_required'}<div class="info-strip warning-strip">
-        {t('recoveryHelp')}<button on:click={() => run(() => openSettings('data'))}
+        {t('recoveryHelp')}<button on:click={() => run(() => openSettings('backup', 'copy'))}
           >{t('view')}</button
         >
       </div>{/if}
@@ -2885,6 +3185,53 @@
           </div>
         </div>
       </div>{/if}
+    {#if prompt === 'restart' || $installingUpdate || (failedRestart && $updateFeedback)}
+      <div class="restart-bar" use:updateFocus>
+        {#if $installingUpdate}
+          <span role="status"
+            >{zh ? '正在保存并准备更新…' : 'Saving and preparing the update…'}</span
+          >
+        {:else}
+          {#if failedRestart && $updateFeedback}
+            <span role="alert"
+              >{updateErrors[$updateFeedback]?.[zh ? 0 : 1] ??
+                (zh ? '更新未完成。' : 'Update incomplete.')}</span
+            >
+            <button
+              on:click={() => {
+                failedRestart = false;
+                void openSettings('updates');
+              }}>{t('updatesTab')}</button
+            >
+          {/if}
+          {#if prompt === 'restart'}
+            {#if $updateStatus?.target === 'linux-x86_64-deb'}
+              <span
+                >{zh
+                  ? '系统将请求授权安装此软件和必要依赖。'
+                  : 'The system will ask to install this app and required dependencies.'}</span
+              >
+            {/if}
+            <button
+              class="primary-button"
+              data-action="restart-update"
+              disabled={busy ||
+                booting ||
+                $updateCommandPending ||
+                lifecyclePending ||
+                imageInFlight ||
+                activeMismatch ||
+                transitioning ||
+                preferenceTransfer}
+              on:click={installUpdate}
+            >
+              <Icon name="rotate-ccw" size={16} />{updateTitle} · v{$updateStatus?.candidate
+                ?.version}
+            </button>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     <footer class="editor-footer">
       <details class="status-popover" data-menu>
         <!-- svelte-ignore a11y_no_redundant_roles (WebKitGTK exposes an unknown AT-SPI role without this explicit role.) -->
@@ -2954,7 +3301,7 @@
             <button
               class="secondary-button"
               disabled={busy}
-              on:click={(event) => menuAction(event, () => openSettings('account'))}
+              on:click={(event) => menuAction(event, () => openSettings('accounts', 'profiles'))}
             >
               <Icon name="settings" size={16} />{t('spaceSettings')}
             </button>
@@ -3005,458 +3352,592 @@
   <div class="modal-backdrop" role="presentation">
     <div
       class="settings-dialog"
-      use:modal={() => {
-        settings = false;
-      }}
+      inert={modalDepth > 1 || $installingUpdate}
+      use:modal={closeSettings}
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-heading"
       tabindex="-1"
     >
-      <header class="dialog-header">
-        <div>
-          <h2 id="settings-heading">{t('settings')}</h2>
-        </div>
-        <button
-          class="icon-button settings-close"
-          aria-label={t('closeSettings')}
-          title={t('closeSettings')}
-          disabled={busy}
-          on:click={() => {
-            settings = false;
-          }}><Icon name="x" size={20} /></button
+      <SettingsNav
+        bind:this={settingsNav}
+        {language}
+        selected={settingsTab}
+        version={runtime?.version}
+        sectionsLabel={t('settingsSections')}
+        navigate={openSettings}
+      />
+      <div class="settings-main">
+        <header class="dialog-header">
+          <h2 id="settings-category">{categories[settingsTab][language]}</h2>
+          <button
+            class="icon-button settings-close"
+            aria-label={t('closeSettings')}
+            title={t('closeSettings')}
+            disabled={busy}
+            on:click={closeSettings}><Icon name="x" size={20} /></button
+          >
+        </header>
+        <div
+          class="dialog-content"
+          bind:this={settingsBody}
+          data-page={settingsTab}
+          aria-labelledby="settings-category"
+          tabindex="-1"
         >
-      </header>
-      <nav class="settings-tabs" aria-label={t('settingsSections')}>
-        <button
-          class:chosen={settingsTab === 'editor'}
-          on:click={() => run(() => openSettings('editor'))}>{t('editorSettings')}</button
-        >
-        <button
-          class:chosen={settingsTab === 'appearance'}
-          on:click={() => run(() => openSettings('appearance'))}>{t('appearanceTab')}</button
-        >
-        <button
-          class:chosen={settingsTab === 'account'}
-          on:click={() => run(() => openSettings('account'))}>{t('accountTab')}</button
-        >
-        <button
-          class:chosen={settingsTab === 'devices'}
-          on:click={() => run(() => openSettings('devices'))}>{t('devicesTab')}</button
-        >
-        <button
-          class:chosen={settingsTab === 'data'}
-          on:click={() => run(() => openSettings('data'))}>{t('dataTab')}</button
-        >
-        <button
-          class:chosen={settingsTab === 'updates'}
-          on:click={() => run(() => openSettings('updates'))}>{t('updatesTab')}</button
-        >
-      </nav>
-      <div class="dialog-content">
-        {#if failure}<div class="inline-error" role="alert">
-            {errorText(failure, language)}
-          </div>{/if}
-        {#if notice}<div class="inline-notice" role="status">
-            {notice ? t(notice.key, notice.args) : ''}
-          </div>{/if}
-        {#if settingsTab === 'account' && shareTarget && !shareTarget.note}
-          <ShareDialog
-            target={shareTarget}
-            {language}
-            timeZone={preferences.timeZone}
-            {notes}
-            subtitle={state ? profileLabel(state.profile, t, language, preferences.timeZone) : ''}
-            onClose={() => {
-              shareTarget = null;
-              tick().then(() => document.getElementById('space-shares')?.focus());
-            }}
-          />
-        {:else if settingsTab === 'account'}
-          <h3>{t('currentSpace')}</h3>
-          <div class="profiles">
-            {#each state?.profiles ?? [] as profile (profile.id)}<button
-                class:profile-selected={state?.profile.id === profile.id}
-                aria-pressed={state?.profile.id === profile.id}
-                disabled={busy}
-                on:click={() =>
-                  run(async () => {
-                    await switchProfile(profile.id);
-                  })}
-                ><Icon
-                  name={profile.kind === 'local'
-                    ? 'file-text'
-                    : profile.kind === 'recovery'
-                      ? 'rotate-ccw'
-                      : 'cloud'}
-                  size={20}
-                />
+          {#if failure}<div class="inline-error" role="alert">
+              {errorText(failure, language)}
+            </div>{/if}
+          {#if notice}<div class="inline-notice" role="status">
+              {notice ? t(notice.key, notice.args) : ''}
+            </div>{/if}
+
+          {#if settingsTab === 'appearance'}
+            <div class="preference-rows" aria-busy={committingPreference}>
+              <fieldset class="themes" data-option="theme">
+                <legend>{t('appearance')}</legend>
                 <div>
-                  <strong>{profileLabel(profile, t, language, preferences.timeZone)}</strong><small
-                    >{profile.kind === 'local'
-                      ? t('localOnly')
-                      : profile.kind === 'recovery'
-                        ? t('readOnly')
-                        : profile.server_url}</small
-                  >
+                  {#each themes as theme (theme)}
+                    <label class:chosen={preferences.theme === theme}>
+                      <input
+                        type="radio"
+                        name="theme"
+                        value={theme}
+                        checked={preferences.theme === theme}
+                        on:click|preventDefault={() => commitPreference({ theme })}
+                      />
+                      <span class="theme-preview" data-preview={theme} aria-hidden="true">
+                        <i></i><i></i><i></i>
+                      </span>
+                      <span
+                        >{t(theme === 'system' ? 'followSystem' : theme)}
+                        {#if preferences.theme === theme}<Icon name="check" size={16} />{/if}
+                      </span>
+                    </label>
+                  {/each}
                 </div>
-                <Icon
-                  name={state?.profile.id === profile.id ? 'check' : 'chevron-down'}
-                  size={16}
-                /></button
-              >{/each}
-          </div>
-          {#if state?.profile.kind === 'account'}
-            <p>
-              {syncLabel} · {t('lastSync')}: {state.sync.last_success
-                ? time(state.sync.last_success, language, preferences.timeZone)
-                : t('neverSynced')}
-            </p>
-          {/if}
-          {#if state && (state.profile.kind === 'local' || (state.profile.kind === 'account' && state.attachments?.insert && state.sync.state !== 'auth_required'))}
-            {#key state.profile.id}<ImageStorage
-                profile={state.profile.id}
-                local={state.profile.kind === 'local'}
-                {t}
-              />{/key}
-          {/if}
-          {#if state?.share_session}<section>
-              <button id="space-shares" disabled={busy} on:click={() => run(() => openShare(false))}
-                >{t('shareManage')}</button
-              >
-            </section>{/if}
-          <div class="account-entry-actions">
-            {#if state?.profile.kind === 'account'}<button
-                class="text-button"
-                disabled={busy}
-                on:click={() => run(logout)}>{t('logout')}</button
-              >{/if}
-            {#if state?.profile.kind === 'account' && state.sync.state === 'auth_required'}
-              <button class="primary-button" disabled={busy} on:click={() => openAuthForm(true)}
-                >{t('signInAgain')}</button
-              >
-            {/if}
-            {#if hasSavedAccounts}<button
-                class="secondary-button"
-                disabled={busy}
-                on:click={() => openAuthForm()}
-                ><Icon name="plus" size={16} />{t('addAccount')}</button
-              >{/if}
-          </div>
-          {#if showAuthForm}<div class="auth-form-panel">
-              <div class="auth-heading">
-                <Help
-                  id="account-help"
-                  label={t('helpTitle')}
-                  heading={reauthProfile
-                    ? t('signInAgain')
-                    : authMode === 'login'
-                      ? t(hasSavedAccounts ? 'loginOther' : 'signInTitle')
-                      : t('registerInvite')}>{t('accountHelp')}</Help
+              </fieldset>
+              <label class="field"
+                >{t('language')}<select
+                  disabled={preferenceTransfer}
+                  data-option="language"
+                  value={preferences.language}
+                  on:change={(e) => choosePreference('language', e.currentTarget)}
                 >
-                {#if !reauthProfile}<button
-                    class="text-button"
-                    disabled={busy}
-                    on:click={() => {
-                      authMode = authMode === 'login' ? 'register' : 'login';
-                    }}
-                  >
-                    {authMode === 'login' ? t('registerLink') : t('loginLink')}
-                  </button>{/if}
-                {#if hasSavedAccounts}<button
-                    class="icon-button"
-                    disabled={busy}
-                    aria-label={t('close')}
-                    on:click={closeAuthForm}><Icon name="x" size={18} /></button
-                  >{/if}
-              </div>
-              <form
-                aria-describedby="account-help-text"
-                novalidate
-                on:submit|preventDefault={() => run(authenticate)}
+                  <option value="system">{t('followSystem')}</option><option value="zh-CN"
+                    >简体中文</option
+                  ><option value="en">English</option>
+                </select></label
               >
-                <fieldset disabled={busy}>
-                  <label class="field"
-                    >{t('serverAddress')}<input
-                      type="url"
-                      required
-                      bind:value={serverUrl}
-                      on:input={(event) => {
-                        if (!reauthProfile) addServerDraft = event.currentTarget.value;
-                      }}
-                      readonly={!!reauthProfile}
-                      placeholder={DEFAULT_SERVER_URL}
-                      autocomplete="url"
-                    />{#if runtime?.debug_http}<small>{t('debugServerHelp')}</small>{/if}</label
-                  >
-                  <div class="field-row">
-                    <label class="field"
-                      >{t('username')}<input
-                        required
-                        bind:value={username}
-                        readonly={!!reauthProfile}
-                        minlength="3"
-                        maxlength="32"
-                        pattern={'[a-z0-9][a-z0-9_-]{2,31}'}
-                        autocomplete="username"
-                        placeholder="your-name"
-                      /></label
-                    ><label class="field"
-                      >{t('deviceName')}<input
-                        required
-                        bind:value={deviceName}
-                        maxlength="128"
-                        placeholder={t('devicePlaceholder')}
-                      /></label
-                    >
-                  </div>
-                  <label class="field"
-                    >{t('password')}<input
-                      type="password"
-                      required
-                      bind:value={password}
-                      minlength="12"
-                      maxlength="256"
-                      autocomplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                      placeholder={t('passwordPlaceholder')}
-                    /></label
-                  >
-                  {#if authMode === 'register'}<label class="field"
-                      >{t('invite')}<input
-                        required
-                        bind:value={invite}
-                        autocomplete="off"
-                        placeholder={t('invitePlaceholder')}
-                      /></label
-                    >{/if}
-                  <button class="primary-button auth-submit" disabled={busy}
-                    >{busy
-                      ? t('processing')
-                      : authMode === 'login'
-                        ? t('loginSubmit')
-                        : t('registerSubmit')}</button
-                  >
-                </fieldset>
-              </form>
-            </div>{/if}
-        {:else if settingsTab === 'devices'}
-          <Help id="devices-help" heading={t('devicesTab')} label={t('helpTitle')}
-            >{t('devicesHelp')}</Help
-          >
-          {#if state?.profile.kind !== 'account'}<div class="settings-empty">
-              {t('devicesNeedAccount')}
-            </div>{:else if devicesLoading}<div class="settings-empty">
-              {t('devicesLoading')}
-            </div>{:else}<div class="device-list" aria-describedby="devices-help-text">
-              {#if revokeError}<div class="inline-error">{t('revokeFailed')}</div>{/if}
-              {#if forgetError}<div class="inline-error">
-                  {errorText(forgetError, language)}
-                </div>{/if}
-              {#if devicesError && devices.length === 0}<div class="inline-error">
-                  {t('devicesRefreshFailed')}<button on:click={() => void loadDevices()}
+              <label class="field"
+                >{t('timeZone')}<select
+                  disabled={preferenceTransfer}
+                  data-option="timezone"
+                  value={preferences.timeZone}
+                  on:change={(e) => choosePreference('timeZone', e.currentTarget)}
+                >
+                  <option value="Asia/Shanghai">{t('shanghai')}</option><option value="UTC"
+                    >{t('utc')}</option
+                  ><option value="system">{t('followSystem')}</option>
+                </select></label
+              >
+
+              <h3>{zh ? '编辑器' : 'Editor'}</h3>
+              <div class="field help-field">
+                <Help id="lint-help" heading={t('markdownLint')} label={t('helpTitle')}
+                  >{t('lintHelp')}</Help
+                >
+                <input
+                  aria-labelledby="lint-help-label"
+                  aria-describedby="lint-help-text"
+                  type="checkbox"
+                  role="switch"
+                  data-option="lint"
+                  checked={preferences.markdownLintEnabled}
+                  on:change={(e) => togglePreference('markdownLintEnabled', e.currentTarget)}
+                />
+              </div>
+              <label class="field"
+                >{t('splitScrollSync')}<input
+                  type="checkbox"
+                  role="switch"
+                  data-option="split"
+                  checked={preferences.splitScrollSync}
+                  on:change={(e) => togglePreference('splitScrollSync', e.currentTarget)}
+                /></label
+              >
+
+              {#if preferenceRetry}
+                <p class="inline-error" role="alert">
+                  {t('preferencesFailed')}
+                  <button on:click={() => preferenceRetry && commitPreference(preferenceRetry)}
                     >{t('retry')}</button
                   >
-                </div>{/if}
-              {#if devicesStale}<div class="inline-notice">
-                  {t('devicesStale')}<button on:click={() => void loadDevices()}
-                    >{t('retry')}</button
-                  >
-                </div>{/if}
-              {#if devicesRefreshing}<div class="inline-notice">{t('devicesRefreshing')}</div>{/if}
-              {#each devices as device (device.id)}<div class="device-row">
-                  <span class="device-symbol"><Icon name="monitor" size={20} /></span>
+                </p>
+              {/if}
+            </div>
+          {:else if settingsTab === 'preferences'}
+            <h3>{zh ? '可移植偏好' : 'Portable preferences'}</h3>
+            <div class="settings-row">
+              <div>
+                {zh ? '保存为 JSON 文件' : 'Save as a JSON file'}
+                <small
+                  >{zh
+                    ? '包含显示、编辑和软件更新偏好。'
+                    : 'Includes display, editor and update preferences.'}</small
+                >
+              </div>
+              <button
+                class="secondary-button"
+                disabled={busy || preferenceTransfer}
+                data-option="export"
+                on:click={() => run(() => transferPreferences(false))}
+              >
+                <Icon name="file-output" size={16} />{t('exportPreferences')}
+              </button>
+            </div>
+            <div class="settings-row">
+              <div>
+                {zh ? '从 JSON 文件导入' : 'Load from a JSON file'}
+                <small
+                  >{zh
+                    ? '确认前可查看差异、计费网络授权和镜像变化。'
+                    : 'Review changes to preferences, metered network access and mirrors before confirming.'}</small
+                >
+              </div>
+              <button
+                class="secondary-button"
+                disabled={busy || preferenceTransfer}
+                data-option="import"
+                on:click={() => run(() => transferPreferences(true))}
+              >
+                <Icon name="file-input" size={16} />{t('importPreferences')}
+              </button>
+            </div>
+            {#if transferCanceled}<p role="status">{zh ? '已取消。' : 'Canceled.'}</p>{/if}
+            <div class="settings-separator"></div>
+            <h3>{zh ? '数据范围' : 'Included data'}</h3>
+            <div class="settings-row">
+              <div>
+                {zh ? '笔记和附件' : 'Notes and attachments'}
+                <small
+                  >{zh
+                    ? '请单独使用完整备份或开放格式导出。'
+                    : 'Use a full backup or an open-format export.'}</small
+                >
+              </div>
+              <button class="secondary-button" on:click={() => openSettings('backup', 'archive')}
+                >{categories.backup[language]}</button
+              >
+            </div>
+          {:else if settingsTab === 'accounts'}
+            <h3>{t('currentSpace')}</h3>
+            <div class="profiles" data-option="profiles" data-fallback>
+              {#each state?.profiles ?? [] as profile (profile.id)}<button
+                  class:profile-selected={state?.profile.id === profile.id}
+                  aria-pressed={state?.profile.id === profile.id}
+                  disabled={busy}
+                  on:click={() =>
+                    run(async () => {
+                      await switchProfile(profile.id);
+                    })}
+                  ><Icon
+                    name={profile.kind === 'local'
+                      ? 'file-text'
+                      : profile.kind === 'recovery'
+                        ? 'rotate-ccw'
+                        : 'cloud'}
+                    size={20}
+                  />
                   <div>
-                    <strong
-                      >{device.name}
-                      {#if device.current}<em>{t('currentDevice')}</em>{/if}</strong
+                    <strong>{profileLabel(profile, t, language, preferences.timeZone)}</strong
                     ><small
-                      >{t(device.revoked_at ? 'revokedAt' : 'lastActive', {
-                        time: time(
-                          device.revoked_at ?? device.last_seen_at,
-                          language,
-                          preferences.timeZone,
-                        ),
-                      })}</small
-                    ><small
-                      >{t('expiresAt', {
-                        time: time(device.expires_at, language, preferences.timeZone),
-                      })}</small
+                      >{profile.kind === 'local'
+                        ? t('localOnly')
+                        : profile.kind === 'recovery'
+                          ? t('readOnly')
+                          : profile.server_url}</small
                     >
                   </div>
-                  <button
-                    class="text-button danger"
-                    disabled={revoking !== null || forgetting !== null || !!device.revoked_at}
-                    on:click={() => void revoke(device.id)}
-                    >{device.revoked_at
-                      ? t('revoked')
-                      : revoking === device.id
-                        ? t('processing')
-                        : t('revoke')}</button
-                  >{#if device.revoked_at && device.can_remove === true}<button
-                      class="text-button danger"
-                      disabled={revoking !== null || forgetting !== null}
-                      on:click={() => void forgetDevice(device)}
-                      >{forgetting === device.id ? t('processing') : t('forgetDevice')}</button
-                    >{/if}
-                </div>{:else}{#if !devicesError}<div class="settings-empty">
-                    {t('noDevices')}<button on:click={() => void loadDevices()}
-                      >{t('reload')}</button
-                    >
-                  </div>{/if}{/each}
-            </div>{/if}
-        {:else if settingsTab === 'updates'}
-          <Updates {language} timeZone={preferences.timeZone} install={installUpdate} />
-        {:else if settingsTab === 'editor'}
-          <div class="field help-field">
-            <Help id="lint-help" heading={t('markdownLint')} label={t('helpTitle')}
-              >{t('lintHelp')}</Help
-            >
-            <input
-              aria-labelledby="lint-help-label"
-              aria-describedby="lint-help-text"
-              type="checkbox"
-              role="switch"
-              bind:checked={preferences.markdownLintEnabled}
-              on:change={updatePreferences}
-            />
-          </div>
-          <label class="field"
-            >{t('splitScrollSync')}<input
-              type="checkbox"
-              role="switch"
-              bind:checked={preferences.splitScrollSync}
-              on:change={updatePreferences}
-            /></label
-          >
-        {:else if settingsTab === 'appearance'}
-          <label class="field"
-            >{t('language')}<select
-              disabled={preferenceTransfer}
-              bind:value={preferences.language}
-              on:change={updatePreferences}
-            >
-              <option value="system">{t('followSystem')}</option><option value="zh-CN"
-                >简体中文</option
-              ><option value="en">English</option>
-            </select></label
-          >
-          <label class="field"
-            >{t('appearance')}<select
-              disabled={preferenceTransfer}
-              bind:value={preferences.theme}
-              on:change={updatePreferences}
-            >
-              <option value="system">{t('followSystem')}</option><option value="light"
-                >{t('light')}</option
-              ><option value="dark">{t('dark')}</option>
-            </select></label
-          >
-          <label class="field"
-            >{t('timeZone')}<select
-              disabled={preferenceTransfer}
-              bind:value={preferences.timeZone}
-              on:change={updatePreferences}
-            >
-              <option value="Asia/Shanghai">{t('shanghai')}</option><option value="UTC"
-                >{t('utc')}</option
-              ><option value="system">{t('followSystem')}</option>
-            </select></label
-          >
-          <button
-            class="secondary-button"
-            disabled={busy || preferenceTransfer}
-            on:click={() => run(() => transferPreferences(true))}>{t('importPreferences')}</button
-          >
-          <button
-            class="secondary-button"
-            disabled={busy || preferenceTransfer}
-            on:click={() => run(() => transferPreferences(false))}>{t('exportPreferences')}</button
-          >
-        {:else}
-          <StorageOverview {language} flush={() => editor.flush()} />
-          <StorageBackup {language} flush={() => editor.flush()} />
-          <ScheduledBackup {language} />
-          <Help id="export-help" heading={t('exportSpace')} label={t('helpTitle')}
-            >{t('exportHelp')}</Help
-          >
-          <button
-            aria-describedby="export-help-text"
-            class="secondary-button"
-            disabled={busy || !!bootstrapInfo}
-            on:click={() => run(exportNotes)}
-            ><Icon name="file-output" size={18} />{t(
-              trash ? 'exportDeleted' : 'exportActive',
-            )}</button
-          >
-          <div class="settings-separator"></div>
-          <Help id="copy-help" heading={t('copySpace')} label={t('helpTitle')}
-            >{t('copySpaceHelp')}</Help
-          >
-          {#if state?.profile.kind === 'account'}<label class="field"
-              >{t('sourceSpace')}<select bind:value={importSource}
-                >{#each state.profiles.filter((p) => p.kind === 'local' || p.kind === 'recovery') as profile (profile.id)}<option
-                    value={profile.kind === 'local' ? 'local' : profile.id}
-                    >{profileLabel(profile, t, language, preferences.timeZone)}</option
-                  >{/each}</select
-              ></label
-            >
-            <p class="import-target">
-              {t('targetSpace', {
-                name: profileLabel(state.profile, t, language, preferences.timeZone),
-                server: state.profile.server_url ?? '',
-              })}
-            </p>
-            <button
-              class="secondary-button"
-              disabled={busy || !!bootstrapInfo}
-              aria-describedby="copy-help-text"
-              on:click={() => run(() => importNotes(importSource))}
-              >{t('copyToAccount')}{importSource === 'local' && !bootstrapInfo
-                ? t('noteCountSuffix', { count: state.local_import_count })
-                : ''}</button
-            >{:else}<div class="settings-empty">{t('copyNeedAccount')}</div>{/if}
-          <div class="settings-separator"></div>
-          <h3>{t('syncDetails')}</h3>
-          <dl class="status-details">
-            <dt>{t('currentStatus')}</dt>
-            <dd>{syncLabel}</dd>
-            {#if state?.profile.kind === 'account' && state.attachments?.uploads !== undefined}
-              <dt>{t('attachmentTransfers')}</dt>
-              <dd>
-                {t('attachmentQueue', {
-                  uploads: state.attachments.uploads,
-                  downloads: state.attachments.downloads ?? 0,
-                  stalled: state.attachments.stalled ?? 0,
-                })}
-                {#if state.attachments.insert && state.attachments.downloads}
+                  <Icon
+                    name={state?.profile.id === profile.id ? 'check' : 'chevron-down'}
+                    size={16}
+                  /></button
+                >{/each}
+            </div>
+            {#if state?.profile.kind === 'account'}
+              <p>
+                {syncLabel} · {t('lastSync')}: {state.sync.last_success
+                  ? time(state.sync.last_success, language, preferences.timeZone)
+                  : t('neverSynced')}
+              </p>
+            {/if}
+            {#if state && (state.profile.kind === 'local' || (state.profile.kind === 'account' && state.attachments?.insert && state.sync.state !== 'auth_required'))}
+              <div data-option="usage">
+                {#if fromSettingsSearch}
                   <button
                     class="secondary-button"
-                    disabled={busy}
-                    on:click={() =>
-                      run(async () => {
-                        await call({
-                          action: 'attachment_retry_downloads',
-                          profile_id: state!.profile.id,
-                        });
-                        await refreshState(true);
-                      })}
+                    on:click={() => {
+                      fromSettingsSearch = false;
+                    }}>{t('imageCapacity')} · {t('refresh')}</button
                   >
-                    {t('attachmentRetry')}
-                  </button>
-                {/if}
-              </dd>
+                {:else}
+                  {#key state.profile.id}<ImageStorage
+                      profile={state.profile.id}
+                      local={state.profile.kind === 'local'}
+                      {t}
+                    />{/key}{/if}
+              </div>
             {/if}
-            <dt>{t('lastSync')}</dt>
-            <dd>{time(state?.sync.last_success ?? null, language, preferences.timeZone)}</dd>
-            <dt>{t('closeBehavior')}</dt>
-            <dd>{runtime?.tray_available ? t('hideAfterSave') : t('quitAfterSave')}</dd>
-            <dt>{t('clientVersion')}</dt>
-            <dd>{runtime?.version}</dd>
-          </dl>
-          {#if state?.sync.error}<p class="inline-error">
-              {coreErrorText(state.sync.error, language)}
-            </p>{/if}
-        {/if}
+            <div class="account-entry-actions">
+              {#if state?.profile.kind === 'account'}<button
+                  class="text-button"
+                  disabled={busy}
+                  data-option="logout"
+                  on:click={() => run(logout)}>{t('logout')}</button
+                >{/if}
+              {#if state?.profile.kind === 'account' && state.sync.state === 'auth_required'}
+                <button class="primary-button" disabled={busy} on:click={() => openAuthForm(true)}
+                  >{t('signInAgain')}</button
+                >
+              {/if}
+              {#if hasSavedAccounts}<button
+                  class="secondary-button"
+                  disabled={busy}
+                  data-option="auth"
+                  on:click={() => openAuthForm()}
+                  ><Icon name="plus" size={16} />{t('addAccount')}</button
+                >{/if}
+            </div>
+            {#if showAuthForm}<div class="auth-form-panel" data-option="auth-form">
+                <div class="auth-heading">
+                  <Help
+                    id="account-help"
+                    label={t('helpTitle')}
+                    heading={reauthProfile
+                      ? t('signInAgain')
+                      : authMode === 'login'
+                        ? t(hasSavedAccounts ? 'loginOther' : 'signInTitle')
+                        : t('registerInvite')}>{t('accountHelp')}</Help
+                  >
+                  {#if !reauthProfile}<button
+                      class="text-button"
+                      disabled={busy}
+                      on:click={() => {
+                        authMode = authMode === 'login' ? 'register' : 'login';
+                      }}
+                    >
+                      {authMode === 'login' ? t('registerLink') : t('loginLink')}
+                    </button>{/if}
+                  {#if hasSavedAccounts}<button
+                      class="icon-button"
+                      disabled={busy}
+                      aria-label={t('close')}
+                      on:click={closeAuthForm}><Icon name="x" size={18} /></button
+                    >{/if}
+                </div>
+                <form
+                  aria-describedby="account-help-text"
+                  novalidate
+                  on:submit|preventDefault={() => run(authenticate)}
+                >
+                  <fieldset disabled={busy}>
+                    <label class="field"
+                      >{t('serverAddress')}<input
+                        type="url"
+                        required
+                        bind:value={serverUrl}
+                        on:input={(event) => {
+                          if (!reauthProfile) addServerDraft = event.currentTarget.value;
+                        }}
+                        readonly={!!reauthProfile}
+                        placeholder={DEFAULT_SERVER_URL}
+                        autocomplete="url"
+                      />{#if runtime?.debug_http}<small>{t('debugServerHelp')}</small>{/if}</label
+                    >
+                    <div class="field-row">
+                      <label class="field"
+                        >{t('username')}<input
+                          required
+                          bind:value={username}
+                          readonly={!!reauthProfile}
+                          minlength="3"
+                          maxlength="32"
+                          pattern={'[a-z0-9][a-z0-9_-]{2,31}'}
+                          autocomplete="username"
+                          placeholder="your-name"
+                        /></label
+                      ><label class="field"
+                        >{t('deviceName')}<input
+                          required
+                          bind:value={deviceName}
+                          maxlength="128"
+                          placeholder={t('devicePlaceholder')}
+                        /></label
+                      >
+                    </div>
+                    <label class="field"
+                      >{t('password')}<input
+                        type="password"
+                        required
+                        bind:value={password}
+                        minlength="12"
+                        maxlength="256"
+                        autocomplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                        placeholder={t('passwordPlaceholder')}
+                      /></label
+                    >
+                    {#if authMode === 'register'}<label class="field"
+                        >{t('invite')}<input
+                          required
+                          bind:value={invite}
+                          autocomplete="off"
+                          placeholder={t('invitePlaceholder')}
+                        /></label
+                      >{/if}
+                    <button class="primary-button auth-submit" disabled={busy}
+                      >{busy
+                        ? t('processing')
+                        : authMode === 'login'
+                          ? t('loginSubmit')
+                          : t('registerSubmit')}</button
+                    >
+                  </fieldset>
+                </form>
+              </div>{/if}
+
+            <section data-option="devices" tabindex="-1">
+              <Help id="devices-help" heading={t('devicesTab')} label={t('helpTitle')}
+                >{t('devicesHelp')}</Help
+              >
+              {#if state?.profile.kind !== 'account' || state.sync.state === 'auth_required'}<div
+                  class="settings-empty"
+                >
+                  {t('devicesNeedAccount')}
+                </div>{:else if !devicesRequested}
+                <p>{zh ? '尚未加载设备列表。' : 'Device list not loaded.'}</p>
+                <button class="secondary-button" on:click={() => void loadDevices()}
+                  >{t('refresh')}</button
+                >
+              {:else if devicesLoading}<div class="settings-empty">
+                  {t('devicesLoading')}
+                </div>{:else}<div class="device-list" aria-describedby="devices-help-text">
+                  {#if revokeError}<div class="inline-error">{t('revokeFailed')}</div>{/if}
+                  {#if forgetError}<div class="inline-error">
+                      {errorText(forgetError, language)}
+                    </div>{/if}
+                  {#if devicesError && devices.length === 0}<div class="inline-error">
+                      {t('devicesRefreshFailed')}<button on:click={() => void loadDevices()}
+                        >{t('retry')}</button
+                      >
+                    </div>{/if}
+                  {#if devicesStale}<div class="inline-notice">
+                      {t('devicesStale')}<button on:click={() => void loadDevices()}
+                        >{t('retry')}</button
+                      >
+                    </div>{/if}
+                  <button
+                    class="text-button"
+                    disabled={devicesRefreshing}
+                    on:click={() => void loadDevices()}>{t('refresh')}</button
+                  >
+                  {#if devicesRefreshing}<div class="inline-notice">
+                      {t('devicesRefreshing')}
+                    </div>{/if}
+                  {#each devices as device (device.id)}<div class="device-row">
+                      <span class="device-symbol"><Icon name="monitor" size={20} /></span>
+                      <div>
+                        <strong
+                          >{device.name}
+                          {#if device.current}<em>{t('currentDevice')}</em>{/if}</strong
+                        ><small
+                          >{t(device.revoked_at ? 'revokedAt' : 'lastActive', {
+                            time: time(
+                              device.revoked_at ?? device.last_seen_at,
+                              language,
+                              preferences.timeZone,
+                            ),
+                          })}</small
+                        ><small
+                          >{t('expiresAt', {
+                            time: time(device.expires_at, language, preferences.timeZone),
+                          })}</small
+                        >
+                      </div>
+                      <button
+                        class="text-button danger"
+                        disabled={revoking !== null || forgetting !== null || !!device.revoked_at}
+                        on:click={() => void revoke(device.id)}
+                        >{device.revoked_at
+                          ? t('revoked')
+                          : revoking === device.id
+                            ? t('processing')
+                            : t('revoke')}</button
+                      >{#if device.revoked_at && device.can_remove === true}<button
+                          class="text-button danger"
+                          disabled={revoking !== null || forgetting !== null}
+                          on:click={() => void forgetDevice(device)}
+                          >{forgetting === device.id ? t('processing') : t('forgetDevice')}</button
+                        >{/if}
+                    </div>{:else}{#if !devicesError}<div class="settings-empty">
+                        {t('noDevices')}
+                      </div>{/if}{/each}
+                </div>{/if}
+            </section>
+          {:else if settingsTab === 'sync'}
+            {#if shareTarget && !shareTarget.note}
+              <ShareDialog
+                target={shareTarget}
+                {language}
+                timeZone={preferences.timeZone}
+                {notes}
+                subtitle={state
+                  ? profileLabel(state.profile, t, language, preferences.timeZone)
+                  : ''}
+                onClose={() => {
+                  shareTarget = null;
+                  tick().then(() => document.getElementById('space-shares')?.focus());
+                }}
+              />
+            {:else}
+              <section data-option="status" data-fallback tabindex="-1">
+                <h3>{t('syncDetails')}</h3>
+                <dl class="status-details">
+                  <dt>{t('currentStatus')}</dt>
+                  <dd>{syncLabel}</dd>
+                  {#if state?.profile.kind === 'account' && state.attachments?.uploads !== undefined}
+                    <dt tabindex="-1" data-option="attachments">{t('attachmentTransfers')}</dt>
+                    <dd>
+                      {t('attachmentQueue', {
+                        uploads: state.attachments.uploads,
+                        downloads: state.attachments.downloads ?? 0,
+                        stalled: state.attachments.stalled ?? 0,
+                      })}
+                      {#if state.attachments.insert && state.attachments.downloads}
+                        <button
+                          class="secondary-button"
+                          disabled={busy}
+                          on:click={() =>
+                            run(async () => {
+                              await call({
+                                action: 'attachment_retry_downloads',
+                                profile_id: state!.profile.id,
+                              });
+                              await refreshState(true);
+                            })}
+                        >
+                          {t('attachmentRetry')}
+                        </button>
+                      {/if}
+                    </dd>
+                  {/if}
+                  <dt>{zh ? '待同步' : 'Pending sync'}</dt>
+                  <dd>{state?.sync.pending ?? 0}</dd>
+                  <dt>{t('lastSync')}</dt>
+                  <dd>{time(state?.sync.last_success ?? null, language, preferences.timeZone)}</dd>
+                </dl>
+                {#if state?.sync.error}<p class="inline-error">
+                    {coreErrorText(state.sync.error, language)}
+                  </p>{/if}
+                {#if state?.profile.kind === 'account' && state.sync.state !== 'auth_required'}
+                  <button class="secondary-button" disabled={busy} on:click={() => run(synchronize)}
+                    >{t('syncNow')}</button
+                  >
+                {:else}
+                  <button class="text-button" on:click={() => openSettings('accounts', 'auth')}
+                    >{categories.accounts[language]}</button
+                  >
+                {/if}
+              </section>
+              <section data-option="shares" tabindex="-1">
+                <h3>{zh ? '分享' : 'Sharing'}</h3>
+                {#if state?.share_session}<section>
+                    <button
+                      id="space-shares"
+                      disabled={busy}
+                      on:click={() => run(() => openShare(false))}>{t('shareManage')}</button
+                    >
+                  </section>{:else}
+                  <p>
+                    {zh
+                      ? '请使用已登录的账号空间管理分享。'
+                      : 'Switch to a signed-in account to manage shared links.'}
+                  </p>
+                {/if}
+              </section>
+            {/if}
+          {:else if settingsTab === 'storage'}
+            <StorageOverview bind:this={storageOverview} {language} flush={() => editor.flush()} />
+            <button
+              data-option="clear"
+              class="text-button"
+              on:click={() => openSettings('updates', 'details')}
+              >{zh ? '管理更新包缓存' : 'Manage update cache'}</button
+            >
+          {:else if settingsTab === 'backup'}
+            <StorageBackup {language} flush={() => editor.flush()} />
+            <ScheduledBackup {language} />
+            <section data-option="zip">
+              <Help id="export-help" heading={t('exportSpace')} label={t('helpTitle')}
+                >{t('exportHelp')}</Help
+              >
+              <button
+                aria-describedby="export-help-text"
+                class="secondary-button"
+                disabled={busy || !!bootstrapInfo}
+                on:click={() => run(exportNotes)}
+                ><Icon name="file-output" size={18} />{t(
+                  trash ? 'exportDeleted' : 'exportActive',
+                )}</button
+              >
+              <div class="settings-separator"></div>
+            </section>
+            <section data-option="copy">
+              <Help id="copy-help" heading={t('copySpace')} label={t('helpTitle')}
+                >{t('copySpaceHelp')}</Help
+              >
+              {#if state?.profile.kind === 'account'}<label class="field"
+                  >{t('sourceSpace')}<select bind:value={importSource}
+                    >{#each state.profiles.filter((p) => p.kind === 'local' || p.kind === 'recovery') as profile (profile.id)}<option
+                        value={profile.kind === 'local' ? 'local' : profile.id}
+                        >{profileLabel(profile, t, language, preferences.timeZone)}</option
+                      >{/each}</select
+                  ></label
+                >
+                <p class="import-target">
+                  {t('targetSpace', {
+                    name: profileLabel(state.profile, t, language, preferences.timeZone),
+                    server: state.profile.server_url ?? '',
+                  })}
+                </p>
+                <button
+                  class="secondary-button"
+                  disabled={busy || !!bootstrapInfo}
+                  aria-describedby="copy-help-text"
+                  on:click={() => run(() => importNotes(importSource))}
+                  >{t('copyToAccount')}{importSource === 'local' && !bootstrapInfo
+                    ? t('noteCountSuffix', { count: state.local_import_count })
+                    : ''}</button
+                >{:else}<div class="settings-empty">{t('copyNeedAccount')}</div>{/if}
+              <div class="settings-separator"></div>
+            </section>
+          {:else if settingsTab === 'updates'}
+            <Updates {language} timeZone={preferences.timeZone} install={installUpdate} />
+            <section data-option="tray" tabindex="-1">
+              <h3>{zh ? '系统托盘' : 'System tray'}</h3>
+              <dl class="status-details">
+                <dt>{zh ? '托盘状态' : 'Tray status'}</dt>
+                <dd>
+                  {runtime?.tray_available ? (zh ? '可用' : 'Available') : t('trayUnavailable')}
+                </dd>
+                <dt>{t('closeBehavior')}</dt>
+                <dd>{runtime?.tray_available ? t('hideAfterSave') : t('quitAfterSave')}</dd>
+                <dt>{t('clientVersion')}</dt>
+                <dd>{runtime?.version}</dd>
+              </dl>
+            </section>
+          {/if}
+        </div>
       </div>
     </div>
   </div>

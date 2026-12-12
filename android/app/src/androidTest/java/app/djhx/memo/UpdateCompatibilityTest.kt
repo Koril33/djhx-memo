@@ -74,7 +74,11 @@ class UpdateCompatibilityTest {
     }
 
     private fun release(file: File) = JSONObject().put("size", file.length()).put("sha256", sha256(file.readBytes()))
-        .put("android", JSONObject().put("version_code", BuildConfig.VERSION_CODE + 1))
+        .put("version", "5.0.0")
+        .put(
+            "android",
+            JSONObject().put("application_id", app.packageName).put("version_code", BuildConfig.VERSION_CODE + 1)
+        )
 
     private fun stage(file: File): StagedUpdate = compatibility.stage(file, release(file)).also { staged += it }
 
@@ -190,6 +194,69 @@ class UpdateCompatibilityTest {
     ).also {
         sessions += it
         assertTrue(journal.edit().putInt("session", it).commit())
+    }
+
+    @Test fun aRestoredAttemptRequiresAnExactInstalledPackageOnBothRoutes() {
+        val approved = UpdateIdentity(
+            app.packageName,
+            BuildConfig.VERSION_NAME,
+            BuildConfig.VERSION_CODE.toLong(),
+            "a".repeat(64)
+        )
+        for (mode in listOf("session", "external")) {
+            val id = UUID.randomUUID().toString()
+            fun record(target: UpdateIdentity) {
+                val edit = journal.edit().clear().recordAttempt(id, mode, target)
+                if (mode == "session") {
+                    edit.putInt("session", 42)
+                } else {
+                    edit.putString("external_attempt", id).putLong("external_code", target.versionCode)
+                }
+                assertTrue(edit.commit())
+            }
+            record(approved)
+            assertEquals(InstallationResult.MATCH, journal.installedResult(app))
+            record(approved.copy(version = "different"))
+            assertEquals(InstallationResult.UNKNOWN, journal.installedResult(app))
+            record(approved.copy(versionCode = approved.versionCode - 1))
+            assertEquals(InstallationResult.SUPERSEDED, journal.installedResult(app))
+        }
+    }
+
+    @Test fun lateOrSuccessfulCallbacksCannotClaimAnUpgradeInTheOldProcess() {
+        val session = session()
+        val id = UUID.randomUUID().toString()
+        val candidate = release(source()).updateIdentity()
+        assertTrue(journal.edit().recordAttempt(id, "session", candidate).commit())
+        fun result(attempt: String, status: Int) = Intent("${app.packageName}.UPDATE_STATUS.$attempt")
+            .putExtra(PackageInstaller.EXTRA_SESSION_ID, session)
+            .putExtra(PackageInstaller.EXTRA_STATUS, status)
+        main {
+            val updates = AppUpdates(app)
+            controller = updates
+            updates.receive(result(UUID.randomUUID().toString(), PackageInstaller.STATUS_FAILURE_ABORTED))
+            assertTrue(updates.installing)
+            assertNull(updates.installError)
+            updates.receive(result(id, PackageInstaller.STATUS_SUCCESS))
+            assertEquals("UPDATE_INSTALL_UNKNOWN", updates.installError)
+            assertTrue(updates.installing)
+            assertTrue(updates.canCancelInstallation)
+            assertEquals(id, journal.getString("attempt", null))
+        }
+    }
+
+    @Test fun missingSystemSessionWithoutMatchingVersionIsStillCancelable() {
+        val session = session()
+        app.packageManager.packageInstaller.abandonSession(session)
+        val candidate = release(source()).updateIdentity()
+        assertTrue(journal.edit().recordAttempt(UUID.randomUUID().toString(), "session", candidate).commit())
+        main {
+            val updates = AppUpdates(app)
+            controller = updates
+            updates.reconcileInstallation()
+            assertEquals("UPDATE_INSTALL_UNKNOWN", updates.installError)
+            assertTrue(updates.canCancelInstallation)
+        }
     }
 
     @Test fun systemFailureSurvivesControllerRecreationWithoutPersistingRawMessage() {

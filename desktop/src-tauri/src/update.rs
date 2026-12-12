@@ -2,11 +2,17 @@ use djhx_memo_core::UpdateService;
 use serde_json::Value;
 #[cfg(windows)]
 use serde_json::json;
+use std::sync::Mutex;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use tauri::{Manager, State};
+use std::time::Duration;
+use tauri::{Emitter, Manager, State};
+#[cfg(not(target_os = "linux"))]
+use uuid::Uuid;
+pub(crate) mod handoff;
+mod network;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
@@ -30,13 +36,17 @@ pub(crate) struct Updates {
     pub service: Arc<UpdateService>,
     pub installing: AtomicBool,
     pub operation: OperationGate,
+    intent: Mutex<Option<handoff::Intent>>,
+    navigation: Mutex<Option<(String, String)>>,
+    revision: Mutex<u64>,
 }
 
 const UPDATE_OPERATION: usize = 1;
 const RELOCATION: usize = 2;
 const RESTART_REQUIRED: usize = 4;
 // Multiples of this value count callers that can coexist with an update transfer.
-const ROOT_ACCESS: usize = 8;
+const INSTALL: usize = 8;
+const ROOT_ACCESS: usize = 16;
 
 #[derive(Default)]
 pub(crate) struct OperationGate(AtomicUsize);
@@ -48,14 +58,27 @@ impl OperationGate {
     pub fn enter(&self) -> Option<OperationGuard<'_>> {
         self.acquire(
             UPDATE_OPERATION,
-            UPDATE_OPERATION | RELOCATION | RESTART_REQUIRED,
+            UPDATE_OPERATION | RELOCATION | RESTART_REQUIRED | INSTALL,
         )
     }
 
     /// Protects a preference or cache operation without blocking source changes
     /// that must cancel and wait for an ongoing update transfer.
     pub(crate) fn use_roots(&self) -> Option<OperationGuard<'_>> {
-        self.acquire(ROOT_ACCESS, RELOCATION | RESTART_REQUIRED)
+        self.acquire(ROOT_ACCESS, RELOCATION | RESTART_REQUIRED | INSTALL)
+    }
+
+    // The lease spans two IPC calls while the webview commits its current editor.
+    fn reserve_install(&self) -> bool {
+        self.0
+            .compare_exchange(0, INSTALL, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+    fn release_install(&self) {
+        let prior = self
+            .0
+            .compare_exchange(INSTALL, 0, Ordering::AcqRel, Ordering::Acquire);
+        debug_assert!(prior.is_ok());
     }
 
     pub(crate) fn begin_relocation(&self) -> Option<OperationGuard<'_>> {
@@ -98,12 +121,158 @@ impl Drop for OperationGuard<'_> {
     }
 }
 impl Updates {
-    pub fn snapshot(&self) -> String {
-        let mut snapshot: Value = serde_json::from_str(&self.service.snapshot())
+    pub(crate) fn new(service: Arc<UpdateService>, navigation: Option<(String, String)>) -> Self {
+        Self {
+            service,
+            operation: OperationGate::default(),
+            installing: AtomicBool::new(false),
+            intent: Mutex::default(),
+            navigation: Mutex::new(navigation),
+            revision: Mutex::default(),
+        }
+    }
+    fn status(&self, reply: Option<&str>) -> Value {
+        // The gate can change without a new core revision. Sequence both under
+        // one read lock, and never reuse an old command response as live state.
+        let mut sequence = self.revision.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v: Value = serde_json::from_str(&self.service.snapshot())
             .unwrap_or_else(|_| serde_json::json!({"phase":"failed","error":"UPDATE_STORAGE"}));
-        snapshot["operation_pending"] =
+        *sequence += 1;
+        v["revision"] = (*sequence).into();
+        v["service_id"] = v["instance_id"].clone();
+        v["operation_pending"] =
             (self.operation.is_busy() || self.installing.load(Ordering::Acquire)).into();
-        snapshot.to_string()
+        if let Some(reply) = reply {
+            if reply.starts_with("UPDATE_") {
+                v["error"] = reply.into();
+                v["outcome"] = "failed".into();
+            } else if let Ok(result) = serde_json::from_str::<Value>(reply) {
+                for field in ["error", "source_error", "outcome"] {
+                    if !result[field].is_null() {
+                        v[field] = result[field].clone();
+                    }
+                }
+                if result["outcome"] == "busy" {
+                    v["error"] = "UPDATE_BUSY".into();
+                }
+            }
+        }
+        v
+    }
+    pub fn snapshot(&self) -> String {
+        self.status(None).to_string()
+    }
+
+    /// One process scheduler, independent of settings and webview lifetime.
+    pub(crate) fn start(self: &Arc<Self>, app: tauri::AppHandle, supported: bool) {
+        let updates = self.clone();
+        std::thread::spawn(move || {
+            let mut last = Value::Null;
+            let mut next_probe = 0;
+            let mut network = "unknown";
+            let mut transfer_requested = None;
+            let mut sampled_at = None;
+            let mut worker: Option<std::thread::JoinHandle<()>> = None;
+            let mut probe: Option<(u64, std::thread::JoinHandle<&'static str>)> = None;
+            loop {
+                if !app
+                    .state::<super::Backend>()
+                    .frontend_ready
+                    .load(Ordering::Acquire)
+                {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                updates.expire_intent();
+                let now = network::elapsed_ms();
+                if worker.as_ref().is_some_and(|w| w.is_finished()) {
+                    let _ = worker.take().unwrap().join();
+                    next_probe = 0;
+                }
+                if supported && !updates.installing.load(Ordering::Acquire) {
+                    if probe.as_ref().is_some_and(|(_, job)| job.is_finished()) {
+                        let (start, job) = probe.take().unwrap();
+                        sampled_at = Some(start);
+                        network = if now.saturating_sub(start) <= 2500 {
+                            job.join().unwrap_or("unknown")
+                        } else {
+                            "unknown"
+                        };
+                        next_probe = now + if worker.is_some() { 1000 } else { 10000 };
+                    }
+                    if probe.is_none() && now >= next_probe {
+                        probe = Some((now, std::thread::spawn(network::probe)));
+                    }
+                    if probe
+                        .as_ref()
+                        .is_some_and(|(t, _)| now.saturating_sub(*t) > 2500)
+                    {
+                        network = "unknown";
+                    }
+                    updates
+                        .service
+                        .observe_environment(true, network.into(), now);
+                }
+                let snapshot = updates.status(None);
+                // A previous probe can complete in the same tick as a catalog
+                // read. Require a sample begun *after* a transfer becomes eligible.
+                let wants_download = snapshot["automatic_action"] == "download"
+                    && snapshot["operation_pending"] != true;
+                if !wants_download {
+                    transfer_requested = None;
+                } else if transfer_requested.is_none() {
+                    transfer_requested = Some(now);
+                    next_probe = 0;
+                }
+                let fresh = transfer_requested.is_none_or(|request| {
+                    sampled_at.is_some_and(|t| t >= request && now.saturating_sub(t) <= 2500)
+                });
+                if wants_download && !fresh {
+                    next_probe = 0;
+                }
+                if supported
+                    && worker.is_none()
+                    && snapshot["automatic_action"].is_string()
+                    && snapshot["operation_pending"] != true
+                    && (fresh
+                        || (network == "unknown"
+                            && snapshot["download_policy"] == "any"
+                            && probe
+                                .as_ref()
+                                .is_some_and(|(t, _)| now.saturating_sub(*t) > 2500)))
+                {
+                    transfer_requested = None;
+                    next_probe = 0;
+                    let target = updates.clone();
+                    worker = Some(std::thread::spawn(move || {
+                        if let Some(_guard) = target.operation.enter() {
+                            target.service.automatic_step();
+                        }
+                    }));
+                }
+                let mut visible = snapshot.clone();
+                if let Some(fields) = visible.as_object_mut() {
+                    for key in ["revision", "next_check_ms"] {
+                        fields.remove(key);
+                    }
+                }
+                if visible != last
+                    && app
+                        .emit_to("main", "memo-update", snapshot.to_string())
+                        .is_ok()
+                {
+                    last = visible;
+                }
+                std::thread::sleep(Duration::from_millis(
+                    if worker.is_some() || probe.is_some() || snapshot["operation_pending"] == true
+                    {
+                        200
+                    } else {
+                        750
+                    },
+                ));
+            }
+        });
     }
 }
 
@@ -165,7 +334,7 @@ pub(crate) async fn update_invoke(
         return Err("UPDATE_UNSUPPORTED".into());
     }
     if state.installing.load(Ordering::Acquire) && action != "snapshot" {
-        return Ok(state.snapshot());
+        return Err("UPDATE_BUSY".into());
     }
     let state = state.inner().clone();
     if action == "download_page" || action == "release_page" {
@@ -189,141 +358,41 @@ pub(crate) async fn update_invoke(
             state.service.cancel();
             return state.snapshot();
         }
-        let root_access = if matches!(action.as_str(), "clear_cache" | "source") {
-            let Some(access) = state.operation.use_roots() else {
-                let mut value: Value = serde_json::from_str(&state.snapshot()).unwrap_or_default();
-                value["error"] = "UPDATE_BUSY".into();
-                return value.to_string();
-            };
-            Some(access)
-        } else {
-            None
+        let access = match action.as_str() {
+            "source" | "preferences" | "check" => state.operation.use_roots(),
+            _ => state.operation.enter(),
         };
-        if action == "clear_cache" {
-            let status = state.service.clear_package_cache();
-            drop(root_access);
-            if status != "OK" {
-                let mut value: Value = serde_json::from_str(&state.snapshot()).unwrap_or_default();
-                value["error"] = Value::String(status);
-                return value.to_string();
-            }
-            return state.snapshot();
-        }
-        if action == "source" {
-            return if let Some(base) = custom_base_url {
-                state.service.set_custom_download_base(base)
-            } else {
-                state
-                    .service
-                    .set_download_source(download_source.unwrap_or_default())
-            };
-        }
-        let Some(operation) = state.operation.enter() else {
-            return state.snapshot();
+        let Some(access) = access else {
+            return state.status(Some("UPDATE_BUSY")).to_string();
         };
         let service = &state.service;
-        match action.as_str() {
-            "check" => {
-                service.check(true);
+        let result = match action.as_str() {
+            "clear_cache" => service.clear_package_cache(),
+            "source" => {
+                if let Some(base) = custom_base_url {
+                    service.set_custom_download_base(base)
+                } else {
+                    service.set_download_source(download_source.unwrap_or_default())
+                }
             }
-            "automatic" => {
-                service.check(false);
-                service.download(false, false);
-            }
-            "download" => {
-                service.download(true, false);
-            }
-            "defer" => {
-                service.defer();
-            }
-            "preferences" => {
-                service.preferences(
-                    auto_check.unwrap_or(true),
-                    download_policy.unwrap_or_else(|| "unmetered".into()),
-                );
-            }
-            _ => {}
-        }
-        drop(operation);
-        state.snapshot()
+            "check" => service.check(true),
+            "download" => service.download(true, false),
+            "defer" => service.defer(),
+            "preferences" => match (auto_check, download_policy) {
+                (Some(enabled), Some(policy)) => service.preferences(enabled, policy),
+                _ => "UPDATE_POLICY".into(),
+            },
+            _ => "UPDATE_UNSUPPORTED".into(),
+        };
+        drop(access);
+        state.status(Some(&result)).to_string()
     })
     .await
     .map_err(|_| "UPDATE_STORAGE".into())
 }
 
-#[tauri::command]
-pub(crate) async fn install_update(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    state: State<'_, Arc<Updates>>,
-    version: String,
-    sha256: String,
-) -> Result<(), String> {
-    if window.label() != "main"
-        || !matches!(
-            target(&app.config().identifier),
-            "windows-x86_64-nsis" | "linux-x86_64-deb"
-        )
-    {
-        return Err("UPDATE_UNSUPPORTED".into());
-    }
-    if state.installing.swap(true, Ordering::AcqRel) {
-        return Err("UPDATE_BUSY".into());
-    }
-    let Some(_operation) = state.operation.enter() else {
-        state.installing.store(false, Ordering::Release);
-        return Err("UPDATE_BUSY".into());
-    };
-    let service = state.service.clone();
-    let core = app.state::<super::Backend>().core.clone();
-    #[cfg(not(target_os = "linux"))]
-    let reset_service = service.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let result: Value =
-            serde_json::from_str(&service.prepare_install()).map_err(|_| "UPDATE_STORAGE")?;
-        if result["ok"] != true {
-            return Err(result["error"]
-                .as_str()
-                .unwrap_or("UPDATE_INSTALL")
-                .to_string());
-        }
-        let prepared = &result["data"];
-        // An automatic check may have replaced the card the user actually confirmed.
-        if prepared["release"]["version"].as_str() != Some(version.as_str())
-            || prepared["release"]["sha256"].as_str() != Some(sha256.as_str())
-        {
-            #[cfg(target_os = "linux")]
-            linux::restore_ready(&service, prepared);
-            return Err("UPDATE_CHANGED".to_owned());
-        }
-        if core.pause_for_update().is_err() {
-            #[cfg(target_os = "linux")]
-            linux::restore_ready(&service, prepared);
-            return Err("UPDATE_SAVE".to_string());
-        }
-        let installed = install(&app, prepared);
-        if installed.is_err() {
-            core.resume_after_update();
-            #[cfg(target_os = "linux")]
-            linux::restore_ready(&service, prepared);
-        }
-        installed
-    })
-    .await
-    .unwrap_or_else(|_| Err("UPDATE_INSTALL".into()));
-    // Native restart/recovery keeps all work paused until the old process exits.
-    #[cfg(target_os = "linux")]
-    if result.is_ok() {
-        return Ok(());
-    }
-    #[cfg(not(target_os = "linux"))]
-    reset_service.installation_failed();
-    state.installing.store(false, Ordering::Release);
-    result
-}
-
 #[cfg(windows)]
-fn install(app: &tauri::AppHandle, prepared: &Value) -> Result<(), String> {
+fn install(app: &tauri::AppHandle, prepared: &Value, attempt: Uuid) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
     let r = &prepared["release"];
     check_installer_version(
@@ -337,7 +406,15 @@ fn install(app: &tauri::AppHandle, prepared: &Value) -> Result<(), String> {
                 .as_str()
                 .ok_or("UPDATE_SIGNATURE")?,
         )
-        .restart_after_install(true)
+        // Tauri otherwise forwards arbitrary original arguments, including
+        // a previous restart. Supply only our new token to the passive NSIS hook.
+        .restart_after_install(false)
+        .clear_installer_args()
+        .installer_args([
+            "/R".to_owned(),
+            "/ARGS".to_owned(),
+            format!("--memo-update={attempt}"),
+        ])
         .build()
         .map_err(|_| "UPDATE_INSTALL")?;
     let update = updater
@@ -347,6 +424,7 @@ fn install(app: &tauri::AppHandle, prepared: &Value) -> Result<(), String> {
         .ok_or("UPDATE_CHANGED")?;
     let bytes = std::fs::read(prepared["path"].as_str().ok_or("UPDATE_PACKAGE")?)
         .map_err(|_| "UPDATE_PACKAGE")?;
+    handoff::check_prepared(&app.state::<Arc<Updates>>().service, prepared)?;
     update.install(&bytes).map_err(|_| "UPDATE_INSTALL".into())
 }
 
@@ -406,7 +484,7 @@ fn check_installer_version(path: &str, expected: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 use linux::install;
 #[cfg(not(any(windows, target_os = "linux")))]
-fn install(_: &tauri::AppHandle, _: &Value) -> Result<(), String> {
+fn install(_: &tauri::AppHandle, _: &Value, _: Uuid) -> Result<(), String> {
     Err("UPDATE_UNSUPPORTED".into())
 }
 
@@ -473,11 +551,10 @@ mod operation_tests {
         };
         let id = djhx_memo_core::APPLICATION_ID.to_owned();
         djhx_memo_core::prepare_storage(paths.clone(), id.clone()).unwrap();
-        let updates = Updates {
-            service: UpdateService::new(paths, "windows-x86_64-nsis".into(), "0.1.8".into(), 0, id),
-            installing: AtomicBool::new(false),
-            operation: OperationGate::default(),
-        };
+        let updates = Updates::new(
+            UpdateService::new(paths, "windows-x86_64-nsis".into(), "0.1.8".into(), 0, id),
+            None,
+        );
         let guard = updates.operation.enter().unwrap();
         let read = || serde_json::from_str::<Value>(&updates.snapshot()).unwrap();
         assert_eq!(read()["operation_pending"], true);

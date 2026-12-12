@@ -1,7 +1,7 @@
 [package]
 license = "MIT"
 name = "djhx-memo-desktop"
-version = "0.3.4"
+version = "0.3.5"
 description = "本地优先的 Markdown 备忘录"
 authors = ["djhx-memo contributors"]
 edition = "2024"
@@ -32,6 +32,7 @@ uuid = { version = "=1.29.0", features = ["v4"] }
 gtk = "=0.18.2"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Networking_NetworkListManager", "Win32_System_Com", "Win32_System_SystemInformation"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]

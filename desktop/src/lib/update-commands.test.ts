@@ -3,7 +3,8 @@ import { get } from 'svelte/store';
 import {
   runUpdateCommand,
   installAfterSave,
-  runSourceChange,
+  runUpdateChange,
+  policyChangePending,
   sourceChangePending,
   updateCommandPending,
 } from './update-commands';
@@ -62,31 +63,28 @@ it('releases a failed command for retry without concealing its error', async () 
   expect(await runUpdateCommand(async () => 'retried')).toBe('retried');
 });
 
-it('source switching cancels first, survives remount and waits for the real transfer receipt', async () => {
-  let finish!: () => void;
-  const transfer = runUpdateCommand(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const events: string[] = [];
-  const change = runSourceChange(
-    async () => {
-      events.push('cancel');
-    },
-    async () => {
-      events.push('source');
-      return 'github';
-    },
-  );
-  await Promise.resolve();
-  expect(events).toEqual(['cancel']);
-  expect(get(sourceChangePending)).toBe(true);
-  expect(await runUpdateCommand(async () => 'overlap')).toBeUndefined();
-  finish();
-  await transfer;
-  expect(await change).toBe('github');
-  expect(events).toEqual(['cancel', 'source']);
-  expect(get(sourceChangePending)).toBe(false);
-});
+it.each(['source', 'preferences'] as const)(
+  'sends %s intent immediately, then waits for the real transfer receipt',
+  async (kind) => {
+    let finish!: () => void;
+    const transfer = runUpdateCommand(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const current = kind === 'source' ? sourceChangePending : policyChangePending;
+    const send = vi.fn().mockResolvedValue('confirmed');
+    const change = runUpdateChange(kind, send);
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledOnce();
+    expect(get(current)).toBe(true);
+    expect(await runUpdateCommand(async () => 'overlap')).toBeUndefined();
+    expect(await runUpdateChange('source', send)).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    finish();
+    await transfer;
+    expect(await change).toBe('confirmed');
+    expect(get(current)).toBe(false);
+  },
+);

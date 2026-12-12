@@ -165,11 +165,13 @@ fn source_switch_cannot_repair_corrupt_security_state_or_change_preparing_instal
         trust,
     );
     service.state.lock().unwrap().phase = "preparing";
-    service.set_download_source("github".into());
+    let reply: serde_json::Value =
+        serde_json::from_str(&service.set_download_source("github".into())).unwrap();
+    assert_eq!(reply["outcome"], "busy");
     let state = service.state.lock().unwrap();
     assert_eq!(state.phase, "preparing");
     assert_eq!(state.source, DownloadSource::Memo);
-    assert_eq!(state.source_error, Some("UPDATE_BUSY"));
+    assert_eq!(state.source_error, None);
     assert!(!root.join("transport-preferences.json").exists());
     assert!(!service.source_changing.load(Ordering::Acquire));
     drop(state);

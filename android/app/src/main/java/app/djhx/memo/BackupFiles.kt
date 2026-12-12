@@ -145,6 +145,11 @@ internal class BackupFiles(
     private fun perform(action: suspend () -> Unit) {
         busy = true
         activity.lifecycleScope.launch {
+            if (app.updates.installing || !app.updateExclusion.enterStorage()) {
+                busy = false
+                show(R.string.preferences_busy)
+                return@launch
+            }
             try {
                 action()
             } catch (_: IOException) {
@@ -162,6 +167,7 @@ internal class BackupFiles(
             } catch (_: uniffi.djhx_memo_core.CoreException) {
                 show(R.string.backup_failed)
             } finally {
+                app.updateExclusion.leaveStorage()
                 busy = export != null || restore != null
             }
         }
@@ -223,7 +229,12 @@ internal class BackupFiles(
                     } else {
                         val revision =
                             withContext(Dispatchers.IO) { nativeLocationsRevision(app.storagePaths, app.packageName) }
-                        if (confirmRestore(summary) && flush()) {
+                        val preferences = if (options.preferences) {
+                            withContext(Dispatchers.IO) { verified.preferencesDocument() }
+                        } else {
+                            null
+                        }
+                        if (confirmRestore(summary + activity.downloadWarning(preferences)) && flush()) {
                             val target = RestoreDestination(
                                 defaults = app.storagePaths,
                                 applicationId = app.packageName,
@@ -233,11 +244,6 @@ internal class BackupFiles(
                                 allowIncomplete = details.getString("completeness") == "incomplete",
                                 allowInsecureHttp = BuildConfig.DEBUG,
                             )
-                            val preferences = if (options.preferences) {
-                                withContext(Dispatchers.IO) { verified.preferencesDocument() }
-                            } else {
-                                null
-                            }
                             app.gateway.restoreBackup(verified, target, cancel)
                             show(R.string.backup_restored)
                             if (preferences != null) applyPreferences(preferences)
@@ -254,7 +260,7 @@ internal class BackupFiles(
         try {
             val display = withContext(Dispatchers.IO) { app.updates.importPreferences(bytes) }
             activity.presentation.applyImported(display)
-            app.updates.refresh()
+            app.updates.preferencesImported()
         } catch (_: uniffi.djhx_memo_core.CoreException) {
             show(R.string.backup_restored_preferences_pending)
         }

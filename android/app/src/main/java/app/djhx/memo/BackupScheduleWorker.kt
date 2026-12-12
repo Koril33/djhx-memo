@@ -162,7 +162,16 @@ internal class BackupScheduler(private val app: MemoApplication) {
         refreshWorker()
     }
 
-    suspend fun runDue() = native().use { schedule ->
+    suspend fun runDue() {
+        if (app.updates.installing || !app.updateExclusion.enterStorage()) throw ScheduledBackupBusy()
+        try {
+            executeDue()
+        } finally {
+            app.updateExclusion.leaveStorage()
+        }
+    }
+
+    private suspend fun executeDue() = native().use { schedule ->
         val pending = schedule.pendingOutput()?.let(::JSONObject)?.getJSONObject("output")?.getString("task_id")
         val job = if (pending == null) {
             JSONArray(schedule.due()).objects().firstOrNull()

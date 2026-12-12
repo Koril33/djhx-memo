@@ -1,9 +1,5 @@
-<script lang="ts">
-  import { onMount } from 'svelte';
-  import { native } from './lib/bridge';
-
-  export let language: string;
-
+<script module lang="ts">
+  import { writable } from 'svelte/store';
   interface Job {
     task_id: string;
     dataset_id: string;
@@ -21,8 +17,21 @@
     dataset_id: string;
     jobs: Job[];
   }
+
+  const working = writable(false);
+  const failure = writable('');
+  const status = writable<Status | undefined>(undefined);
+  let statusRequest = 0;
+</script>
+
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { native } from './lib/bridge';
+
+  export let language: string;
+
   const MiB = 1024 * 1024;
-  let status: Status | undefined;
+
   let editing = false;
   let selected: Job | null = null;
   let enabled = false;
@@ -31,8 +40,7 @@
   let intervalHours = 24;
   let retainSuccessful = 7;
   let capacityMiB: number | undefined;
-  let working = false;
-  let failure = '';
+
   $: zh = language === 'zh-CN';
 
   function start(job: Job | null): void {
@@ -46,7 +54,7 @@
       ? Number(BigInt(job.capacity_bytes) / BigInt(MiB))
       : undefined;
     editing = true;
-    failure = '';
+    $failure = '';
   }
 
   function stamp(value: string | null): string {
@@ -55,16 +63,19 @@
 
   async function refresh(): Promise<void> {
     try {
-      status = JSON.parse(await native<string>('backup_schedule_status')) as Status;
+      const ticket = ++statusRequest;
+      const snapshot = JSON.parse(await native<string>('backup_schedule_status')) as Status;
+      if (ticket === statusRequest) $status = snapshot;
     } catch (error) {
-      if (!status) failure = String(error);
+      if (!$status) $failure = String(error);
     }
   }
 
   async function save(): Promise<void> {
-    if (working) return;
-    working = true;
-    failure = '';
+    if ($working) return;
+    statusRequest++;
+    $working = true;
+    $failure = '';
     try {
       const saved = await native<boolean>('configure_backup_schedule', {
         options: {
@@ -82,15 +93,15 @@
         await refresh();
       }
     } catch (error) {
-      failure = String(error);
+      $failure = String(error);
     } finally {
-      working = false;
+      $working = false;
     }
   }
 
   async function remove(job: Job): Promise<void> {
     if (
-      working ||
+      $working ||
       !window.confirm(
         zh
           ? '停止这个备份计划？现有归档会保留。'
@@ -98,16 +109,17 @@
       )
     )
       return;
-    working = true;
-    failure = '';
+    statusRequest++;
+    $working = true;
+    $failure = '';
     try {
       await native('delete_backup_schedule', { taskId: job.task_id });
       editing = false;
       await refresh();
     } catch (error) {
-      failure = String(error);
+      $failure = String(error);
     } finally {
-      working = false;
+      $working = false;
     }
   }
 
@@ -131,27 +143,43 @@
   }
 
   onMount(() => {
-    void refresh();
+    if (!$working) void refresh();
     const timer = setInterval(() => {
-      if (!working && !editing) void refresh();
+      if (!$working && !editing) void refresh();
     }, 5_000);
     return () => clearInterval(timer);
   });
 </script>
 
-<section class="backup-schedule" aria-label={zh ? '定期备份' : 'Scheduled backups'}>
+<section
+  class="backup-schedule"
+  data-option="schedule"
+  tabindex="-1"
+  aria-busy={$working}
+  aria-label={zh ? '定期备份' : 'Scheduled backups'}
+>
   <h3>{zh ? '定期备份' : 'Scheduled backups'}</h3>
-  <p class="help-text">
-    {zh
-      ? '应用运行时检查是否到期。当前版本保留所有已验证归档。'
-      : 'The app checks the schedule while running. Verified archives are retained.'}
-  </p>
-  {#if failure}<p class="inline-error" role="alert">{errorMessage(failure)}</p>{/if}
-  {#each status?.jobs ?? [] as job (job.task_id)}
+  <div class="settings-row">
+    <div>
+      {zh ? '备份计划' : 'Backup schedule'}
+      <small
+        >{zh
+          ? '应用运行时检查是否到期。当前版本保留所有已验证归档。'
+          : 'The app checks the schedule while running. All verified archives are retained.'}</small
+      >
+    </div>
+    {#if !editing}
+      <button class="secondary-button" disabled={$working || !$status} on:click={() => start(null)}>
+        {zh ? '添加备份计划' : 'Add schedule'}
+      </button>
+    {/if}
+  </div>
+  {#if $failure}<p class="inline-error" role="alert">{errorMessage($failure)}</p>{/if}
+  {#each $status?.jobs ?? [] as job (job.task_id)}
     <div class="schedule-row">
       <strong>{job.target.path}</strong>
       <span>
-        {job.dataset_id !== status?.dataset_id
+        {job.dataset_id !== $status?.dataset_id
           ? zh
             ? '等待激活此数据集'
             : 'Waiting for this dataset'
@@ -167,12 +195,12 @@
       <span>{zh ? '下次到期' : 'Next due'} · {stamp(job.next_due_at)}</span>
       {#if job.last_error}<p class="inline-error">{errorMessage(job.last_error)}</p>{/if}
       <div class="schedule-actions">
-        {#if job.dataset_id === status?.dataset_id}
-          <button class="secondary-button" disabled={working} on:click={() => start(job)}>
+        {#if job.dataset_id === $status?.dataset_id}
+          <button class="secondary-button" disabled={$working} on:click={() => start(job)}>
             {zh ? '修改计划' : 'Edit schedule'}
           </button>
         {/if}
-        <button class="secondary-button" disabled={working} on:click={() => void remove(job)}>
+        <button class="secondary-button" disabled={$working} on:click={() => void remove(job)}>
           {zh ? '移除计划' : 'Remove schedule'}
         </button>
       </div>
@@ -210,7 +238,7 @@
         <input type="number" min="1" max="67108864" step="1" bind:value={capacityMiB} />
       </label>
       <div class="schedule-actions">
-        <button type="submit" class="primary-button" disabled={working}>
+        <button type="submit" class="primary-button" disabled={$working}>
           {changeDirectory
             ? zh
               ? '选择目录并保存'
@@ -222,17 +250,13 @@
         <button
           type="button"
           class="secondary-button"
-          disabled={working}
+          disabled={$working}
           on:click={() => (editing = false)}
         >
           {zh ? '取消编辑' : 'Cancel'}
         </button>
       </div>
     </form>
-  {:else}
-    <button class="secondary-button" disabled={working || !status} on:click={() => start(null)}>
-      {zh ? '添加备份计划' : 'Add schedule'}
-    </button>
   {/if}
 </section>
 
