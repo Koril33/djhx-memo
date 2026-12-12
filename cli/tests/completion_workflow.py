@@ -1,4 +1,5 @@
 """Load generated scripts in the native shells and check subcommand and option completion."""
+import codecs
 import os
 from pathlib import Path
 import subprocess
@@ -11,13 +12,27 @@ def check(exe, tmp):
     env = dict(os.environ, PATH=str(exe.parent) + os.pathsep + os.environ["PATH"])
     for shell in (["powershell"] if os.name == "nt" else ["bash", "fish", "zsh"]):
         script = tmp / {"powershell": "mxm.ps1", "zsh": "_mxm"}.get(shell, shell + ".inc")
-        script.write_bytes(subprocess.check_output([exe, "completions", shell]))
+        data = subprocess.check_output([exe, "completions", shell])
+        assert data.startswith(codecs.BOM_UTF8) == (shell == "powershell"), f"{shell} script encoding"
+        script.write_bytes(data)
         if shell == "powershell":
-            cmd = """. ./mxm.ps1
+            checks = """
 foreach ($pair in @(@('mxm update --ch','--check'), @('mxm backup re','restore'))) {
   if ((TabExpansion2 $pair[0] $pair[0].Length).CompletionMatches.CompletionText -notcontains $pair[1]) {exit 1}
-}"""
-            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd], cwd=tmp, env=env, check=True)
+}
+$json = (TabExpansion2 'mxm --js' 8).CompletionMatches | Where-Object CompletionText -eq '--json'
+if ($json.ToolTip -ne '以 JSON 输出业务结果') {exit 1}
+"""
+            for load in (". ./mxm.ps1", "mxm completions powershell | Out-String | Invoke-Expression"):
+                cmd = (
+                    "$ErrorActionPreference='Stop'\n"
+                    "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(1252)\n"
+                    + load + checks
+                )
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+                    cwd=tmp, env=env, check=True,
+                )
         elif shell == "bash":
             cmd = """source bash.inc
 check() { COMP_WORDS=(mxm "$1" "$2"); COMP_CWORD=2; _mxm mxm "$2" "$1"; [[ " ${COMPREPLY[*]} " == *" $3 "* ]]; }
