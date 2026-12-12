@@ -1,5 +1,7 @@
 # 设置、设备与保存反馈
 
+> 0.3.5 的[桌面设置改版](../proposals/0.3.5-desktop-settings.md)待实施、待验证。下文保留现行布局与交互。
+
 ## 桌面设置说明文本按需展开
 
 - 设置弹窗内全部常驻说明文本——编辑器、空间与账号、登录设备、数据与导出页中的 `lintHelp` / `accountHelp` / `devicesHelp` / `exportHelp` / `copySpaceHelp`——由常驻段落改为被说明控件旁的“ⓘ”图标触发，展开显示完整原文。

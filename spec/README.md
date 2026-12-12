@@ -25,3 +25,9 @@
 
 - [统一版本](release-versioning.md) · [正式发行与部署](automated-release-deployment.md)
 - [客户端更新](automatic-updates.md) · [Linux DEB 更新](linux-deb-updates.md) · [Android 安装诊断](android-install-compatibility.md) · [官网下载入口](website-home.md)
+
+## 0.3.5 待实施提案
+
+[自动下载与重启更新](proposals/0.3.5-automatic-updates.md) · [桌面设置改版](proposals/0.3.5-desktop-settings.md) · [开发与验收计划](../docs/client-0.3.5-development.md)
+
+两份提案尚未编码或验证。现行行为仍以上述主题为准，实施时将差异并回对应主题。

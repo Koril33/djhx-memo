@@ -1,5 +1,7 @@
 # Linux DEB 应用内更新契约
 
+> 0.3.5 的[安全重开提案](proposals/0.3.5-automatic-updates.md#安装与重开)待实施、待验证，现行正常路径仍提示手动重开。
+
 本页定义 Linux 系统授权、安装归属和中断恢复。签名目录及传输规则见[客户端更新](automatic-updates.md)。
 
 ## 1. 适用范围与用户操作
