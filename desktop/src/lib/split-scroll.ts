@@ -151,6 +151,12 @@ export function splitScroll(node: HTMLElement, initial: Options) {
   attach();
   return {
     update(next: Options) {
+      if (
+        options.enabled === next.enabled &&
+        options.view === next.view &&
+        options.version === next.version
+      )
+        return;
       if (!options.enabled || options.view !== next.view)
         activeLeader = node.querySelector('.preview-pane')?.contains(document.activeElement)
           ? 'preview'

@@ -4,9 +4,15 @@
 
 | 文档 | 定义内容 |
 |---|---|
+| [client-0.3.3.md](client-0.3.3.md) | 桌面草稿首次保存、Web 搜索与笔记位置恢复、mxm CLI 首发及发行验收 |
+| [client-0.3.2.md](client-0.3.2.md) | 0.3.2 发行范围：Linux DEB 应用内更新、桌面新建草稿进入编辑并聚焦、Linux 选区高亮 |
+| [client-0.3.0.md](client-0.3.0.md) | 0.3.0 发行范围：原生客户端存储、桌面任务对齐与勾选、Linux 光标绘制 |
+| [client-storage.md](client-storage.md) | 0.3.0 存储规范：site.djhx.memo、JSON profiles、三端分层目录、访问/迁移/备份恢复及 v1 前兼容边界 |
+| [client-storage-s0.md](client-storage-s0.md) / [client-storage-api.md](client-storage-api.md) | S0 契约：JSON Schema/样例、ZIP64/age、提交/恢复、资源上限与原生接口 |
 | [release-versioning.md](release-versioning.md) | 统一发行来源、递增、开发构建、tag 和版本检查 |
 | [automated-release-deployment.md](automated-release-deployment.md) | 自动发行、Go/Web受限部署、备份/租约/推广顺序；设施及隔离验证见[实施记录](../docs/release-automation-validation.md)，首次正式发行按实际结果验收 |
 | [client-0.2.14.md](client-0.2.14.md) | 首次同步、设备记录删除、桌面切换稳定性；0.2.14仅准备Release draft，实际制品见发行记录 |
+| [cli-client.md](cli-client.md) | **阶段 5 已编码，候选验收进行中**：mxm 首版范围、平台、数据隔离、写入与同步、归档及更新契约 |
 | [web-client.md](web-client.md) / [web-openapi.yaml](web-openapi.yaml) | Web 专项首版：同源账号登录、权威笔记读写、浏览器交互和验收 |
 | [client-0.2.13.md](client-0.2.13.md) | **已实现，验收/开放中**：Web 账号端加固（草稿会话隔离、回执持久化、分享确认绑定）与 server 0.1.10 导出/搜索/附件边界 |
 | [client-0.2.12.md](client-0.2.12.md) | **候选分支已实现，仍在三端验收**：Android 图文排版、剪贴板插图、带图分享与空间设置改版 |
@@ -26,7 +32,8 @@
 | [android-install-compatibility.md](android-install-compatibility.md) | Android0.1.9系统安装器兼容入口、失败分类与恢复；该补丁发布时Windows/Linux仍0.1.8，0.1.10已统一三端 |
 | [client-0.1.8.md](client-0.1.8.md) | 0.1.8操作语义、账号入口、状态与更新排版、官网直链 |
 | [client-0.1.6.md](client-0.1.6.md) | 0.1.6 本轮实现契约：多选、左滑、撤销、单个 Markdown 文件导入 |
-| [automatic-updates.md](automatic-updates.md) | 0.1.5 Windows/Android自动更新及0.1.7安装屏障修正、签名目录；Linux自动安装暂缓 |
+| [automatic-updates.md](automatic-updates.md) | Windows/Android 自动更新、安装屏障和签名目录 |
+| [linux-deb-updates.md](linux-deb-updates.md) | Linux DEB 应用内检查、下载校验、系统授权与回退 |
 | [permanent-deletion.md](permanent-deletion.md) | 0.1.4 单条彻底删除、协议 2、Windows 托盘与桌面列表折叠 |
 | [product-v1.md](product-v1.md) | 三端范围、编辑、账号、本机导入、托盘和产品验收 |
 | [sync-protocol.md](sync-protocol.md) | 版本校验、冲突、重试、分页、恢复代次和客户端状态机 |
@@ -46,7 +53,7 @@ v0.1 规划中关于冲突策略、Web 范围、共享前端的旧表述已由�
 ## 尚未启用的提案
 
 - [账号笔记分享](share.md)：只读链接、服务端授权生命周期、三端管理及验收契约，默认关闭，待独立评审和试点。
-- 自动更新规范中的 Linux AppImage/DEB 安装适配、跨协议/schema 更新和信任根桥接尚未实现；0.2.2仅增加Linux最新DEB浏览器入口，不启用自动检查/下载/安装。
+- Linux 0.3.1 及更早 DEB 使用浏览器和系统手动安装。0.3.2 候选遵循[应用内更新契约](linux-deb-updates.md)，AppImage、跨协议/schema 更新和信任根桥接继续暂缓。
 
 0.1.6 的行为扩展以 [下一版本规范](client-0.1.6.md) 为准，已在0.1.6实现，实际检查见发布记录。独立 Web 的后续范围见 [Web 首版契约](web-client.md)。
 

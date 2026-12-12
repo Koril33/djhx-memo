@@ -180,7 +180,7 @@ class ImageClipboardTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 lateinit var model: MemoModel
                 scenario.onActivity { model = ViewModelProvider(it)[MemoModel::class.java] }
-                await { model.state.optJSONObject("profile")?.optString("id") == "local" && !model.busy }
+                await { model.state.optJSONObject("profile")?.optString("kind") == "local" && !model.busy }
                 scenario.onActivity { model.newNote() }
                 await { model.editorOpen && !model.busy }
                 lateinit var input: EditText

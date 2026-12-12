@@ -400,6 +400,39 @@ class StateMachine(unittest.TestCase):
     def req(self, op, state, **extra):
         return {"op": op, "release": state["release"], "manifest_sha256": state["manifest_sha256"], "source_run": "123", "expected_phase": state["phase"], **extra}
 
+    def test_catalog_requires_every_asset_for_its_frozen_release(self):
+        self.ctrl.c["validator"] = "/test/validator"
+        stable = self.root / "updates/stable"
+        stable.mkdir(parents=True)
+        for version, needs_deb in [("0.3.1", False), ("0.3.2", True), ("0.10.0", True)]:
+            targets = dict.fromkeys(["windows-x86_64-nsis", "android-universal-apk"],
+                                    {"version": version, "commit": "a" * 40})
+            if needs_deb:
+                targets["linux-x86_64-deb"] = targets["windows-x86_64-nsis"]
+            state = {"sequence": 28, "manifest": {"version": version, "commit": "a" * 40}}
+            def write_catalog(withdrawn=()):
+                payload = canonical({"sequence": "28", "targets": targets, "withdrawn": withdrawn})
+                for name in ("current.json", "catalog-28.json"):
+                    atomic_json(stable / name, {"payload_base64": base64.b64encode(payload).decode()})
+            write_catalog()
+            with self.subTest(version=version), patch.object(self.ctrl, "tree", return_value=self.root), patch("deploy.controller.run") as validate:
+                self.ctrl.validate_catalog(state)
+                args = validate.call_args.args[0]
+                self.assertEqual(args.count("--asset"), len(targets))
+                if needs_deb:
+                    self.assertIn(self.root / "assets" / f"djhx-memo-{version}-linux-amd64.deb", args)
+                    write_catalog([f"{target}@0.2.15" for target in targets])
+                    self.ctrl.validate_catalog(state)
+                    for target in targets:
+                        with self.subTest(withdrawn=target):
+                            write_catalog([f"{target}@{version}"])
+                            with self.assertRaisesRegex(DeployError, "CATALOG_TARGET_WITHDRAWN"):
+                                self.ctrl.validate_catalog(state)
+                    del targets["linux-x86_64-deb"]
+                    write_catalog()
+                    with self.assertRaisesRegex(DeployError, "CATALOG_TARGET_MISMATCH"):
+                        self.ctrl.validate_catalog(state)
+
     def test_reservation_idempotent_and_renew_burns_sequence(self):
         first = self.reserve()
         self.assertEqual(first["sequence"], 26)

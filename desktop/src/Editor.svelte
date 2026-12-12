@@ -3,6 +3,7 @@
   import type { CodeHighlights } from './lib/code-highlights';
   import { onMount } from 'svelte';
   import { DocumentStates } from './lib/document-states';
+  import { drawnSelection } from './lib/drawn-selection';
   import { generatedImageBlob, readClipboardBlob } from './lib/webkitPaste';
   import { LintController, type LintState } from './lib/lint-controller';
   import { ruleDescriptions } from './lib/markdown-lint';
@@ -45,8 +46,18 @@
   export let language: Language = 'en';
   export let value = '';
   export let documentId = '';
+  export let createdFromDraft: string | undefined = undefined;
   export let documentGeneration = '';
   export let cacheable = true;
+  export let initialPosition:
+    | {
+        top: number;
+        selection: EditorState['selection'];
+        scroll?: ReturnType<EditorView['scrollSnapshot']>;
+      }
+    | undefined = undefined;
+  export let drawEditorSelection = false;
+  export let taskBefore: string | undefined = undefined;
   const documentStates = new DocumentStates();
   export let highlights: CodeHighlights | undefined = undefined;
   export let composing = false;
@@ -148,6 +159,7 @@
       lineHeight: '1.70',
     },
     '.cm-content': { padding: '32px 24px 96px', caretColor: 'var(--green)' },
+    '.cm-cursor': { borderLeftColor: 'var(--green)' },
     '.cm-line': { padding: '0 6px' },
     '.cm-activeLine': { backgroundColor: 'var(--editor-active)' },
     '.cm-selectionBackground': { backgroundColor: 'var(--editor-selection) !important' },
@@ -330,11 +342,15 @@
     return new FindPanel(view, t);
   }
 
-  function createDocument(text: string) {
+  function createDocument(text: string, selection?: EditorState['selection']) {
     return EditorState.create({
       doc: text,
+      selection,
       extensions: [
         history(),
+        // WebKitGTK can leave a native caret rectangle after a note changes
+        // while the editor is blurred. Keep the real selection for input.
+        drawEditorSelection ? drawnSelection : [],
         highlightActiveLine(),
         lineNumbers(),
         markdown(),
@@ -410,8 +426,43 @@
   onMount(() => {
     const editor = new EditorView({
       parent: host,
-      state: createDocument(value),
+      state: createDocument(value, initialPosition?.selection),
+      scrollTo: initialPosition?.scroll,
     });
+    // Seed the scroller before the first layout. CodeMirror then refines its
+    // estimated line heights using the saved document anchor.
+    const initialScroll = initialPosition?.scroll;
+    const initialState = editor.state;
+    let restoreFrame = 0;
+    const restoreListeners = new AbortController();
+    const restoreAnchor = () => {
+      cancelAnimationFrame(restoreFrame);
+      restoreFrame = requestAnimationFrame(() => {
+        if (
+          initialScroll &&
+          editor.state.doc === initialState.doc &&
+          editor.state.selection.eq(initialState.selection)
+        )
+          editor.dispatch({ effects: initialScroll });
+      });
+    };
+    if (initialScroll && initialPosition) {
+      editor.scrollDOM.scrollTop = initialPosition.top;
+      restoreAnchor();
+      // WebKit can scroll the contenteditable to the top on its first keyboard
+      // focus. Preserve the restored viewport until the user navigates it.
+      const options = { signal: restoreListeners.signal, once: true };
+      editor.contentDOM.addEventListener('focus', restoreAnchor, options);
+      for (const type of ['wheel', 'pointerdown', 'touchstart'])
+        editor.scrollDOM.addEventListener(
+          type,
+          () => {
+            restoreListeners.abort();
+            cancelAnimationFrame(restoreFrame);
+          },
+          { ...options, passive: true },
+        );
+    }
     // Some WebKitGTK versions expose a blank paste followed by insertFromPaste.
     // Allow exactly that event pair in the same task, before CodeMirror's empty-paste fallback.
     let emptyPaste = false;
@@ -487,6 +538,8 @@
       },
     });
     return () => {
+      restoreListeners.abort();
+      cancelAnimationFrame(restoreFrame);
       lintController.cancel();
       onView?.(undefined);
       onLintApi?.(undefined);
@@ -508,6 +561,7 @@
       view.scrollDOM.scrollTop,
       view.scrollDOM.scrollLeft,
       view.scrollSnapshot(),
+      createdFromDraft,
     );
     if (saved !== undefined && !view.compositionStarted) {
       const installed = saved?.state ?? createDocument(normalized);
@@ -530,9 +584,20 @@
   $: normalizedValue = value.replace(/\r\n?/g, '\n');
   $: if (view && view.state.doc.toString() !== normalizedValue) {
     // CodeMirror owns composition. A state/event refresh must not interrupt the IME.
-    if (!view.composing) {
+    if (!view.compositionStarted && !composing) {
+      const current = view.state.doc.toString();
+      let from = 0;
+      let to = current.length;
+      let end = normalizedValue.length;
+      // A confirmed task write has one changed ASCII marker. Apply only that
+      // replacement so the active document's cursor and viewport stay put.
+      if (taskBefore?.replace(/\r\n?/g, '\n') === current && current.length === end) {
+        while (from < end && current[from] === normalizedValue[from]) from++;
+        while (to > from && current[to - 1] === normalizedValue[to - 1]) to--;
+        end = to;
+      }
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: normalizedValue },
+        changes: { from, to, insert: normalizedValue.slice(from, end) },
         annotations: Transaction.remote.of(true),
       });
     }

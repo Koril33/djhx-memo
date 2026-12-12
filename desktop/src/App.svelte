@@ -11,18 +11,29 @@
   import Help from './Help.svelte';
   import ShareDialog from './ShareDialog.svelte';
   import ImageStorage from './ImageStorage.svelte';
+  import StorageBackup from './StorageBackup.svelte';
+  import ScheduledBackup from './ScheduledBackup.svelte';
+  import StorageOverview from './StorageOverview.svelte';
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
-  import { call, native, errorText, coreErrorText, decodeCore } from './lib/bridge';
-  import { attachmentViewport, type ImageNode } from './lib/attachment-preview';
+  import { installAfterSave } from './lib/update-commands';
+  import { call, native, errorText, coreErrorText, decodeCore, InvokeError } from './lib/bridge';
+  import type { ImageNode } from './lib/attachment-preview';
+  import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
   import { NoteNavigation } from './lib/note-navigation';
+  import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './lib/draft-focus';
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
   import { locateHeadings, type Heading } from './lib/headings';
   import type { CodeHighlights } from './lib/code-highlights';
   import { isLargeNote } from './lib/note-size';
-  import { PreviewState, taskSnapshotMatches } from './lib/preview-state';
+  import {
+    PreviewState,
+    taskSnapshotMatches,
+    toggledTask,
+    type PreviewSnapshot,
+  } from './lib/preview-state';
   import {
     createTranslator,
     LocalizedError,
@@ -33,8 +44,6 @@
   import {
     DEFAULT_SERVER_URL,
     defaultPreferences,
-    loadPreferences,
-    savePreferences,
     resolveLanguage,
     resolveTheme,
     formatTime,
@@ -52,20 +61,20 @@
     ShareTarget,
   } from './lib/types';
 
-  let preferences: Preferences = (() => {
-    try {
-      return loadPreferences(localStorage);
-    } catch {
-      return { ...defaultPreferences };
-    }
-  })();
-  let listVisible = (() => {
-    try {
-      return localStorage.getItem('djhx-memo.note-list.v1') !== 'hidden';
-    } catch {
-      return true;
-    }
-  })();
+  type NativePresentation = {
+    language: Preferences['language'];
+    theme: Preferences['theme'];
+    time_zone: Preferences['timeZone'];
+    markdown_lint_enabled: boolean;
+    split_scroll_sync: boolean;
+    editor_mode: Preferences['editorMode'];
+    outline_visible: boolean;
+    note_list_visible: boolean;
+  };
+  let preferences: Preferences = { ...defaultPreferences };
+  let listVisible = true;
+  let presentationWrites = Promise.resolve();
+  let preferenceTransfer = false;
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
   let shareTarget: ShareTarget | null = null;
   $: if (
@@ -90,11 +99,7 @@
   function setListVisible(visible: boolean): void {
     listVisible = visible;
     closeMenus();
-    try {
-      localStorage.setItem('djhx-memo.note-list.v1', visible ? 'visible' : 'hidden');
-    } catch {
-      /* Presentation stays usable without storage. */
-    }
+    persistPresentation();
   }
   async function confirmPurge(): Promise<void> {
     const target = purgeConfirmation;
@@ -151,10 +156,70 @@
   function updatePreferences(): void {
     preferences = { ...preferences };
     if (preferences.theme === 'system') void refreshSystemAppearance();
+    persistPresentation();
+  }
+  function persistPresentation(): void {
+    const display: NativePresentation = {
+      language: preferences.language,
+      theme: preferences.theme,
+      time_zone: preferences.timeZone,
+      markdown_lint_enabled: preferences.markdownLintEnabled,
+      split_scroll_sync: preferences.splitScrollSync,
+      editor_mode: preferences.editorMode,
+      outline_visible: preferences.outlineVisible,
+      note_list_visible: listVisible,
+    };
+    presentationWrites = presentationWrites
+      .then(() => native<void>('write_presentation', { display }))
+      .catch(() => {
+        failure = new LocalizedError('preferencesFailed');
+      });
+  }
+  async function readNativePresentation(): Promise<void> {
     try {
-      savePreferences(localStorage, preferences);
+      applyNativePresentation(await native<NativePresentation>('read_presentation'));
     } catch {
       failure = new LocalizedError('preferencesFailed');
+    }
+  }
+  function applyNativePresentation(display: NativePresentation): void {
+    preferences = {
+      language: display.language,
+      theme: display.theme,
+      timeZone: display.time_zone,
+      markdownLintEnabled: display.markdown_lint_enabled,
+      splitScrollSync: display.split_scroll_sync,
+      editorMode: display.editor_mode,
+      outlineVisible: display.outline_visible,
+    };
+    listVisible = display.note_list_visible;
+    mode = preferences.editorMode;
+  }
+  async function transferPreferences(importing: boolean): Promise<void> {
+    if (preferenceTransfer) return;
+    preferenceTransfer = true;
+    try {
+      await presentationWrites;
+      if (importing) {
+        const display = await native<NativePresentation | null>('import_preferences');
+        if (display) {
+          applyNativePresentation(display);
+          notify('preferencesImported');
+        }
+      } else if (await native<boolean>('export_preferences')) {
+        notify('preferencesExported');
+      }
+    } catch (error) {
+      const messages: Record<string, MessageKey> = {
+        STORAGE_FORMAT_INVALID: 'preferencesInvalid',
+        STORAGE_VERSION_UNSUPPORTED: 'preferencesInvalid',
+        STORAGE_LIMIT_EXCEEDED: 'preferencesTooLarge',
+        STORAGE_TARGET_EXISTS: 'preferencesTargetExists',
+        STORAGE_BUSY: 'preferencesBusy',
+      };
+      failure = new LocalizedError(messages[String(error)] ?? 'preferencesFailed');
+    } finally {
+      preferenceTransfer = false;
     }
   }
 
@@ -414,6 +479,7 @@
   function setEditorMode(next: 'source' | 'preview' | 'split', persist: boolean): void {
     mode = next;
     if (persist) {
+      draftFocus.cancel();
       preferences.editorMode = next;
       updatePreferences();
     }
@@ -492,6 +558,39 @@
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
   let polling = false;
+  let scheduledBackupTimer: ReturnType<typeof setInterval> | undefined;
+  let checkingScheduledBackup = false;
+
+  async function checkScheduledBackup(): Promise<void> {
+    if (
+      checkingScheduledBackup ||
+      busy ||
+      lifecyclePending ||
+      transitioning ||
+      noteNavigating ||
+      editor.composing
+    )
+      return;
+    checkingScheduledBackup = true;
+    try {
+      if (!(await native<boolean>('scheduled_backup_ready'))) return;
+      await editor.flush();
+      if (
+        editor.unsaved ||
+        editor.composing ||
+        busy ||
+        lifecyclePending ||
+        transitioning ||
+        noteNavigating
+      )
+        return;
+      await native('run_next_backup_schedule');
+    } catch {
+      // The settings card reports the worker's individual attempt.
+    } finally {
+      checkingScheduledBackup = false;
+    }
+  }
   let unlisteners: UnlistenFn[] = [];
   let editorFocused = false;
   let modalDepth = 0;
@@ -514,7 +613,7 @@
 
   type ImageInsertResult = { note: Note; may_shift_color: boolean };
   type ImageReceipt = { committed: boolean; note?: Note | null; may_shift_color?: boolean };
-  let imageFrame: { key: string; nodes: ImageNode[] } | null = null;
+  let imageFrame: { key: string; nodes: ImageNode[]; carriedFrom?: string } | null = null;
   let imageFrameKey = '';
   let imageSerial = 0;
   let imageInFlight = false;
@@ -524,10 +623,12 @@
     profileId: string | undefined,
     noteId: string | undefined,
     generation: string | undefined,
+    carryFrom: string | undefined,
   ) {
     if (imageFrameKey === key) return;
     imageFrameKey = key;
-    imageFrame = null;
+    const carried = carryFrom && imageFrame?.key === carryFrom ? imageFrame.nodes : null;
+    imageFrame = carried ? { key, nodes: carried, carriedFrom: carryFrom } : null;
     const clearing = ++imageSerial;
     // Invalidate the resource namespace even if the next preparation fails.
     await native('prepare_local_images', { serial: clearing, requestJson: null }).catch(() => {});
@@ -547,9 +648,11 @@
           expected_generation: generation,
         }),
       });
-      if (key === imageFrameKey) imageFrame = { key, nodes };
+      if (key === imageFrameKey)
+        imageFrame = { key, nodes, carriedFrom: carried ? carryFrom : undefined };
     } catch {
-      // Stale, missing, or unavailable resources leave the safe placeholders.
+      // Stale grants must not survive a failed refresh.
+      if (key === imageFrameKey) imageFrame = null;
     }
   }
 
@@ -568,10 +671,40 @@
     editor.content.includes('![')
       ? `${previewSnapshot.version}:${state.profile.id}:${editor.note.generation}:${state.attachments?.revision ?? '0'}`
       : '';
-  $: void updateImageFrame(imageKey, state?.profile.id, editor.note?.id, editor.note?.generation);
+  $: preserveImageFrame =
+    activeTaskLayout?.attachmentRevision === state?.attachments?.revision
+      ? activeTaskLayout?.imageKey
+      : undefined;
+  $: void updateImageFrame(
+    imageKey,
+    state?.profile.id,
+    editor.note?.id,
+    editor.note?.generation,
+    preserveImageFrame,
+  );
   $: outline = locateHeadings(previewSnapshot.source);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
+  let taskLayout: {
+    profileId: string;
+    documentKey: number;
+    noteId: string;
+    generation: string;
+    source: string;
+    before: string;
+    scrollVersion: string;
+    attachmentRevision: string | undefined;
+    imageKey: string;
+  } | null = null;
+  $: activeTaskLayout =
+    taskLayout?.documentKey === documentKey &&
+    taskLayout.profileId === state?.profile.id &&
+    taskLayout.noteId === editor.note?.id &&
+    taskLayout.generation === editor.note?.generation &&
+    taskLayout.source === editor.content
+      ? taskLayout
+      : null;
+  $: scrollVersion = activeTaskLayout?.scrollVersion ?? previewSnapshot.version;
   let highlighted: { source: string; result: CodeHighlights } | undefined;
   $: highlightSource = previewSnapshot.source.replace(/\r\n?/g, '\n');
   $: scheduleHighlight(highlightSource);
@@ -588,7 +721,9 @@
           previewSnapshot.version,
           language,
           codeHighlights,
-          imageFrame?.key === imageKey ? imageFrame.nodes : [],
+          imageFrame && (imageFrame.key === imageKey || imageFrame.key === preserveImageFrame)
+            ? imageFrame.nodes
+            : [],
         );
 
   function scheduleHighlight(source: string): void {
@@ -730,6 +865,7 @@
 
   async function run(work: () => Promise<void>): Promise<void> {
     if (busy || lifecyclePending) return;
+    draftFocus.cancel();
     noteNavigation.cancel();
     busy = true;
     failure = null;
@@ -877,20 +1013,98 @@
   async function selectNote(note: Note): Promise<void> {
     if (busy || lifecyclePending || transitioning || activeMismatch || !state || imageInFlight)
       return;
+    draftFocus.cancel();
     if (editor.note?.id === note.id && !noteNavigating) return;
     await noteNavigation.open({ profile: state.profile.id, id: note.id, document: documentKey });
   }
-  async function newNote(): Promise<void> {
-    if (state?.sync.bootstrap) return;
-    clearListActions();
-    if (state?.profile.read_only) throw new LocalizedError('recoveryReadOnlyError');
-    await editor.open(null);
-    enterDraft();
-    documentKey++;
-    trash = false;
-    query = '';
-    await refreshNotes();
-    notice = null;
+  const editorWindowForeground = () =>
+    document.visibilityState === 'visible' && document.hasFocus();
+  const draftFocus = new DraftFocus(editorWindowForeground);
+  let draftFocusOrigin: Element | null = null;
+  function canCreateDraft(): boolean {
+    return (
+      !!state &&
+      !booting &&
+      !state.sync.bootstrap &&
+      !state.profile.read_only &&
+      !activeMismatch &&
+      !transitioning &&
+      !busy &&
+      !lifecyclePending &&
+      !editor.inputLocked &&
+      !imageInFlight &&
+      !editorDisposed &&
+      modalDepth === 0 &&
+      !globalSearchOpen &&
+      !shareTarget
+    );
+  }
+  async function activateTrayDraft(activation: number, current: () => boolean): Promise<boolean> {
+    // Restoring WebView2 and moving focus in the same turn detaches its IME candidate window.
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    if (!current()) return false;
+    const active = await native<boolean>('activate_draft_window', { activation }).catch(
+      () => false,
+    );
+    if (active) draftFocus.activated(activation);
+    return active;
+  }
+  async function newNote(activation?: number): Promise<void> {
+    if (!canCreateDraft()) return;
+    noteNavigation.cancel();
+    const request = draftFocus.begin(activation);
+    draftFocusOrigin = document.activeElement;
+    const original = documentKey;
+    const profile = state!.profile.id;
+    const sameSpace = () => canCreateDraft() && state?.profile.id === profile;
+    const current = () => request.current() && sameSpace() && documentKey === original;
+    if (activation !== undefined) {
+      if (runtime?.linux) {
+        const expires = performance.now() + trayRestoreTimeoutMs;
+        const ownsWindow = () => performance.now() < expires && current();
+        const active = activateTrayDraft(activation, ownsWindow);
+        if (!(await waitForTrayPaint(active, ownsWindow, editorWindowForeground))) {
+          if (request.current()) draftFocus.cancel();
+          return;
+        }
+      } else {
+        // Windows may already have mounted the draft when native activation arrives.
+        void activateTrayDraft(activation, () => request.current() && sameSpace());
+      }
+    }
+    try {
+      if (!(await editor.open(null, current))) return;
+      clearListActions();
+      enterDraft();
+      const draft = ++documentKey;
+      setEditorMode('source', false);
+      trash = false;
+      query = '';
+      notice = null;
+      failure = null;
+      // A slow list read must never block the first keystroke.
+      void refreshNotes().catch((error) => {
+        if (state?.profile.id === profile && documentKey === draft) failure = error;
+      });
+      await tick();
+      request.rendered(() => {
+        if (
+          sameSpace() &&
+          documentKey === draft &&
+          !editor.note &&
+          !editor.content &&
+          mode === 'source' &&
+          sourceView &&
+          !sourceView.state.readOnly
+        )
+          sourceView.focus();
+      });
+    } catch (error) {
+      if (request.current()) {
+        draftFocus.cancel();
+        failure = error;
+      }
+    }
   }
   async function changeSection(deleted: boolean): Promise<void> {
     setListVisible(true);
@@ -1128,8 +1342,44 @@
     await refreshState(true);
     notify(deleted ? 'movedToTrash' : 'restored');
   }
+  const pendingTasks = new Map<string, { snapshot: PreviewSnapshot; inputRevision: number }>();
+  let editorDisposed = false;
+
+  function taskContext() {
+    return {
+      source: editor.content,
+      profileId: state?.profile.id ?? '',
+      documentKey,
+      noteId: editor.note?.id ?? null,
+    };
+  }
+
+  function taskBlocked(): boolean {
+    return (
+      !state ||
+      busy ||
+      readOnly ||
+      lifecyclePending ||
+      noteNavigating ||
+      transitioning ||
+      activeMismatch ||
+      editorDisposed ||
+      !canWriteTaskNote()
+    );
+  }
+
+  function canWriteTaskNote(): boolean {
+    return (
+      !state?.profile.read_only &&
+      !editor.note?.deleted &&
+      editor.note?.purge_state !== 'purged' &&
+      editor.note?.purge_state !== 'pending'
+    );
+  }
+
   async function handlePreview(event: MouseEvent): Promise<void> {
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
     const link = target.closest<HTMLAnchorElement>('a[href]');
     if (link) {
       event.preventDefault();
@@ -1139,35 +1389,114 @@
       return;
     }
     const task = target.closest<HTMLButtonElement>('button[data-task-line]');
-    if (!task || readOnly) return;
+    if (!task || taskBlocked()) return;
     event.preventDefault();
+    if (editor.composing || sourceView?.compositionStarted) {
+      notify('finishComposition');
+      return;
+    }
     const line = Number(task.dataset.taskLine);
+    const checked = task.getAttribute('aria-checked');
+    if (checked !== 'true' && checked !== 'false') return;
     const snapshot = previewSnapshot;
-    const buttonVersion = task.dataset.previewVersion;
-    await run(async () => {
-      await editor.flush();
-      if (!editor.note) return;
-      if (
-        !taskSnapshotMatches(snapshot, buttonVersion, {
-          source: editor.content,
-          profileId: state!.profile.id,
-          documentKey,
-          noteId: editor.note.id,
-        })
-      ) {
-        notify('previewChanged');
-        return;
-      }
-      const result = await call<Note>({
-        action: 'toggle_task',
-        profile_id: state!.profile.id,
-        id: editor.note.id,
-        expected_generation: editor.note.generation,
-        line,
+    if (!taskSnapshotMatches(snapshot, task.dataset.previewVersion, taskContext())) {
+      notify('previewChanged');
+      return;
+    }
+    const key = `${snapshot.documentKey}:${line}`;
+    if (pendingTasks.has(key)) return;
+    const job = { snapshot, inputRevision: editor.inputRevision };
+    pendingTasks.set(key, job);
+    task.setAttribute('aria-busy', 'true');
+    task.setAttribute('aria-disabled', 'true');
+    const ownsDocument = () =>
+      !editorDisposed &&
+      documentKey === snapshot.documentKey &&
+      state?.profile.id === snapshot.profileId;
+    const matches = () =>
+      ownsDocument() &&
+      job.inputRevision === editor.inputRevision &&
+      !editor.composing &&
+      !sourceView?.compositionStarted &&
+      taskSnapshotMatches(job.snapshot, job.snapshot.version, taskContext());
+    try {
+      await editor.runPreviewTask(async (flushEdits) => {
+        if (taskBlocked()) return;
+        if (!matches()) throw new LocalizedError('previewChanged');
+        await flushEdits();
+        if (taskBlocked()) return;
+        const saved = editor.note;
+        const before = taskContext();
+        const expected = toggledTask(before.source, line, checked === 'true');
+        if (!matches() || !saved || saved.content !== before.source || expected === null)
+          throw new LocalizedError('previewChanged');
+
+        const result = await call<Note>({
+          action: 'toggle_task',
+          profile_id: before.profileId,
+          id: saved.id,
+          expected_generation: saved.generation,
+          line,
+        });
+        if (!ownsDocument() || !canWriteTaskNote() || activeMismatch) return;
+        if (
+          job.inputRevision !== editor.inputRevision ||
+          editor.composing ||
+          sourceView?.compositionStarted
+        )
+          return;
+        if (result.id !== saved.id || result.content !== expected || result.deleted)
+          throw new LocalizedError('previewChanged');
+        // A poll may have adopted this exact receipt first. Never replace
+        // newer content, even if the last input arrived via another device.
+        if (editor.note?.generation === saved.generation && matches()) {
+          // An ASCII task marker has the same size in both states and is
+          // outside fenced code. Reuse the measured layout and existing syntax
+          // spans while the normal background decorations catch up.
+          taskLayout = {
+            profileId: before.profileId,
+            documentKey,
+            noteId: result.id,
+            generation: result.generation,
+            source: result.content,
+            before: before.source,
+            scrollVersion,
+            attachmentRevision: state?.attachments?.revision,
+            imageKey,
+          };
+          if (highlighted?.source === before.source.replace(/\r\n?/g, '\n'))
+            highlighted = { ...highlighted, source: result.content.replace(/\r\n?/g, '\n') };
+          editor.acceptRemote(result);
+        } else if (
+          editor.note?.id !== result.id ||
+          editor.note.generation !== result.generation ||
+          editor.content !== result.content
+        ) {
+          throw new LocalizedError('previewChanged');
+        }
+
+        // A different task clicked while this write was in flight may use the
+        // new generation only when this verified marker is the sole change.
+        for (const queued of pendingTasks.values()) {
+          if (
+            queued !== job &&
+            queued.inputRevision === job.inputRevision &&
+            taskSnapshotMatches(queued.snapshot, queued.snapshot.version, before)
+          ) {
+            queued.snapshot = { ...queued.snapshot, source: result.content, noteId: result.id };
+          }
+        }
       });
-      editor.acceptRemote(result);
-      await refreshState(true);
-    });
+      if (ownsDocument() && !busy && !lifecyclePending && !noteNavigating && !transitioning)
+        await refreshNotes();
+    } catch (error) {
+      if (ownsDocument() && !busy && !lifecyclePending && !noteNavigating && !transitioning)
+        failure = error;
+    } finally {
+      pendingTasks.delete(key);
+      task.removeAttribute('aria-busy');
+      task.removeAttribute('aria-disabled');
+    }
   }
   async function exportNotes(): Promise<void> {
     await editor.flush();
@@ -1403,16 +1732,19 @@
     revoking = null;
     revokeError = null;
   }
-  async function installUpdate(): Promise<void> {
+  async function installUpdate(version: string, sha256: string): Promise<void> {
     if (busy || lifecyclePending) throw new Error('UPDATE_BUSY');
     busy = true;
     noteNavigation.cancel();
     lifecyclePending = true;
+    let exiting = false;
     try {
-      await editor.finishLifecycle(() => native('install_update'));
+      await installAfterSave(editor, () => native('install_update', { version, sha256 }));
+      // The Linux native dialog now owns the final restart or repair decision.
+      exiting = !!runtime?.linux;
     } finally {
-      busy = false;
-      lifecyclePending = false;
+      busy = exiting;
+      lifecyclePending = exiting;
     }
   }
   async function forgetDevice(device: Device): Promise<void> {
@@ -1477,6 +1809,7 @@
     }, 120);
   }
   function foreground(): void {
+    draftFocus.deliver();
     if (lifecyclePending) return;
     void call({
       action: 'foreground',
@@ -1502,6 +1835,7 @@
     };
   }
   function modal(node: HTMLElement, close: () => void) {
+    draftFocus.cancel();
     modalDepth++;
     const previous = document.activeElement as HTMLElement | null;
     const focusable = () =>
@@ -1596,10 +1930,19 @@
     )
       return;
     reanchoring = true;
+    const key = documentKey;
     view.contentDOM.blur();
     setTimeout(() => {
-      view.focus();
+      if (
+        sourceView === view &&
+        documentKey === key &&
+        modalDepth === 0 &&
+        document.hasFocus() &&
+        document.activeElement === document.body
+      )
+        view.focus();
       reanchoring = false;
+      editorFocused = sourceView?.hasFocus ?? false;
     }, 50);
   }
   function jumpToHeading(heading: Heading): void {
@@ -1741,6 +2084,7 @@
         unlisteners.push(
           await listen<{ id: number }>('memo-lifecycle', async (event) => {
             if (lifecyclePending) return;
+            draftFocus.cancel();
             noteNavigation.cancel();
             lifecyclePending = true;
             try {
@@ -1756,8 +2100,8 @@
           }),
         );
         unlisteners.push(
-          await listen('memo-new', () => {
-            void run(newNote);
+          await listen<number>('memo-new', ({ payload }) => {
+            void newNote(payload);
           }),
         );
         unlisteners.push(
@@ -1768,13 +2112,17 @@
         await native('frontend_ready');
         runtime = await native<RuntimeInfo>('runtime_info');
         await refreshState(true);
+        await readNativePresentation();
         foreground();
+        void checkScheduledBackup();
+        scheduledBackupTimer = setInterval(() => void checkScheduledBackup(), 60_000);
         poll = setInterval(() => {
           if (polling || busy || lifecyclePending) return;
           polling = true;
           void refreshState()
             .catch((error) => {
-              failure = error;
+              if (!(error instanceof InvokeError && error.detail.code === 'UPDATE_BUSY'))
+                failure = error;
             })
             .finally(() => {
               polling = false;
@@ -1790,10 +2138,13 @@
     return cleanup;
   });
   onDestroy(() => {
+    draftFocus.cancel();
+    editorDisposed = true;
     noteNavigation.cancel();
     ++highlightRequest;
     clearTimeout(highlightTimer);
     clearInterval(poll);
+    clearInterval(scheduledBackupTimer);
     clearTimeout(searchTimer);
     unlisteners.forEach((stop) => stop());
     editor.dispose();
@@ -1802,6 +2153,7 @@
 
 <svelte:window
   on:pointerdown={(event) => {
+    draftFocus.cancel();
     helpPointerOrigin = event.target instanceof Element && !!event.target.closest('[data-help]');
     closeMenus(event.target instanceof Node ? event.target : undefined);
   }}
@@ -1827,15 +2179,21 @@
       event.target instanceof HTMLElement &&
       event.target !== document.body &&
       event.target !== document.documentElement
-    )
+    ) {
+      if (event.target !== draftFocusOrigin) draftFocus.cancel();
       closeMenus(event.target);
+    }
   }}
-  on:blur={blur}
+  on:blur={() => {
+    draftFocus.cancel();
+    blur();
+  }}
   on:focus={foreground}
   on:online={() => {
     void call({ action: 'sync' }).catch(() => {});
   }}
   on:keydown={(event) => {
+    if (event.key === 'Tab' || event.key === 'Escape') draftFocus.cancel();
     // Guard 1: an inner handler (editor keymap, find panel, modal) already consumed the key.
     if (event.defaultPrevented) return;
     // Guard 2: never intercept during IME composition.
@@ -1845,8 +2203,9 @@
     if (event.ctrlKey && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === 'n') {
+        if (editor.composing || sourceView?.compositionStarted) return;
         event.preventDefault();
-        if (!modalOpen) void run(newNote);
+        if (!modalOpen && !event.repeat) void newNote();
         return;
       }
       if (key === 's') {
@@ -1885,8 +2244,10 @@
 />
 <svelte:document
   on:visibilitychange={() => {
-    if (document.visibilityState === 'hidden') blur();
-    else foreground();
+    if (document.visibilityState === 'hidden') {
+      draftFocus.cancel();
+      blur();
+    } else foreground();
   }}
 />
 
@@ -1897,7 +2258,7 @@
       aria-label={t('newNote')}
       title={t('newNote') + ' · Ctrl N'}
       disabled={busy || booting || !!state?.profile.read_only || activeMismatch || !!bootstrapInfo}
-      on:click={() => run(newNote)}><Icon name="plus" size={24} /></button
+      on:click={() => newNote()}><Icon name="plus" size={24} /></button
     >
     <div class="rail-group">
       <button
@@ -2396,7 +2757,7 @@
                 : busy || lifecyclePending
                   ? t('processing')
                   : t('newNote')}
-              on:click={() => run(newNote)}
+              on:click={() => newNote()}
             >
               <Icon name="plus" size={20} /><span class="welcome-action-label">{t('newNote')}</span
               ><kbd>Ctrl+N</kbd>
@@ -2449,7 +2810,7 @@
           use:splitScroll={{
             enabled: effectiveMode === 'split' && preferences.splitScrollSync,
             view: sourceView,
-            version: previewSnapshot.version,
+            version: scrollVersion,
           }}
         >
           <div
@@ -2458,8 +2819,11 @@
             aria-hidden={effectiveMode === 'preview'}
           >
             {#key state?.profile.id}<Editor
-                documentId={`${state?.profile.id}:${editor.note?.id ?? 'draft'}`}
+                documentId={editor.documentId}
+                createdFromDraft={editor.note ? editor.draftDocumentId : undefined}
                 documentGeneration={editor.note?.generation ?? 'draft'}
+                drawEditorSelection={!!runtime?.linux}
+                taskBefore={activeTaskLayout?.before}
                 cacheable={!!editor.note &&
                   !editor.note.deleted &&
                   editor.note.purge_state !== 'purged'}
@@ -2499,18 +2863,25 @@
             class:concealed={effectiveMode === 'source'}
             aria-hidden={effectiveMode === 'source'}
           >
-            <article
-              class="markdown"
-              use:previewEvents
-              use:attachmentViewport={preview}
-              role="document"
-              aria-label={t('safePreview')}
-            >
-              {#if editor.content}{@html preview}{:else}<div class="preview-empty">
-                  <Icon name="file-text" size={24} />
-                  <h2>{t('emptyNoteTitle')}</h2>
-                </div>{/if}
-            </article>
+            {#if editor.content}
+              <article
+                class="markdown"
+                use:previewEvents
+                use:previewContent={{
+                  markup: preview,
+                  documentKey,
+                  imageKey,
+                  carriedFrom: imageFrame?.carriedFrom,
+                }}
+                role="document"
+                aria-label={t('safePreview')}
+              ></article>
+            {:else}
+              <div class="markdown preview-empty" role="document" aria-label={t('safePreview')}>
+                <Icon name="file-text" size={24} />
+                <h2>{t('emptyNoteTitle')}</h2>
+              </div>
+            {/if}
           </div>
         </div>
       </div>{/if}
@@ -2959,27 +3330,52 @@
           >
         {:else if settingsTab === 'appearance'}
           <label class="field"
-            >{t('language')}<select bind:value={preferences.language} on:change={updatePreferences}>
+            >{t('language')}<select
+              disabled={preferenceTransfer}
+              bind:value={preferences.language}
+              on:change={updatePreferences}
+            >
               <option value="system">{t('followSystem')}</option><option value="zh-CN"
                 >简体中文</option
               ><option value="en">English</option>
             </select></label
           >
           <label class="field"
-            >{t('appearance')}<select bind:value={preferences.theme} on:change={updatePreferences}>
+            >{t('appearance')}<select
+              disabled={preferenceTransfer}
+              bind:value={preferences.theme}
+              on:change={updatePreferences}
+            >
               <option value="system">{t('followSystem')}</option><option value="light"
                 >{t('light')}</option
               ><option value="dark">{t('dark')}</option>
             </select></label
           >
           <label class="field"
-            >{t('timeZone')}<select bind:value={preferences.timeZone} on:change={updatePreferences}>
+            >{t('timeZone')}<select
+              disabled={preferenceTransfer}
+              bind:value={preferences.timeZone}
+              on:change={updatePreferences}
+            >
               <option value="Asia/Shanghai">{t('shanghai')}</option><option value="UTC"
                 >{t('utc')}</option
               ><option value="system">{t('followSystem')}</option>
             </select></label
           >
+          <button
+            class="secondary-button"
+            disabled={busy || preferenceTransfer}
+            on:click={() => run(() => transferPreferences(true))}>{t('importPreferences')}</button
+          >
+          <button
+            class="secondary-button"
+            disabled={busy || preferenceTransfer}
+            on:click={() => run(() => transferPreferences(false))}>{t('exportPreferences')}</button
+          >
         {:else}
+          <StorageOverview {language} flush={() => editor.flush()} />
+          <StorageBackup {language} flush={() => editor.flush()} />
+          <ScheduledBackup {language} />
           <Help id="export-help" heading={t('exportSpace')} label={t('helpTitle')}
             >{t('exportHelp')}</Help
           >
@@ -2999,7 +3395,7 @@
           {#if state?.profile.kind === 'account'}<label class="field"
               >{t('sourceSpace')}<select bind:value={importSource}
                 >{#each state.profiles.filter((p) => p.kind === 'local' || p.kind === 'recovery') as profile (profile.id)}<option
-                    value={profile.id}
+                    value={profile.kind === 'local' ? 'local' : profile.id}
                     >{profileLabel(profile, t, language, preferences.timeZone)}</option
                   >{/each}</select
               ></label

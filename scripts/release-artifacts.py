@@ -67,6 +67,46 @@ def package_web(directory, output, expected):
     print(path)
 
 
+def check_deb_members(archive):
+    required = {
+        "usr/bin/djhx-memo": True,
+        "usr/libexec/djhx-memo/install-deb": True,
+        "usr/libexec/djhx-memo/check-apt-plan": True,
+        "usr/share/polkit-1/actions/site.djhx.memo.install-deb.policy": False,
+    }
+    directories = {str(parent) for name in required for parent in PurePosixPath(name).parents}
+    seen = set()
+    for entry in archive:
+        path = PurePosixPath(entry.name)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("unsafe DEB member path")
+        name = str(path)
+        if name not in required and name not in directories:
+            continue
+        if name in seen:
+            raise ValueError(f"duplicate DEB component: {name}")
+        seen.add(name)
+        directory = name in directories
+        if ((directory and not entry.isdir()) or (not directory and not entry.isfile())
+                or entry.uid != 0 or entry.gid != 0 or entry.mode & 0o7022
+                or not entry.mode & 0o004
+                or ((directory or required[name]) and entry.mode & 0o111 != 0o111)):
+            raise ValueError(f"unsafe DEB component: {name}")
+    if required.keys() - seen:
+        raise ValueError("incomplete DEB updater components")
+
+
+def verify_deb_components(path):
+    with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", str(path)], stdout=subprocess.PIPE) as proc:
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                check_deb_members(archive)
+        finally:
+            proc.stdout.close()
+        if proc.wait():
+            raise ValueError("invalid DEB updater archive")
+
+
 def verify(kind, path, expected, build_tools=None, binary=None):
     version, commit = expected["version"], expected["commit"]
     suffix = {"web": "web.tar.gz", "server": "linux-amd64.tar.gz",
@@ -102,8 +142,10 @@ def verify(kind, path, expected, build_tools=None, binary=None):
             if binary is None or run(str(binary.resolve()), "version") != f"djhx-memo-server {version} ({commit})":
                 raise ValueError("server executable version mismatch")
     elif kind == "linux":
-        if run("dpkg-deb", "--field", str(path), "Version") != version:
-            raise ValueError("DEB embedded version mismatch")
+        for field, value in [("Package", "djhx-memo"), ("Version", version), ("Architecture", "amd64")]:
+            if run("dpkg-deb", "--field", str(path), field) != value:
+                raise ValueError(f"DEB embedded {field} mismatch")
+        verify_deb_components(path)
     elif kind == "windows":
         # Path is data in an environment variable, never PowerShell source.
         code = ("$v=(Get-Item -LiteralPath $env:DJHX_RELEASE_ARTIFACT_PATH).VersionInfo; "
@@ -127,7 +169,7 @@ def verify(kind, path, expected, build_tools=None, binary=None):
             raise ValueError("Android verification requires --build-tools")
         text = run(str(build_tools / "aapt"), "dump", "badging", str(path))
         match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", text, re.MULTILINE)
-        if not match or match.groups() != ("app.djhx.memo", str(expected["android_version_code"]), version):
+        if not match or match.groups() != ("site.djhx.memo", str(expected["android_version_code"]), version):
             raise ValueError("APK application ID/versionName/versionCode mismatch")
         run(str(build_tools / "apksigner"), "verify", str(path))
     print(f"PASS {kind}: {path.name}")

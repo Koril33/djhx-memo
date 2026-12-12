@@ -5,6 +5,8 @@
 - 范围：桌面安装渠道、Android 安装、共享发行验证、手工发布。
 - 依据：[调研](../research/rust-gui-auto-update-survey.md)、[设计](../automatic-update-design.md)、[产品提案](../../spec/automatic-updates.md)。
 
+Linux DEB 安装适配见 [ADR-0033](0033-linux-deb-in-app-updates.md)。
+
 ## 背景与选择
 
 现有桌面是 Tauri 2，Android 为 Kotlin/Compose + Rust core。Windows 使用 currentUser NSIS；Linux 仅有 DEB；公开包托管在 GitHub（当时无 CI/Runner；构建自动化现由 [ADR-0017](0017-github-actions-ci.md) 采用 GitHub Actions）。单一自研跨平台替换器会重复实现安装权限和签名处理，且无法让 Android/DEB 获得通用静默安装权限。

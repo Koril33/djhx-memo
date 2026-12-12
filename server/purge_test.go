@@ -320,7 +320,7 @@ func TestPermanentDeletionAndroidHTTP(t *testing.T) {
 	}
 	// Android Emulator maps 10.0.2.2 to this host's loopback. Only synthetic test accounts are used.
 	url := strings.Replace(ts.URL, "127.0.0.1", "10.0.2.2", 1)
-	cmd := exec.Command("adb", "-s", serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", "app.djhx.memo.PermanentDeletionTest#accountPermanentDeletionConvergesThroughRealHTTP", "-e", "serverUrl", url, "-e", "inviteCode", invite, "app.djhx.memo.validation014.test/androidx.test.runner.AndroidJUnitRunner")
+	cmd := exec.Command("adb", "-s", serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", "app.djhx.memo.PermanentDeletionTest#accountPermanentDeletionConvergesThroughRealHTTP", "-e", "serverUrl", url, "-e", "inviteCode", invite, "site.djhx.memo.validation014.test/androidx.test.runner.AndroidJUnitRunner")
 	output, e := cmd.CombinedOutput()
 	if e != nil || !strings.Contains(string(output), "OK (1 test)") {
 		t.Fatalf("Android/Go integration failed: %v\n%s", e, output)

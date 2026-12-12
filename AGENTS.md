@@ -3,13 +3,13 @@
 ## 阅读顺序与事实来源
 
 - 阅读 [README](README.md)、[项目计划](djhx-memo-project-plan.md)、[spec 索引](spec/README.md)、[统一发行版本](spec/release-versioning.md) 及工作目录中的 `AGENTS.md`。
-- `spec/` 是产品与实现行为的唯一事实来源。改行为先改规范，规范与实现同批提交；不得把计划、占位或历史状态当作已实现能力。
+- `spec/` 是产品与实现行为的唯一事实来源。改行为先改规范，实施时规范与实现同批提交；维护者明确要求的纯文档设计阶段可先提交待实施规范，但必须标明目标、未编码及未验证，不得把计划、占位或历史状态当作已实现能力。
 - 源码发行版本只读 [config/release.json](config/release.json)。公开、部署、签名包及设备验收分别查 [发行记录](docs/releases/)。源码版本、Release draft 和 CI 成功都不等于已经公开、部署或真实覆盖升级通过。
 - 本文件不维护滚动版本摘要或逐版变更记录。既有发行事实、版本例外及独立评审保留在对应 spec、[发行记录](docs/releases/) 和 [评审记录](docs/reviews/) 中。
 
 ## 版本管理
 
-- Windows、Linux、Android、Web、core 和 Go 服务端共用发行版本；Android `versionCode` 独立严格递增。官网、开发工具、第三方依赖不跟随统一编号。
+- Windows、Linux、Android、Web、mxm CLI、core 和 Go 服务端共用发行版本；Android `versionCode` 独立严格递增。官网、开发工具、第三方依赖不跟随统一编号。
 - 准备新发行使用 `python scripts/manage-version.py set VERSION --android-code CODE`；该命令管理唯一来源及明确列出的副本，不创建 tag、不构建、不发布。禁止独立手改组件版本、锁文件中的项目自身版本、OpenAPI `info.version` 或生成的服务端开发版本。
 - 交付前运行 `python scripts/manage-version.py check`；版本递增及 tag 检查按[发行规范](spec/release-versioning.md)和[发行流程](docs/client-release.md)。用户明确要求暂缓运行时，只完成编写并标明未验证，不擅自演练 CI。
 - 通信协议、API 路径、本机和服务端数据库 schema 分别演进。不得为统一软件版本重编号迁移、改变签名身份、更新信任根或重置防回放序号。
@@ -40,14 +40,14 @@
 - 不在 UI 层实现同步或冲突规则，不用 `dirty` 布尔值代替可靠待发送操作。
 - 不在日志或错误中输出正文、密码、邀请码或 token；凭据不得入仓库。
 - 不修改已发布迁移，只追加版本化迁移并验证升级路径。不通过删除、弱化测试或宽泛屏蔽告警/密钥规则获得绿色结果；修改既有测试须有对应 spec 变化。
-- 保持应用安装身份、Android 原证书及更新信任根；Linux 浏览器 DEB 入口不代表自动检查、下载或安装能力。
+- v1 前兼容性及应用身份按[客户端存储规范](spec/client-storage.md)执行：维护者已允许重建身份、目录和格式，不以旧包兼容阻碍设计；实际用户数据必须先保全，不自动清库。普通品牌调整不隐式改身份；签名密钥、更新信任根和防回放状态不得借重设计清除。Linux 浏览器 DEB 入口不代表自动检查、下载或安装能力。
 
 ## 交付与产品边界
 
 - 行为变化有对应规范、文档和有效测试；公共接口注释说明行为、边界和错误，平台/并发修正解释原因，不堆砌逐行翻译。
-- core、server 按同一组声明式场景分别验证职责并运行联调。Windows、Linux、Android 均属于 v1，不以单端或公网下载替代真实覆盖升级和完整设备/性能矩阵。
+- core、server 按同一组声明式场景分别验证职责并运行联调。Windows、Linux、Android 均属于 v1，不以单端或公网下载替代该发行声明的实际安装/数据恢复验收和完整设备/性能矩阵；不要求兼容旧 ID 的专项不能据此宣称覆盖升级通过。
 - 连续七天试用已由维护者确认完成，逐日明细未入库，不替代三端矩阵；实际验收仍见[验证清单](docs/validation.md)。
-- Web 遵循[Web 首版契约](spec/web-client.md)并纳入统一发行；CLI 后续独立立项。Apple、系统全局快捷键和系统分享继续暂缓。
+- Web 和 mxm 分别遵循 [Web 契约](spec/web-client.md)和 [CLI 契约](spec/cli-client.md)。Apple、系统全局快捷键和系统分享继续暂缓。
 - 公共工具链入口是[开发环境](docs/dev-setup.md)，历史本机记录不是前提；AI 另读[AI 开发指南](docs/ai-development.md)。
 
 ## 安全与公开贡献

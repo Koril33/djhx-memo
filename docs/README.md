@@ -4,6 +4,18 @@
 
 ## 入口
 
+- [0.3.3 发行范围](../spec/client-0.3.3.md)、[整合候选验证](releases/0.3.3-validation.md)和 [mxm 使用说明](../cli/README.md)。
+- [0.3.4 候选验证](releases/0.3.4-validation.md)记录 Windows PowerShell 5.1 补全脚本的编码修复。
+
+- 0.3.2：[三项发行契约](../spec/client-0.3.2.md) · [实施顺序与验收矩阵](client-0.3.2-development.md) · [范围评审](reviews/client-0.3.2-scope-review.md) · [实施交叉评审](reviews/client-0.3.2-implementation.md) · [发行与候选验证](releases/0.3.2-validation.md)。
+
+- 0.3.0 开发：[发行范围与编辑器契约](../spec/client-0.3.0.md)、[开发与验收计划](client-0.3.0-development.md)。
+
+- 存储专项：[存储规范](../spec/client-storage.md)、[分阶段实施计划](client-storage-implementation.md)、[ADR-0030](adr/0030-client-storage.md)、[设计交叉评审与修订复核](reviews/client-storage-0.3.0-review.md)。
+- S0 契约与评审：[格式/预算](../spec/client-storage-s0.md)、[原生接口](../spec/client-storage-api.md)、[独立复核](reviews/client-storage-s0-review.md)。
+- S1 应用身份与默认目录：[实现评审与验证](reviews/client-storage-s1-review.md)。
+- S2 数据集、设备状态与偏好文件：[实现评审与验证](reviews/client-storage-s2-review.md)。
+
 - 使用：[quick-start](quick-start.md)　安装、离线使用与接入自有服务器。
 - 0.2.9 候选：[首次云同步修复与发布验证](releases/0.2.9-validation.md)。
 - 客户端界面整理：[client-0.2.8-development](client-0.2.8-development.md)　讨论依据、改动前截图及[验证记录](releases/0.2.8-validation.md)。
@@ -15,6 +27,7 @@
 - 版本治理验证：[脚本、CI 与构建记录](release-versioning-validation.md)。
 - 自动生产发行：[操作入口](production-release.md)、[完整契约](../spec/automated-release-deployment.md)与[前期可行性验证](release-automation-feasibility.md)。
 - 自动化实施：[脚本、GitHub、服务器隔离与安装记录](release-automation-validation.md)。
+- Linux DEB 应用内更新：[产品契约](../spec/linux-deb-updates.md) · [方案对比与实施计划](linux-deb-updates-implementation.md)。
 - CI/CD：[ci-cd-plan](ci-cd-plan.md)　GitHub Actions（决策见 [ADR-0017](adr/0017-github-actions-ci.md)）。
 - 品牌：[brand-guidelines](brand-guidelines.md)　母版与尺寸；[brand-change-workflow](brand-change-workflow.md)　变更流程。
 - 合规：[licensing](licensing.md)　[安全政策](../SECURITY.md)　[开源准备](open-source-readiness.md)　[AI 开发指南](ai-development.md)。
@@ -34,8 +47,9 @@
 - 首次同步性能：[0.2.13 调查与修复前建议](research/first-sync-0.2.13.md)（生产允许名单只读核对、历史回放/快照的 Windows 与 Android 隔离实测）。
 - 三项问题审核/实施：[0.2.13 统一交接入口](research/client-0.2.13-fix-handoff.md)（首次同步、已吊销设备记录删除、桌面笔记切换闪动，含原型证据与未验收边界）。
 - Markdown 图片附件与笔记分享：[附件规范](../spec/attachments.md)、[分享规范](../spec/share.md)、[0.2.10 合并候选验证](releases/0.2.10-validation.md)、[本机图片阶段验证](image-attachments-native-validation.md)及[配对离线运维](image-attachments-offline-operations.md)。
+- 0.2.15 编辑器调查：[TODO 对齐/勾选闪动](research/todo-preview-0.2.15.md)、[Linux 光标残影](research/linux-caret-0.2.15.md)、[草稿首次保存光标归零](research/draft-first-save-caret-0.2.15.md)、[桌面新建草稿的显示模式](research/new-note-source-mode-0.2.15.md)。新建草稿显示模式已列入[0.3.2 发行范围](../spec/client-0.3.2.md)。
 - 搜索与快捷键：[search-design](search-design.md) / [shortcuts-design](shortcuts-design.md)。
 - Web 专项：[可行性评估](research/web-client-feasibility.md)、[Web 首版契约](../spec/web-client.md)、[开发与验证计划](web-client-development.md)。
 - 独立 Web 客户端：[可行性评估](research/web-client-feasibility.md)、[开发计划](web-client-development.md)、[验证记录](web-client-validation.md)。
 - 自动更新：[automatic-update-design](automatic-update-design.md)、[update-publishing](update-publishing.md) 与 [调研](research/rust-gui-auto-update-survey.md)。
-- CLI 调研草案：[cli-design](research/cli-design.md) 与 [跨平台编译调研](research/cli-cross-platform-survey.md)（尚未实现，非 spec 契约）。
+- CLI 专项（已实现本机笔记、账号同步、图片、分享、备份恢复、补全与独立包更新）：[本地命令与示例](../cli/README.md)、[首版规范](../spec/cli-client.md)、[分阶段开发与验收矩阵](cli-development-plan.md)、[前期设计记录](cli-client-design.md)。

@@ -9,13 +9,13 @@
 <!-- UPDATE: 每次发版前依据当前发行物，复核支持平台、简介、平台徽章和下载表格。 -->
 
 先记下来，再同步。<br/>
-本地优先的 Markdown 备忘录，支持 Windows、Linux 和 Android。
+Windows、Linux 和 Android 上的本地优先 Markdown 备忘录，另提供在线 Web 端和 `mxm` 命令行客户端。
 
 [English](README.md) | 简体中文
 
 [![Release](https://img.shields.io/github/v/release/Koril33/djhx-memo?label=release)](https://github.com/Koril33/djhx-memo/releases/latest)
 [![License](https://img.shields.io/github/license/Koril33/djhx-memo)](LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android-blue)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android%20%7C%20Web-blue)
 
 [官网](https://memo.djhx.site/) · [下载](https://github.com/Koril33/djhx-memo/releases/latest)
 
@@ -23,7 +23,7 @@
 
 ## 这是什么？
 
-阳墨随记是一款围绕一个理念设计的 Markdown 备忘录：笔记首先属于你自己的设备。打开应用就能开始写，不需要账号或网络连接。想在多台设备上使用同一账号空间里的笔记时，连接同步服务器即可在 Windows、Linux 和 Android 之间同步。
+阳墨随记是一款围绕一个理念设计的 Markdown 备忘录：笔记首先属于你自己的设备。打开原生客户端就能开始写，不需要账号或网络连接。想在多台设备上使用同一账号空间里的笔记时，连接同步服务器即可在 Windows、Linux 和 Android 之间同步。
 
 ## 特点
 
@@ -42,10 +42,11 @@
 ```mermaid
 flowchart LR
     P["Android<br/>本地笔记"] <-->|同步| S[("服务器<br/>账号空间权威状态")]
+    W["Web<br/>账号笔记"] <-->|在线读写| S
     D["Windows / Linux<br/>本地笔记"] <-->|同步| S
 ```
 
-每台设备都直接读写本地数据，因此离线时也能使用笔记。联网后，设备与服务器交换变更；服务器将账号空间的变更提供给其他设备，并保存权威状态。
+各原生客户端都直接读写本地数据，因此离线时也能使用笔记。联网后，设备与服务器交换变更；服务器将账号空间的变更提供给其他设备，并保存权威状态。
 
 ### 本机空间与账号空间
 
@@ -90,10 +91,11 @@ sequenceDiagram
 | Windows (x64) | 安装程序（`.exe`） |
 | Linux (amd64) | Debian 包（`.deb`） |
 | Android | APK |
+| 命令行（Windows x64 / Linux x86_64） | 内含启动器的独立 ZIP / tar.gz 归档 |
 
-<!-- UPDATE: 每次发版前复查客户端平台范围；若 macOS、iOS 或 Web 客户端开放，更新本句。 -->
+<!-- UPDATE: 发版前复查客户端平台和 Web 入口。 -->
 
-目前没有 macOS、iOS 或 Web 客户端。
+登录 [Web 客户端](https://memo.djhx.site/app/) 即可在线编辑账号笔记。自建实例可启用自己的 `/app/` 入口。目前没有 macOS 或 iOS 原生客户端。
 
 ## 云同步与自建服务器
 

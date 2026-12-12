@@ -43,6 +43,8 @@ export interface Note extends NoteMetadata {
 
 export interface NoteSummary extends NoteMetadata {
   title: string;
+  title_segments: { text: string; hit: boolean }[];
+  hit_count: number;
   snippet: string;
   segments: { text: string; hit: boolean }[];
 }

@@ -47,11 +47,10 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
     )?.objects().orEmpty().any { it.optString("kind") == "account" }
     val needsAuth = isAccount && model.state.optJSONObject("sync")?.optString("state") == "auth_required"
     val local = profile?.optString("kind") == "local"
-    val imageUsage = if (tab == "spaces" && profileId != null && (
-            local || isAccount && !needsAuth &&
-                model.state.optJSONObject("attachments")?.optBoolean("insert") == true
-            )
-    ) {
+    val accountCanInsertImages = isAccount && !needsAuth &&
+        model.state.optJSONObject("attachments")?.optBoolean("insert") == true
+    val canShowImageUsage = local || accountCanInsertImages
+    val imageUsage = if (tab == "spaces" && profileId != null && canShowImageUsage) {
         rememberImageUsagePanel(model, profileId, local)
     } else {
         null
@@ -344,6 +343,31 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                             }
                         }
                         "data" -> {
+                            item {
+                                LocalBackupFiles.current?.let {
+                                    BackupControls(
+                                        it,
+                                        !model.busy && model.bootstrap == null
+                                    )
+                                }
+                            }
+                            item {
+                                LocalBackupSchedule.current?.let { scheduler ->
+                                    TextButton(onClick = scheduler::show, enabled = !model.busy) {
+                                        Text(stringResource(R.string.backup_schedule_title))
+                                    }
+                                }
+                                LocalStorageInventory.current?.let { inventory ->
+                                    TextButton(onClick = inventory, enabled = !model.busy) {
+                                        Text(stringResource(R.string.storage_overview))
+                                    }
+                                }
+                                LocalStorageInspection.current?.let { inspect ->
+                                    TextButton(onClick = inspect, enabled = !model.busy) {
+                                        Text(stringResource(R.string.storage_inspection))
+                                    }
+                                }
+                            }
                             item {
                                 SectionTitle(R.string.export_short)
                                 TextButton(onClick = onExport, enabled = !model.busy && model.bootstrap == null) {
@@ -700,17 +724,20 @@ private fun DeviceEntryRow(
 private fun PresentationSettings() {
     val store = LocalPresentation.current
     val prefs = store.preferences
+    val files = LocalPreferenceFiles.current
     PreferenceMenu(
         R.drawable.ic_ui_globe,
         R.string.language,
         prefs.language,
-        listOf("system" to R.string.follow_system, "zh-CN" to R.string.language_zh, "en" to R.string.language_en)
+        listOf("system" to R.string.follow_system, "zh-CN" to R.string.language_zh, "en" to R.string.language_en),
+        enabled = files?.busy != true,
     ) { store.update(prefs.copy(language = it)) }
     PreferenceMenu(
         if (LocalDarkAppearance.current) R.drawable.ic_ui_moon else R.drawable.ic_ui_sun,
         R.string.appearance,
         prefs.theme,
-        listOf("system" to R.string.follow_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark)
+        listOf("system" to R.string.follow_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark),
+        enabled = files?.busy != true,
     ) { store.update(prefs.copy(theme = it)) }
     PreferenceMenu(
         R.drawable.ic_ui_globe,
@@ -720,8 +747,17 @@ private fun PresentationSettings() {
             "Asia/Shanghai" to R.string.zone_shanghai,
             "UTC" to R.string.zone_utc,
             "system" to R.string.follow_system
-        )
+        ),
+        enabled = files?.busy != true,
     ) { store.update(prefs.copy(timeZone = it)) }
+    if (files != null) {
+        TextButton(onClick = files::pickImport, enabled = !files.busy) {
+            Text(stringResource(R.string.preferences_import))
+        }
+        TextButton(onClick = files::pickExport, enabled = !files.busy) {
+            Text(stringResource(R.string.preferences_export))
+        }
+    }
 }
 
 @Composable
@@ -730,6 +766,7 @@ private fun PreferenceMenu(
     label: Int,
     selected: String,
     options: List<Pair<String, Int>>,
+    enabled: Boolean,
     onSelect: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -738,7 +775,7 @@ private fun PreferenceMenu(
     val selectedLabel = options.first { it.first == selected }.second
     Box {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable {
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(enabled = enabled) {
                 expanded = true
             },
             verticalAlignment = Alignment.CenterVertically,

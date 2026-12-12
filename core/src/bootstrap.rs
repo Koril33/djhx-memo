@@ -291,7 +291,7 @@ fn capability(status: &Value) -> Result<bool> {
 
 impl Engine {
     pub(crate) fn control_bootstrap(&self, profile: &Profile, cancel: bool) -> Result<Value> {
-        let mut db = db::open(&self.path(profile))?;
+        let mut db = self.open_db(profile)?;
         let registry = lock(&self.registry)?;
         if registry.selected != profile.id {
             return Err(AppError::new("PROFILE_CHANGED", "当前空间已变化"));
@@ -732,13 +732,17 @@ mod tests {
         let profile = Profile {
             id: id(),
             kind: "account".into(),
+            server_url: Some("https://example.invalid".into()),
+            username: Some("fixture".into()),
+            user_id: Some(id()),
+            device_id: Some(id()),
             read_only: false,
             ..Profile::local()
         };
         {
             let mut registry = engine.registry.lock().unwrap();
             registry.selected = profile.id.clone();
-            registry.profiles.push(profile.clone());
+            engine.dataset.add_fixture(&mut registry, profile.clone());
         }
         let token = "only used as an in-memory test marker";
         engine

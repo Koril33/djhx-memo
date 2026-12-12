@@ -6,7 +6,7 @@ use std::path::Path;
 
 pub(crate) mod backfill;
 
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_local.sql"),
     include_str!("../migrations/0002_search.sql"),
     include_str!("../migrations/0003_permanent_deletion.sql"),
@@ -14,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_bootstrap.sql"),
     include_str!("../migrations/0006_attachments.sql"),
     include_str!("../migrations/0007_attachment_transfers.sql"),
+    include_str!("../migrations/0008_storage_identity.sql"),
 ];
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -21,7 +22,32 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
 }
 
 pub(crate) fn open_at_version(path: &Path, target: usize) -> Result<Connection> {
-    let mut db = Connection::open(path)?;
+    configure(Connection::open(path)?, path, target)
+}
+
+pub(crate) fn open_existing(
+    path: &Path,
+    readonly: bool,
+    verify: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    let mode = if readonly {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let db = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    verify(&db)?;
+    if readonly {
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        return Ok(db);
+    }
+    configure(db, path, MIGRATIONS.len())
+}
+
+fn configure(mut db: Connection, path: &Path, target: usize) -> Result<Connection> {
+    db.pragma_update(None, "trusted_schema", false)?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     use rusqlite::functions::FunctionFlags;
     // Only this connection can provide a prepared value. The content check
@@ -570,12 +596,24 @@ pub(crate) fn apply_notes(tx: &Connection, notes: &[WireNote]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn acknowledge(
     db: &mut Connection,
     op: &Operation,
     generation: i64,
     result: &Value,
     device: &Profile,
+) -> Result<()> {
+    acknowledge_operation(db, op, generation, result, device, false)
+}
+
+pub(crate) fn acknowledge_operation(
+    db: &mut Connection,
+    op: &Operation,
+    generation: i64,
+    result: &Value,
+    device: &Profile,
+    record_receipt: bool,
 ) -> Result<()> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let still_present: bool = tx.query_row(
@@ -828,6 +866,22 @@ pub(crate) fn acknowledge(
             tx.execute("INSERT INTO redirects VALUES(?1,?2,?3,?4) ON CONFLICT(source_id) DO UPDATE SET target_id=excluded.target_id,source_generation=excluded.source_generation,target_generation=excluded.target_generation",params![op.note_id,focus,latest.generation,focus_generation])?;
         }
         _ => return Err(AppError::new("INVALID_REQUEST", "服务器确认状态无效")),
+    }
+    if record_receipt {
+        let mut receipt = json!({"sync":if status=="conflict" {"conflict"} else {"synced"},
+            "op_id":op.op_id,"rev":result["rev"]});
+        if status == "conflict" {
+            for field in ["conflict_note_id", "conflict_rev", "conflict_seq"] {
+                receipt[field] = result[field].clone();
+            }
+        } else {
+            receipt["seq"] = result["seq"].clone();
+        }
+        set_state(
+            &tx,
+            &crate::cli_operations::receipt_key(&op.note_id, generation),
+            &receipt.to_string(),
+        )?;
     }
     tx.execute("DELETE FROM outbox WHERE op_id=?", [&op.op_id])?;
     tx.commit()?;

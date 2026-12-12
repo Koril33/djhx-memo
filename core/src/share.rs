@@ -11,6 +11,25 @@ pub(crate) struct ShareSession {
 }
 
 impl Engine {
+    /// Observe capability and epoch without publishing pending local edits.
+    pub(crate) fn cli_share_session(&self, profile: &Profile) -> Result<Value> {
+        let selection = self.selection_revision.load(Ordering::SeqCst);
+        let token = self.token(profile)?;
+        let status = self.api_with_token(profile, &token, "GET", "/v1/sync/status", None)?;
+        let epoch = text(&status, "epoch")?;
+        let db = self.open_db(profile)?;
+        if status["protocol_version"] != 2 || !valid_id(&epoch) {
+            return Err(AppError::new("PROTOCOL_UNSUPPORTED", "服务端协议不兼容"));
+        }
+        if bootstrap::pending(&db)? || db::get_state(&db, "epoch")?.as_deref() != Some(&epoch) {
+            return Err(AppError::new("SHARE_SYNC_REQUIRED", "请先同步当前空间"));
+        }
+        self.observe_sharing(profile, &token, &epoch, selection, &status)?;
+        self.share_availability(profile)?
+            .map(|binding| json!(binding))
+            .ok_or_else(|| AppError::new("SHARE_NOT_AVAILABLE", "账号未启用分享"))
+    }
+
     pub(crate) fn clear_sharing(&self, profile: &str) -> Result<()> {
         let mut current = lock(&self.share)?;
         if current.as_ref().is_some_and(|s| s.profile == profile) {
@@ -61,7 +80,7 @@ impl Engine {
     }
 
     pub(crate) fn share_availability(&self, profile: &Profile) -> Result<Option<String>> {
-        if profile.kind != "account" || bootstrap::pending(&db::open(&self.path(profile))?)? {
+        if profile.kind != "account" || bootstrap::pending(&self.open_db(profile)?)? {
             return Ok(None);
         }
         Ok(self.current_share(profile)?.map(|s| s.binding))
@@ -112,7 +131,7 @@ impl Engine {
         let mut requested = false;
         loop {
             self.share_check(profile, session)?;
-            let db = db::open(&self.path(profile))?;
+            let db = self.open_db(profile)?;
             if bootstrap::pending(&db)?
                 || db::get_state(&db, "epoch")?.as_deref() != Some(&session.epoch)
             {
@@ -231,7 +250,7 @@ impl Engine {
                     && request["profile_id"].as_str() == Some(&s.profile)
             })
             .ok_or_else(|| AppError::new("SESSION_CHANGED", "分享操作的账号空间或会话已变化"))?;
-        if bootstrap::pending(&db::open(&self.path(profile))?)? {
+        if bootstrap::pending(&self.open_db(profile)?)? {
             return Err(bootstrap::not_ready());
         }
         if action == "share_list" {

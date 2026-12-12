@@ -1,6 +1,57 @@
 use super::*;
 use serde_json::Value;
 
+#[test]
+fn layered_updates_keep_the_fixed_anchor_when_cache_or_state_copy_disappears() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = crate::storage_paths::fixture_paths(temp.path());
+    crate::prepare_storage(paths.clone(), APPLICATION_ID.into()).unwrap();
+    let open = || {
+        UpdateService::new(
+            paths.clone(),
+            "windows-x86_64-nsis".into(),
+            "0.2.15".into(),
+            0,
+            APPLICATION_ID.into(),
+        )
+    };
+    let anchor_path = paths.bootstrap().join("replay-anchor.json");
+    let context = paths.read_context(APPLICATION_ID).unwrap();
+    let digest = "a".repeat(64);
+    ReplayAnchor::advance(&anchor_path, &context, 19, &digest).unwrap();
+    let service = open();
+    {
+        let mut settings = service.state.lock().unwrap();
+        settings.saved.deferred = "0.3.0".into();
+        service.persist(&settings.saved).unwrap();
+        assert_eq!(settings.saved.sequence, 19);
+    }
+    let state_copy = Path::new(&paths.state).join("update-state.json");
+    fs::remove_file(&state_copy).unwrap();
+    fs::remove_dir(Path::new(&paths.cache).join("updates")).unwrap();
+    assert_eq!(open().state.lock().unwrap().saved.sequence, 19);
+    assert_eq!(
+        ReplayAnchor::advance(&anchor_path, &context, 18, &digest)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    drop(service);
+    fs::remove_file(&anchor_path).unwrap();
+    let failed = open();
+    assert_eq!(failed.state.lock().unwrap().error, Some("UPDATE_STORAGE"));
+    assert!(!anchor_path.exists());
+}
+
+#[test]
+fn the_previous_product_catalog_cannot_authorize_an_update_for_the_new_identity() {
+    let (trust, envelope, _) = fixture();
+    assert!(matches!(
+        decode(&envelope, &trust, now(), APPLICATION_ID),
+        Err("UPDATE_CATALOG")
+    ));
+}
+
 pub(super) fn fixture() -> (Trust, Vec<u8>, Vec<u8>) {
     let f: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/update/signed.json")).unwrap();
@@ -21,7 +72,7 @@ pub(super) fn now() -> i64 {
 #[test]
 fn streamed_download_rejects_truncation_overrun_wrong_bytes_cancel_and_disk_failure() {
     let (trust, bytes, package) = fixture();
-    let (catalog, _, _) = decode(&bytes, &trust, now()).unwrap();
+    let (catalog, _, _) = decode(&bytes, &trust, now(), "app.djhx.memo").unwrap();
     let r = &catalog.targets["windows-x86_64-nsis"];
     let canceled = AtomicBool::new(false);
     let mut out = Vec::new();
@@ -119,7 +170,7 @@ pub(super) fn root() -> PathBuf {
 #[test]
 fn real_tauri_signer_catalog_and_package_encodings_verify() {
     let (trust, bytes, package) = fixture();
-    let (catalog, _, sequence) = decode(&bytes, &trust, now()).unwrap();
+    let (catalog, _, sequence) = decode(&bytes, &trust, now(), "app.djhx.memo").unwrap();
     assert_eq!(sequence, 1);
     let release = catalog.targets.get("windows-x86_64-nsis").unwrap();
     validate_release(release, "windows-x86_64-nsis", "app.djhx.memo", &trust).unwrap();
@@ -152,25 +203,40 @@ fn catalog_tampering_unknown_keys_wrong_clock_and_oversize_fail_closed() {
     let mut envelope: Value = serde_json::from_slice(&bytes).unwrap();
     envelope["key_id"] = json!("untrusted");
     assert!(matches!(
-        decode(&serde_json::to_vec(&envelope).unwrap(), &trust, now()),
+        decode(
+            &serde_json::to_vec(&envelope).unwrap(),
+            &trust,
+            now(),
+            "app.djhx.memo"
+        ),
         Err("UPDATE_SIGNATURE")
     ));
     envelope = serde_json::from_slice(&bytes).unwrap();
     envelope["payload_base64"] = json!(BASE64_STANDARD.encode(b"tampered"));
     assert!(matches!(
-        decode(&serde_json::to_vec(&envelope).unwrap(), &trust, now()),
+        decode(
+            &serde_json::to_vec(&envelope).unwrap(),
+            &trust,
+            now(),
+            "app.djhx.memo"
+        ),
         Err("UPDATE_SIGNATURE")
     ));
     assert!(matches!(
-        decode(&bytes, &trust, now() + 60 * 86400),
+        decode(&bytes, &trust, now() + 60 * 86400, "app.djhx.memo"),
         Err("UPDATE_EXPIRED")
     ));
     assert!(matches!(
-        decode(&bytes, &trust, now() - 60 * 86400),
+        decode(&bytes, &trust, now() - 60 * 86400, "app.djhx.memo"),
         Err("UPDATE_EXPIRED")
     ));
     assert!(matches!(
-        decode(&vec![b' '; MAX_FEED as usize + 1], &trust, now()),
+        decode(
+            &vec![b' '; MAX_CATALOG_BYTES as usize + 1],
+            &trust,
+            now(),
+            "app.djhx.memo"
+        ),
         Err("UPDATE_CATALOG")
     ));
 }
@@ -178,7 +244,7 @@ fn catalog_tampering_unknown_keys_wrong_clock_and_oversize_fail_closed() {
 #[test]
 fn platform_protocol_schema_version_and_immutable_url_are_bound() {
     let (trust, bytes, _) = fixture();
-    let (catalog, _, _) = decode(&bytes, &trust, now()).unwrap();
+    let (catalog, _, _) = decode(&bytes, &trust, now(), "app.djhx.memo").unwrap();
     let original = catalog.targets["windows-x86_64-nsis"].clone();
     for url in [
         "http://github.com/Koril33/djhx-memo/releases/download/v0.1.6/test.exe",
@@ -220,7 +286,7 @@ fn platform_protocol_schema_version_and_immutable_url_are_bound() {
 #[test]
 fn duplicate_targets_and_struct_fields_are_rejected() {
     let (trust, bytes, _) = fixture();
-    let (catalog, _, _) = decode(&bytes, &trust, now()).unwrap();
+    let (catalog, _, _) = decode(&bytes, &trust, now(), "app.djhx.memo").unwrap();
     let r = serde_json::to_string(&catalog.targets["windows-x86_64-nsis"]).unwrap();
     let duplicate = format!(
         r#"{{"schema_version":1,"application_id":"app.djhx.memo","channel":"stable","sequence":"1","issued_at":"x","expires_at":"x","targets":{{"windows-x86_64-nsis":{r},"windows-x86_64-nsis":{r}}}}}"#

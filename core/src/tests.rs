@@ -77,12 +77,14 @@ fn update_checkpoint_preserves_all_spaces_and_frozen_outbox_and_recovers_from_bu
     recovery.id = id();
     recovery.kind = "recovery".into();
     recovery.read_only = true;
-    let profiles = [Profile::local(), account, recovery];
+    let profiles = [app.local_profile(), account, recovery];
     {
         let mut registry = app.registry.lock().unwrap();
-        registry.profiles.extend(profiles[1..].iter().cloned());
-        app.persist_registry(&registry).unwrap();
-        assert_eq!(registry.selected, "local");
+        for profile in &profiles[1..] {
+            app.dataset.add_fixture(&mut registry, profile.clone());
+        }
+        app.persist_device(&registry).unwrap();
+        assert_eq!(registry.selected, app.dataset.local_id);
     }
     let core = MemoApp {
         inner: Arc::new(app),
@@ -111,6 +113,9 @@ fn update_checkpoint_preserves_all_spaces_and_frozen_outbox_and_recovers_from_bu
             assert_eq!(generation, 1);
             assert_eq!(frozen.content, initial.content);
             edit(&db, &note_id, "冻结后继续输入的中文😀");
+        }
+        if profile.read_only {
+            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
         }
         spaces.push((profile, db, note_id));
     }
@@ -165,7 +170,7 @@ fn update_checkpoint_preserves_all_spaces_and_frozen_outbox_and_recovers_from_bu
     }
     core.resume_after_update();
     assert!(core.inner.dispatch(&json!({"action":"state"})).is_ok());
-    let root = core.inner.root.clone();
+    let root = core.inner.root.parent().unwrap().to_path_buf();
     let note_ids: Vec<_> = spaces.iter().map(|(_, _, id)| id.clone()).collect();
     drop(spaces);
     drop(core);
@@ -181,7 +186,7 @@ fn update_checkpoint_preserves_all_spaces_and_frozen_outbox_and_recovers_from_bu
         assert_eq!(count, 1);
     }
     drop(reopened);
-    assert!(root.starts_with(std::env::temp_dir()));
+    assert!(root.starts_with(std::env::temp_dir().canonicalize().unwrap()));
     assert!(
         root.file_name()
             .unwrap()
@@ -196,13 +201,15 @@ fn instance_lock_and_credential_session_replacement_are_safe() {
     let app = engine();
     assert!(
         Engine::open(
-            app.root.clone(),
+            app.root.parent().unwrap().to_path_buf(),
             Arc::new(MemoryCredentials::default()),
             true
         )
         .is_err()
     );
     let profile = account();
+    app.dataset
+        .add_fixture(&mut app.registry.lock().unwrap(), profile.clone());
     app.tokens
         .lock()
         .unwrap()
@@ -264,7 +271,8 @@ fn status_server(
 fn install_account(app: &Engine, server: String) -> Profile {
     let mut profile = account();
     profile.server_url = Some(server);
-    app.registry.lock().unwrap().profiles.push(profile.clone());
+    app.dataset
+        .add_fixture(&mut app.registry.lock().unwrap(), profile.clone());
     app.registry.lock().unwrap().selected = profile.id.clone();
     app.tokens
         .lock()
@@ -274,14 +282,14 @@ fn install_account(app: &Engine, server: String) -> Profile {
 }
 
 #[test]
-fn recovery_storage_failure_releases_sync_and_preserves_registry() {
+fn damaged_registry_stops_sync_before_network_and_releases_lease() {
     let app = engine();
     let epoch = id();
     let (server, handle) = status_server(
         json!({"protocol_version":2,"epoch":epoch,"head_seq":"0"}),
         "200 OK",
         "",
-        2,
+        0,
     );
     let profile = install_account(&app, server);
     let db = db::open(&app.path(&profile)).unwrap();
@@ -448,7 +456,7 @@ fn local_creation_is_idempotent_lf_and_generation_checked() {
     assert_eq!(saved["generation"], "2");
     let error=app.dispatch(&json!({"action":"save","id":created["id"],"expected_generation":"1","content":"旧缓冲"})).unwrap_err();
     assert_eq!(error.code, "LOCAL_GENERATION_CONFLICT");
-    let root = app.root.clone();
+    let root = app.root.parent().unwrap().to_path_buf();
     drop(app);
     let reloaded = Engine::open(root, Arc::new(MemoryCredentials::default()), true).unwrap();
     assert_eq!(
@@ -609,8 +617,8 @@ fn search_notes_local_and_current_account_scope_and_anchors() {
     let account_id = account.id.clone();
     {
         let mut registry = app.registry.lock().unwrap();
-        registry.profiles.push(account);
-        app.persist_registry(&registry).unwrap();
+        app.dataset.add_fixture(&mut registry, account);
+        app.persist_device(&registry).unwrap();
     }
     invoke(&app, json!({"action":"switch","profile_id":account_id}));
     let account_note = invoke(
@@ -650,7 +658,7 @@ fn search_notes_local_and_current_account_scope_and_anchors() {
 #[test]
 fn search_trigger_skips_unchanged_content_on_current_schema() {
     let app = engine();
-    let db = db::open(&app.root.join("local.sqlite")).unwrap();
+    let db = db::open(&app.path(&app.local_profile())).unwrap();
     let sql: String = db
         .query_row(
             "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='notes_update'",
@@ -665,7 +673,7 @@ fn search_trigger_skips_unchanged_content_on_current_schema() {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
 }
 
 #[test]
@@ -701,7 +709,7 @@ fn pull_preserves_stale_edit_base_and_transaction_rolls_back_with_cursor() {
 fn accepted_old_generation_cannot_clear_new_input_and_freeze_is_immutable() {
     let app = engine();
     let profile = account();
-    let mut db = db::open(&app.path(&profile)).unwrap();
+    let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
     let n = id();
     seed(&mut db, &n);
     edit(&db, &n, "甲");
@@ -733,7 +741,7 @@ fn conflict_moves_continued_input_and_unknown_result_keeps_newer_copy() {
     for continued in [false, true] {
         let app = engine();
         let profile = account();
-        let mut db = db::open(&app.path(&profile)).unwrap();
+        let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
         let n = id();
         let copy = id();
         seed(&mut db, &n);
@@ -772,7 +780,7 @@ fn conflict_moves_continued_input_and_unknown_result_keeps_newer_copy() {
 fn conflict_confirmation_preserves_two_independent_pending_branches() {
     let app = engine();
     let p = account();
-    let mut db = db::open(&app.path(&p)).unwrap();
+    let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
     let n = id();
     let copy = id();
     seed(&mut db, &n);
@@ -805,7 +813,7 @@ fn local_import_is_account_scoped_and_generation_idempotent() {
     let p = account();
     {
         let mut registry = app.registry.lock().unwrap();
-        registry.profiles.push(p.clone());
+        app.dataset.add_fixture(&mut registry, p.clone());
         registry.selected = p.id.clone();
     }
     assert_eq!(
@@ -819,7 +827,7 @@ fn local_import_is_account_scoped_and_generation_idempotent() {
     let other = account();
     {
         let mut registry = app.registry.lock().unwrap();
-        registry.profiles.push(other.clone());
+        app.dataset.add_fixture(&mut registry, other.clone());
         registry.selected = other.id.clone();
     }
     assert_eq!(
@@ -832,7 +840,7 @@ fn local_import_is_account_scoped_and_generation_idempotent() {
             .code,
         "PROFILE_CHANGED"
     );
-    let local = db::open(&app.root.join("local.sqlite")).unwrap();
+    let local = db::open(&app.path(&app.local_profile())).unwrap();
     assert_eq!(db::list(&local, "", false).unwrap().len(), 1);
 }
 
@@ -955,7 +963,7 @@ fn migration_backup_checksum_and_newer_schema_are_enforced() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        7
+        8
     );
     db.pragma_update(None, "user_version", 99).unwrap();
     drop(db);
@@ -1003,7 +1011,7 @@ fn permanent_delete_local_and_pending_conformance() {
     let zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     assert_eq!(zip.len(), 1);
     let p = account();
-    let path = app.path(&p);
+    let path = app.root.join("purge-fixture.sqlite");
     let mut db = db::open(&path).unwrap();
     let nid = id();
     let mut deleted = wire(&nid, "cloud trash", 2, 2);
@@ -1046,7 +1054,7 @@ fn permanent_delete_local_and_pending_conformance() {
 fn permanent_delete_waits_for_unknown_write_and_original_delete_ack() {
     let app = engine();
     let p = account();
-    let mut db = db::open(&app.path(&p)).unwrap();
+    let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
     let nid = id();
     seed(&mut db, &nid);
     let mut n = db::note(&db, &nid).unwrap();
@@ -1071,7 +1079,7 @@ fn permanent_delete_waits_for_unknown_write_and_original_delete_ack() {
 fn permanent_delete_request_does_not_follow_a_conflicting_soft_delete_copy() {
     let app = engine();
     let p = account();
-    let mut db = db::open(&app.path(&p)).unwrap();
+    let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
     let nid = id();
     seed(&mut db, &nid);
     let mut n = db::note(&db, &nid).unwrap();
@@ -1114,8 +1122,7 @@ fn content_size_and_root_url_tls_policy_are_checked() {
 #[test]
 fn database_failure_rolls_back_visible_content_and_fts() {
     let app = engine();
-    let p = account();
-    let mut db = db::open(&app.path(&p)).unwrap();
+    let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
     let n = id();
     seed(&mut db, &n);
     db.execute_batch("CREATE TRIGGER reject_update BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
@@ -1132,7 +1139,7 @@ fn lost_conflict_acknowledgement_preserves_target_deletion_state() {
         for state in ["pending", "purged"] {
             let app = engine();
             let p = account();
-            let mut db = db::open(&app.path(&p)).unwrap();
+            let mut db = db::open(&app.root.join("transaction-fixture.sqlite")).unwrap();
             let source = id();
             let target = id();
             seed(&mut db, &source);
@@ -1187,7 +1194,7 @@ fn redirects_cannot_bypass_target_deletion_barrier() {
         {
             let mut registry = app.registry.lock().unwrap();
             registry.selected = p.id.clone();
-            registry.profiles.push(p.clone());
+            app.dataset.add_fixture(&mut registry, p.clone());
         }
         let mut db = db::open(&app.path(&p)).unwrap();
         let source = id();
@@ -1337,7 +1344,7 @@ fn batch_undo_keeps_the_frozen_delete_and_enqueues_a_new_restore() {
     {
         let mut registry = app.registry.lock().unwrap();
         registry.selected = account.id.clone();
-        registry.profiles.push(account.clone());
+        app.dataset.add_fixture(&mut registry, account.clone());
     }
     let mut database = db::open(&app.path(&account)).unwrap();
     let note = seed(&mut database, &id());
@@ -1436,7 +1443,7 @@ fn batch_purge_account_pending_is_idempotent_without_double_enqueue() {
     {
         let mut registry = app.registry.lock().unwrap();
         registry.selected = p.id.clone();
-        registry.profiles.push(p.clone());
+        app.dataset.add_fixture(&mut registry, p.clone());
     }
     let mut database = db::open(&app.path(&p)).unwrap();
     let note = seed(&mut database, &id());
@@ -1477,7 +1484,7 @@ fn batch_never_redirects_or_restores_pending_purge_or_writes_recovery() {
     {
         let mut registry = app.registry.lock().unwrap();
         registry.selected = account.id.clone();
-        registry.profiles.push(account.clone());
+        app.dataset.add_fixture(&mut registry, account.clone());
     }
     let mut database = db::open(&app.path(&account)).unwrap();
     let mut source = seed(&mut database, &id());

@@ -29,6 +29,67 @@ function setup(handler: (req: Request) => Promise<Note>) {
 afterEach(() => vi.useRealTimers());
 
 describe('edit commit buffer', () => {
+  it.each(['local', 'account-a'])(
+    'keeps only the creating draft identity across a delayed save in %s',
+    async (profile) => {
+      let acknowledge!: (result: Note) => void;
+      const firstSave = new Promise<Note>((resolve) => (acknowledge = resolve));
+      const { editor, invoke } = setup(async (req) =>
+        req.action === 'create' ? firstSave : note(String(req.content), '2'),
+      );
+      editor.profileId = profile;
+      await editor.open(null);
+      const draft = editor.documentId;
+      editor.edit('first');
+      const saving = editor.flush();
+      editor.edit('first中文');
+      acknowledge(note('first'));
+      await saving;
+      expect(editor.draftDocumentId).toBe(draft);
+      expect(editor.documentId).toBe(`${profile}:note-a`);
+      expect(editor.content).toBe('first中文');
+      expect(invoke.mock.calls[1][0]).toMatchObject({ action: 'save', content: 'first中文' });
+      await editor.open(null);
+      expect(editor.documentId).not.toBe(draft);
+      const nextDraft = editor.documentId;
+      await editor.open(note('first中文'));
+      expect(editor.draftDocumentId).not.toBe(nextDraft);
+      editor.dispose();
+    },
+  );
+
+  it('serializes preview task writes before a navigation or a lifecycle flush completes', async () => {
+    const { editor, invoke } = setup(async (request) => note(request.content as string, '2'));
+    await editor.open(note());
+    editor.edit('- [ ] task');
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writes: string[] = [];
+    const first = editor.runPreviewTask(async (flushEdits) => {
+      await flushEdits();
+      writes.push('first');
+      await delayed;
+    });
+    const second = editor.runPreviewTask(async () => {
+      writes.push('second');
+      throw new Error('stale task');
+    });
+    const rejecting = expect(second).rejects.toThrow('stale task');
+    const finishing = editor.finishLifecycle(async () => {
+      writes.push('finish');
+    });
+    await vi.waitFor(() => expect(writes).toEqual(['first']));
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(editor.committed).toBe('- [ ] task');
+    release();
+    await first;
+    await rejecting;
+    await finishing;
+    expect(writes).toEqual(['first', 'second', 'finish']);
+    editor.dispose();
+  });
   it('exports the unsaved snapshot after storage failure without adopting later input', async () => {
     const { editor } = setup(async () => {
       throw new Error('fixture storage failure');
@@ -80,10 +141,13 @@ describe('edit commit buffer', () => {
       if (req.action === 'create') return note('A', '1');
       return note(req.content as string, '2');
     });
+    const draft = editor.documentId;
     editor.edit('A');
     await expect(editor.flush()).rejects.toThrow('response lost');
+    expect(editor.documentId).toBe(draft);
     editor.edit('AB');
     await editor.flush();
+    expect(editor.draftDocumentId).toBe(draft);
     expect(invoke.mock.calls[1][0].request_id).toBe(invoke.mock.calls[0][0].request_id);
     expect(invoke.mock.calls[2][0]).toMatchObject({
       action: 'save',

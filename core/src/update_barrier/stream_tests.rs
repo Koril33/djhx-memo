@@ -30,16 +30,19 @@ fn account_app(url: &str, cached: bool) -> (Arc<MemoApp>, Arc<Credentials>, Stri
     {
         let mut registry = engine.registry.lock().unwrap();
         registry.selected = profile_id.clone();
-        registry.profiles.push(Profile {
-            id: profile_id.clone(),
-            kind: "account".into(),
-            label: "SSE barrier fixture".into(),
-            server_url: Some(url.into()),
-            user_id: Some(uuid::Uuid::new_v4().to_string()),
-            username: Some("fixture".into()),
-            device_id: Some(uuid::Uuid::new_v4().to_string()),
-            read_only: false,
-        });
+        engine.dataset.add_fixture(
+            &mut registry,
+            Profile {
+                id: profile_id.clone(),
+                kind: "account".into(),
+                label: "SSE barrier fixture".into(),
+                server_url: Some(url.into()),
+                user_id: Some(uuid::Uuid::new_v4().to_string()),
+                username: Some("fixture".into()),
+                device_id: Some(uuid::Uuid::new_v4().to_string()),
+                read_only: false,
+            },
+        );
     }
     if cached {
         engine

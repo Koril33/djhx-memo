@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -18,6 +19,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import uniffi.djhx_memo_core.CoreException
+import uniffi.djhx_memo_core.NativePreferences
+import uniffi.djhx_memo_core.PresentationPreferences
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -35,27 +39,46 @@ data class DisplayPreferences(
 
 /** 使用平台私有偏好持久保存，更新 Compose 状态而不重建 Activity 或编辑器。 */
 class PresentationStore(context: Context) {
-    private val storage = context.applicationContext.getSharedPreferences("presentation", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val storage = app.getSharedPreferences("presentation", Context.MODE_PRIVATE)
+    private val native by lazy {
+        NativePreferences((app as? MemoApplication)?.storagePaths ?: openNativeStorage(app))
+    }
     var serverDraft: String
         get() = storage.getString("serverDraft", DEFAULT_SERVER) ?: DEFAULT_SERVER
         set(value) { storage.edit().putString("serverDraft", value).apply() }
     var preferences by mutableStateOf(
-        DisplayPreferences(
-            storage.getString("language", "system").validOr("system", "system", "zh-CN", "en"),
-            storage.getString("theme", "system").validOr("system", "system", "light", "dark"),
-            storage.getString("timeZone", "Asia/Shanghai").validOr("Asia/Shanghai", "Asia/Shanghai", "UTC", "system")
-        )
+        try {
+            native.presentation().let { DisplayPreferences(it.language, it.theme, it.timeZone) }
+        } catch (_: CoreException) {
+            DisplayPreferences()
+        }
     )
         private set
 
     fun update(value: DisplayPreferences) {
-        storage.edit().putString("language", value.language).putString("theme", value.theme)
-            .putString("timeZone", value.timeZone).apply()
+        try {
+            native.setPresentation(
+                native.presentation().copy(
+                    language = value.language,
+                    theme = value.theme,
+                    timeZone = value.timeZone,
+                ),
+            )
+        } catch (_: CoreException) {
+            Toast.makeText(app, R.string.preferences_storage_failed, Toast.LENGTH_SHORT).show()
+        }
         preferences = value
     }
-}
 
-private fun String?.validOr(fallback: String, vararg allowed: String) = if (this in allowed) this!! else fallback
+    internal fun validateDocument(bytes: ByteArray) = native.validateDocument(bytes)
+
+    internal fun exportDocument(): ByteArray = native.exportDocument()
+
+    internal fun applyImported(display: PresentationPreferences) {
+        preferences = DisplayPreferences(display.language, display.theme, display.timeZone)
+    }
+}
 
 internal fun displayLocale(language: String, system: Locale): Locale = when (language) {
     "zh-CN" -> Locale.SIMPLIFIED_CHINESE
@@ -195,14 +218,19 @@ internal fun LocalizedDialog(
 @Composable
 internal fun profileLabel(profile: org.json.JSONObject?): String {
     val context = LocalContext.current
+    val label = profile?.optString("label").orEmpty()
     return when (profile?.optString("kind")) {
-        "account" -> profile.optString("label")
-        "recovery" -> context.getString(
-            R.string.recovery_profile,
-            profile.optString("username"),
-            formattedTime(profile.optString("label").substringAfterLast(" · "))
-        )
-        else -> context.getString(R.string.local_notes)
+        "account" -> label
+        "recovery" -> if (label.startsWith("恢复空间 · ")) {
+            context.getString(
+                R.string.recovery_profile,
+                profile.optString("username"),
+                formattedTime(label.substringAfterLast(" · "))
+            )
+        } else {
+            label
+        }
+        else -> label.takeIf { it.isNotEmpty() && it != "本机笔记" } ?: context.getString(R.string.local_notes)
     }
 }
 
@@ -211,7 +239,7 @@ internal fun profileLabel(profile: org.json.JSONObject?): String {
 internal fun shortProfileLabel(profile: org.json.JSONObject?): String = when (profile?.optString("kind")) {
     "account" -> profile.optString("username")
     "recovery" -> androidx.compose.ui.res.stringResource(R.string.recovery_short)
-    else -> androidx.compose.ui.res.stringResource(R.string.local_notes)
+    else -> profileLabel(profile)
 }
 
 internal fun noteExcerpt(content: String): String = content.lineSequence().dropWhile { it.isBlank() }.drop(1)

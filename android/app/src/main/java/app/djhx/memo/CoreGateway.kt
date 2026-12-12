@@ -31,14 +31,38 @@ class CoreGateway(context: Context) : CoreBridge {
     /** Resumes notes and background work after a canceled/failed update. */
     suspend fun resumeAfterUpdate() = withContext(Dispatchers.IO) { core.resumeAfterUpdate() }
     private val appContext = context.applicationContext
-    private val core by lazy {
-        MemoApp(
-            appContext.filesDir.resolve("memo").absolutePath,
-            KeystoreCredentials(appContext),
-            BuildConfig.DEBUG,
-        ).also { app ->
+    private val coreGuard = Any()
+    private var current: MemoApp? = null
+    private val core: MemoApp
+        get() = synchronized(coreGuard) { current ?: openCore().also { current = it } }
+
+    private fun openCore(): MemoApp {
+        val opened = try {
+            MemoApp.openNative(
+                (appContext as? MemoApplication)?.storagePaths ?: openNativeStorage(appContext),
+                appContext.packageName,
+                KeystoreCredentials(appContext),
+                BuildConfig.DEBUG,
+            )
+        } catch (_: CoreException) {
+            throw CoreFailure("STORAGE_RECOVERY_REQUIRED", "")
+        }
+        return opened.also { app ->
             // 后台首次初始化不能默认持有 SSE；Activity.onStart 再显式激活前台。
             app.invoke("{\"action\":\"foreground\",\"active\":false}")
+        }
+    }
+
+    internal suspend fun activateDataset(id: String, revision: String) = withContext(Dispatchers.IO) {
+        synchronized(coreGuard) {
+            val previous = core
+            val paths = (appContext as MemoApplication).storagePaths
+            previous.activateSavedDataset(paths, appContext.packageName, revision, id, BuildConfig.DEBUG)
+            // The old handle is drained by core, including operations acquired
+            // before this swap. Further lookups can only open the committed root.
+            current = null
+            previous.destroy()
+            core.invoke("{\"action\":\"foreground\",\"active\":true}")
         }
     }
 
@@ -47,6 +71,37 @@ class CoreGateway(context: Context) : CoreBridge {
         fields.forEach { (key, value) -> request.put(key, value ?: JSONObject.NULL) }
         resultData(core.invoke(request.toString()))
     }
+
+    internal suspend fun writeBackup(
+        preferences: uniffi.djhx_memo_core.NativePreferences?,
+        staging: java.io.File,
+        archive: java.io.File,
+        allowIncomplete: Boolean,
+        password: String?,
+        cancel: uniffi.djhx_memo_core.BackupCancellation,
+    ): String = withContext(Dispatchers.IO) {
+        core.writeNativeBackup(
+            preferences,
+            staging.absolutePath,
+            archive.absolutePath,
+            allowIncomplete,
+            password,
+            cancel
+        )
+    }
+
+    internal fun runScheduledBackup(
+        schedule: uniffi.djhx_memo_core.NativeBackupSchedule,
+        authority: uniffi.djhx_memo_core.ScheduledAuthority,
+        target: uniffi.djhx_memo_core.ScheduledBackupTarget,
+        cancel: uniffi.djhx_memo_core.BackupCancellation,
+    ): String = core.runScheduledBackup(schedule, authority, target, cancel)
+
+    internal suspend fun restoreBackup(
+        verified: uniffi.djhx_memo_core.NativeVerifiedBackup,
+        target: uniffi.djhx_memo_core.RestoreDestination,
+        cancel: uniffi.djhx_memo_core.BackupCancellation,
+    ): String = withContext(Dispatchers.IO) { core.restoreNativeBackup(verified, target, cancel) }
 
     internal suspend fun insertImage(request: JSONObject, uri: Uri): JSONObject = withContext(Dispatchers.IO) {
         try {

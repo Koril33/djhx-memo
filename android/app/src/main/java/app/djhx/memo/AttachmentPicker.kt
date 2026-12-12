@@ -38,7 +38,7 @@ internal data class ImageEdit(val revision: Long, val request: JSONObject) {
 /** Only the system picker supplies an input URI; no author text reaches this reader. */
 internal fun <T> withPickedImage(context: Context, uri: Uri, consume: (AttachmentInput) -> T): T {
     if (uri.scheme != "content") throw CoreFailure("ATTACHMENT_READ_FAILED", "")
-    val staged = File.createTempFile("memo-picked-image-", ".tmp", context.cacheDir)
+    val staged = File.createTempFile("memo-picked-image-", ".tmp", importStaging(context))
     try {
         val input = context.contentResolver.openInputStream(uri)
             ?: throw CoreFailure("ATTACHMENT_READ_FAILED", "")
@@ -47,6 +47,14 @@ internal fun <T> withPickedImage(context: Context, uri: Uri, consume: (Attachmen
     } finally {
         staged.delete()
     }
+}
+
+private fun importStaging(context: Context): File {
+    val directory = context.cacheDir.resolve("import")
+    if (!directory.isDirectory && !directory.mkdir() && !directory.isDirectory) {
+        throw java.io.IOException("Import staging unavailable")
+    }
+    return directory
 }
 
 private fun copyBoundedImage(source: InputStream, output: java.io.OutputStream) {

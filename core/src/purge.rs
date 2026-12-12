@@ -8,6 +8,15 @@ pub(crate) fn request(
     generation: i64,
     account: bool,
 ) -> Result<LocalNote> {
+    request_tracked(db, note_id, generation, account, false)
+}
+pub(crate) fn request_tracked(
+    db: &mut Connection,
+    note_id: &str,
+    generation: i64,
+    account: bool,
+    track: bool,
+) -> Result<LocalNote> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut n = db::note(&tx, note_id)?;
     if n.purge_state == "purged" {
@@ -52,6 +61,17 @@ pub(crate) fn request(
         n.purge_state = "pending".into();
     }
     db::put(&tx, &n)?;
+    if track && account {
+        let op: Option<String> = tx
+            .query_row(
+                "SELECT op_id FROM purge_requests WHERE note_id=?1",
+                [note_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let receipt = serde_json::json!({"op_id":op,"sync":if op.is_some(){"pending"}else{"local_only"},"purge_state":n.purge_state});
+        crate::cli_operations::store_purge(&tx, note_id, n.generation, &receipt)?;
+    }
     tx.commit()?;
     Ok(n)
 }
@@ -61,6 +81,20 @@ pub(crate) fn next(db: &Connection) -> Result<Option<(String, String, i64)>> {
 }
 
 pub(crate) fn reject(db: &Connection, note_id: &str) -> Result<()> {
+    // A conflicting pull or ordinary push can reject the purge before its own
+    // HTTP call. Preserve that outcome before either the queue or note generation changes.
+    let active:Option<(i64,String)>=db.query_row("SELECT n.generation,p.op_id FROM purge_requests p JOIN notes n ON n.id=p.note_id WHERE n.id=?",[note_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    if let Some((generation, op)) = active
+        && let Some(saved) =
+            db::get_state(db, &crate::cli_operations::purge_key(note_id, generation))?
+    {
+        let mut row: serde_json::Value = serde_json::from_str(&saved)?;
+        if row["op_id"] == op && row["sync"] == "pending" {
+            row["sync"] = "rejected".into();
+            row["purge_state"] = "rejected".into();
+            crate::cli_operations::store_purge(db, note_id, generation, &row)?;
+        }
+    }
     db.execute("DELETE FROM purge_requests WHERE note_id=?", [note_id])?;
     db.execute(
         "UPDATE notes SET purge_state='rejected' WHERE id=? AND purge_state='pending'",

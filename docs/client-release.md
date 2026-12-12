@@ -1,5 +1,7 @@
 # 统一产品发行
 
+> 0.3.0 正在进行[候选验证](releases/0.3.0-validation.md)。新 ID 和目录的安装及数据保全按[存储专项](../spec/client-storage.md)执行，同版编辑器验收见[开发与验收计划](client-0.3.0-development.md)。实际发行仍按下述版本、签名与授权流程。
+
 版本行为只在[统一发行版本](../spec/release-versioning.md)定义，唯一来源是 [config/release.json](../config/release.json)。Windows、Linux、Android、Web、core、服务端共同发行。日常操作见[生产发行入口](production-release.md)：维护者审阅合并后执行publish，以正式tag授权本次公开与部署。
 
 ## 准备与检查
@@ -109,3 +111,11 @@ Android 核验 `app.djhx.memo`、`versionCode=5`、两种 ABI 和原发布证书
 Windows 核验安装、启动和版本，Linux 核验 DEB 架构、安装和启动，Android 核验 `app.djhx.memo`、`versionCode=4`、两种 ABI 与原发布证书。随 Release 提供 `SHA256SUMS`，每行由小写 SHA-256、两个空格和附件名组成。追加平台时一并更新校验文件与版本说明，再从公开链接核对下载。
 
 2026-11-09已补齐三个平台附件和统一校验清单，Windows保留原上传文件；实际来源、哈希及公开下载验证见[发布记录](website-deployment.md#github-release-附件)，本机构建验证见[Android](releases/0.1.3-android-validation.md)和[Linux](releases/0.1.3-linux-validation.md)。GitHub CLI/API登录与Git SSH推送是两种凭据能力，上传附件需要相应仓库的Contents写权限；令牌保存在系统keyring或仓库外私有配置，不写入命令示例、日志和源码。
+
+## mxm 独立归档
+
+首发的签名包、目录和首装脚本与桌面、Android、服务端和 Web 一起进入冻结的草稿制品。草稿上传或部署中断时，执行既有 `release.py resume` 流程，由脚本核对原 run 和附件后续传。相同版本的签名目录、安装脚本和校验和均复用首次冻结字节。缺少冻结材料或发现摘要冲突时保留草稿，按[生产发行操作](production-release.md)检查。恢复时如遇 `FROZEN_CLI_CATALOG_EXPIRED`，说明这套草稿的 CLI 更新目录已过有效期，需以新版本重新准备发行。
+
+release 工作流在 Windows x64 和 Ubuntu 24.04 x64 分别构建启动器与 CLI，并生成与统一版本匹配的 ZIP 和 tar.gz。正式 tag 路径用既有制品签名身份签署两个归档，用独立目录签名身份生成 `mxm-current.json`。签署目录后，由 core 离线核对两个目标、摘要和制品签名，再把归档、签名和目录加入同一次 Release。手动构建只产生 CI 制品。
+
+CLI stable 读取公开 Release 的独立目录。签发脚本沿用 30 天有效期，过期返回 `UPDATE_EXPIRED`。维护者需在到期前安排有效的新目录与公开制品；本次工作不授予签名、部署或发布权限。GUI/Android 的目录、目标标识和已有回放状态沿用各自的契约。[CLI 验收](cli-development-plan.md)

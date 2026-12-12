@@ -18,7 +18,7 @@ import urllib.request
 # Stable release certificate SHA-256 (JKS), lowercase hex. See docs/releases/0.1.10-validation.md.
 ANDROID_CERTIFICATE_SHA256 = "ec8a88aa7aad47d51fa07ffddb4a17bb69c4aad71ee3c0dd4b3ad0eb4f5cdcdb"
 # application_id is fixed by android/app/build.gradle.kts.
-APPLICATION_ID = "app.djhx.memo"
+APPLICATION_ID = "site.djhx.memo"
 
 
 def read_gradle(root: Path):
@@ -63,7 +63,8 @@ def main():
     exe = assets / f"djhx-memo-{version}-windows-x64-setup.exe"
     sig = assets / f"djhx-memo-{version}-windows-x64-setup.exe.sig"
     apk = assets / f"djhx-memo-{version}-android.apk"
-    for path in (exe, sig, apk):
+    deb = assets / f"djhx-memo-{version}-linux-amd64.deb"
+    for path in (exe, sig, apk, deb):
         if not path.is_file():
             raise SystemExit(f"missing release asset: {path}")
     base = f"https://github.com/Koril33/djhx-memo/releases/download/{args.tag}"
@@ -74,16 +75,23 @@ def main():
             "windows-x86_64-nsis": {
                 "version": version,
                 "commit": args.commit,
-                "notes": "Windows / Android 更新客户端",
+                "notes": "桌面和 Android 客户端更新",
                 "file": str(exe.resolve()),
                 "url": f"{base}/djhx-memo-{version}-windows-x64-setup.exe",
                 "signature_file": str(sig.resolve()),
                 "package_key_id": package_key_id,
             },
+            "linux-x86_64-deb": {
+                "version": version,
+                "commit": args.commit,
+                "notes": "Linux DEB 客户端更新",
+                "file": str(deb.resolve()),
+                "url": f"{base}/{deb.name}",
+            },
             "android-universal-apk": {
                 "version": version,
                 "commit": args.commit,
-                "notes": "Windows / Android 更新客户端",
+                "notes": "桌面和 Android 客户端更新",
                 "file": str(apk.resolve()),
                 "url": f"{base}/djhx-memo-{version}-android.apk",
                 "android": {

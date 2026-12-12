@@ -1,4 +1,9 @@
 //! Anonymous, signed application distribution. Never shares account HTTP state.
+use crate::native_preferences;
+use crate::storage_paths::{
+    APPLICATION_ID, Context, ReplayAnchor, StoragePaths, file_exists, private_directory, read_json,
+    write_json,
+};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use chrono::{DateTime, Utc};
 use minisign_verify::{PublicKey, Signature};
@@ -18,9 +23,14 @@ use std::{
     time::Duration,
 };
 
-const MAX_FEED: u64 = 1_048_576;
+pub mod cli;
+
+/// Maximum size of the v1 signed catalog envelope, before decoding its payload.
+pub const MAX_CATALOG_BYTES: u64 = 1_048_576;
 const MAX_PACKAGE: u64 = 512 * 1_048_576;
 const TRUST: &str = include_str!("../../config/update-trust.json");
+pub(crate) mod linux_deb;
+use linux_deb::LINUX_DEB;
 #[cfg(test)]
 mod source_tests;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -55,6 +65,16 @@ struct Catalog {
     withdrawn: Vec<String>,
 }
 
+impl Catalog {
+    fn active_release(&self, target: &str) -> Option<&Release> {
+        self.targets.get(target).filter(|release| {
+            !self
+                .withdrawn
+                .contains(&format!("{target}@{}", release.version))
+        })
+    }
+}
+
 // serde rejects duplicate struct fields; map keys need the same explicit rule.
 fn unique_targets<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -79,6 +99,27 @@ fn unique_targets<'de, D: serde::Deserializer<'de>>(
         }
     }
     d.deserialize_map(Unique)
+}
+
+/// Verifies a proposed ordinary state copy against the fixed replay anchor.
+pub(crate) fn verify_moved_state(
+    state: &Path,
+    bootstrap: &Path,
+    context: &Context,
+) -> std::io::Result<()> {
+    let anchor: ReplayAnchor = read_json(&bootstrap.join("replay-anchor.json"))?;
+    let last = anchor.sequence(context)?;
+    let copy = state.join("update-state.json");
+    if file_exists(&copy)? {
+        let state =
+            OrdinaryState::load(&copy, context).map_err(|_| crate::storage_paths::invalid())?;
+        let sequence =
+            decimal(&state.accepted_sequence).ok_or_else(crate::storage_paths::invalid)?;
+        if sequence > last || sequence == last && state.accepted_digest != anchor.digest {
+            return Err(crate::storage_paths::invalid());
+        }
+    }
+    Ok(())
 }
 
 /// Immutable asset identity, returned only to trusted native platform adapters.
@@ -143,6 +184,65 @@ struct Saved {
     deferred: String,
     attempted: Option<String>,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OrdinaryState {
+    document_type: String,
+    format_version: u32,
+    context_id: uuid::Uuid,
+    revision: String,
+    accepted_sequence: String,
+    accepted_digest: Option<String>,
+    last_checked_at: Option<String>,
+    deferred_version: Option<String>,
+    attempted_version: Option<String>,
+    installer: Option<()>,
+}
+
+impl OrdinaryState {
+    fn load(path: &Path, context: &Context) -> Result<Self> {
+        let value: Self = read_json(path).map_err(|_| "UPDATE_STORAGE")?;
+        let valid_date = value.last_checked_at.as_deref().is_none_or(|s| {
+            DateTime::parse_from_rfc3339(s).is_ok_and(|time| {
+                time.with_timezone(&Utc)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    == s
+            })
+        });
+        if value.document_type != "update_state"
+            || value.format_version != 1
+            || value.context_id != context.context_id
+            || value.installer.is_some()
+            || decimal(&value.revision).is_none()
+            || decimal(&value.accepted_sequence).is_none()
+            || !valid_date
+            || value
+                .deferred_version
+                .iter()
+                .chain(value.attempted_version.iter())
+                .any(|s| s.len() > 80 || Version::parse(s).is_err())
+            || match &value.accepted_digest {
+                Some(s) => {
+                    value.accepted_sequence == "0"
+                        || s.len() != 64
+                        || !s
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                }
+                None => value.accepted_sequence != "0",
+            }
+        {
+            return Err("UPDATE_STORAGE");
+        }
+        Ok(value)
+    }
+}
+
+fn decimal(s: &str) -> Option<u64> {
+    let n: u64 = s.parse().ok()?;
+    (n.to_string() == s).then_some(n)
+}
 fn enabled() -> bool {
     true
 }
@@ -158,6 +258,11 @@ struct Runtime {
     source: DownloadSource,
     source_error: Option<&'static str>,
     downloaded_from: Option<DownloadSource>,
+    custom_base_url: Option<String>,
+    observed_package_url: Option<String>,
+    catalog_verified: bool,
+    catalog_expires_at: i64,
+    linux_release_version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -166,6 +271,28 @@ enum DownloadSource {
     #[default]
     Memo,
     Github,
+    Custom,
+}
+impl DownloadSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Memo => "memo",
+            Self::Github => "github",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PackageReceipt {
+    application_id: String,
+    target: String,
+    version: String,
+    sha256: String,
+    source: DownloadSource,
+    selected_url: String,
+    redirect_url: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -197,6 +324,9 @@ fn load_source(root: &Path) -> (DownloadSource, Option<&'static str>) {
 #[derive(uniffi::Object)]
 pub struct UpdateService {
     root: PathBuf,
+    config_root: PathBuf,
+    state_root: PathBuf,
+    bootstrap: Option<(PathBuf, Context)>,
     target: String,
     version: String,
     version_code: u64,
@@ -210,18 +340,67 @@ pub struct UpdateService {
 
 #[uniffi::export]
 impl UpdateService {
+    /// Imports portable preferences while deferring changes during downloads or installation.
+    pub fn import_preferences(
+        &self,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<crate::PresentationPreferences, crate::CoreError> {
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| crate::CoreError::PreferencesBusy)?;
+        let mut state = self.state.lock().map_err(|_| crate::CoreError::Storage)?;
+        if state.phase == "preparing" || self.source_changing.load(Ordering::Acquire) {
+            return Err(crate::CoreError::PreferencesBusy);
+        }
+        if self.bootstrap.is_none() {
+            return Err(crate::CoreError::Storage);
+        }
+        let presentation =
+            crate::NativePreferences::for_config(&self.config_root).import_document(bytes)?;
+        let prefs = native_preferences::updates(&self.config_root)
+            .map_err(|_| crate::CoreError::Storage)?;
+        state.saved.auto_check = prefs.auto_check;
+        state.saved.download_policy = prefs.download_policy;
+        let selected = match prefs.source.as_str() {
+            "memo" => Some(DownloadSource::Memo),
+            "github" => Some(DownloadSource::Github),
+            "custom" => Some(DownloadSource::Custom),
+            _ => None,
+        };
+        if let Some(source) = selected {
+            state.set_transport(source, prefs.custom_base_url);
+            state.source_error = None;
+        } else {
+            state.source_error = Some("UPDATE_SOURCE");
+        }
+        Ok(presentation)
+    }
+
     /// Opens updater state; corrupt state disables updates without affecting notes.
     #[uniffi::constructor]
     pub fn new(
-        root: String,
+        paths: StoragePaths,
         target: String,
         version: String,
         version_code: u64,
         application_id: String,
     ) -> Arc<Self> {
         let trust = serde_json::from_str(TRUST).expect("embedded update trust must be valid");
-        Arc::new(Self::open(
-            PathBuf::from(root),
+        let context = paths.read_context(&application_id);
+        let registered = context
+            .as_ref()
+            .ok()
+            .and_then(|context| paths.read_locations(context).ok());
+        let initialized = registered.is_some();
+        let bootstrap = context.ok().map(|context| (paths.bootstrap(), context));
+        let paths = registered.map_or(paths, |locations| locations.paths());
+        Arc::new(Self::open_paths(
+            Path::new(&paths.cache).join("updates"),
+            paths.config.into(),
+            paths.state.into(),
+            bootstrap,
+            initialized,
             target,
             version,
             version_code,
@@ -230,15 +409,36 @@ impl UpdateService {
         ))
     }
 
-    /// Returns public UI state; contains no credentials or file-system paths.
+    /// Returns redacted native settings status, including the update cache location.
     pub fn snapshot(&self) -> String {
         let Ok(s) = self.state.lock() else {
             return json!({"phase":"failed","error":"UPDATE_STORAGE"}).to_string();
         };
+        let browser_managed =
+            matches!(self.target.as_str(), "system-managed" | "linux-browser-deb");
+        let selected_package_url = if browser_managed {
+            browser_url(&s)
+        } else {
+            s.candidate.as_ref().and_then(|release| {
+                download_url_for(
+                    release,
+                    &self.target,
+                    s.source,
+                    s.custom_base_url.as_deref(),
+                )
+                .ok()
+            })
+        };
         json!({"phase":s.phase,"candidate":s.candidate,"downloaded":s.downloaded,"error":s.error,
+            "catalog_url":self.trust.feed,"catalog_verified":s.catalog_verified,
+            "custom_base_url":s.custom_base_url,"selected_package_url":selected_package_url,
+            "observed_package_url":s.observed_package_url,"cache_location":self.root,
+            "package_verified":s.phase=="ready" || s.phase=="preparing",
             "download_source":s.source,"source_error":s.source_error,"downloaded_from":s.downloaded_from,
             "source_changing":self.source_changing.load(Ordering::Acquire),
             "manual_download_supported":cfg!(target_arch = "x86_64"),
+            "browser_mirror_supported":self.target=="linux-browser-deb",
+            "browser_release_version":s.linux_release_version,
             "configured":!self.trust.catalog_keys.is_empty(),"current_version":self.version,"target":self.target,
             "last_checked":s.saved.last_checked,"auto_check":s.saved.auto_check,
             "download_policy":s.saved.download_policy,"deferred":s.saved.deferred}).to_string()
@@ -249,16 +449,20 @@ impl UpdateService {
         if self.source_changing.load(Ordering::Acquire) {
             return self.snapshot();
         }
-        if !matches!(
+        if !(matches!(
             self.target.as_str(),
-            "windows-x86_64-nsis" | "android-universal-apk"
-        ) {
+            "windows-x86_64-nsis" | "android-universal-apk" | LINUX_DEB
+        ) || manual && self.target == "linux-browser-deb")
+        {
             self.fail("UPDATE_UNSUPPORTED");
             return self.snapshot();
         }
         let Ok(_op) = self.operation.try_lock() else {
             return self.snapshot();
         };
+        if self.state.lock().is_ok_and(|s| s.phase == "preparing") {
+            return self.snapshot();
+        }
         if !manual {
             let due = self.state.lock().is_ok_and(|s| {
                 s.saved.auto_check && Utc::now().timestamp() - s.saved.last_checked >= 86400
@@ -267,7 +471,7 @@ impl UpdateService {
                 return self.snapshot();
             }
         }
-        self.run("checking", || self.fetch_catalog());
+        self.run("checking", || self.fetch_catalog().map(drop));
         self.snapshot()
     }
 
@@ -279,6 +483,16 @@ impl UpdateService {
         let Ok(_op) = self.operation.try_lock() else {
             return self.snapshot();
         };
+        if self.state.lock().is_ok_and(|s| s.phase == "preparing") {
+            return self.snapshot();
+        }
+        if self
+            .state
+            .lock()
+            .is_ok_and(|s| s.source_error == Some("UPDATE_SOURCE"))
+        {
+            return self.snapshot();
+        }
         if !manual
             && self
                 .state
@@ -313,79 +527,33 @@ impl UpdateService {
         self.canceled.store(true, Ordering::Release);
     }
 
-    /// Cancels a transfer and waits for its real receipt before persisting a fixed
-    /// device-only source. Never rewrites the replay ledger or an install session.
+    /// Cancels a transfer before selecting a built-in download source.
     pub fn set_download_source(&self, source: String) -> String {
-        let selected = match source.as_str() {
-            "memo" => DownloadSource::Memo,
-            "github" => DownloadSource::Github,
-            _ => {
-                if let Ok(mut s) = self.state.lock() {
-                    s.source_error = Some("UPDATE_SOURCE");
-                }
-                return self.snapshot();
-            }
-        };
-        if self.source_changing.swap(true, Ordering::AcqRel) {
-            return self.snapshot();
+        match source.as_str() {
+            "memo" => self.change_transport(DownloadSource::Memo, None),
+            "github" => self.change_transport(DownloadSource::Github, None),
+            _ => self.invalid_source(),
         }
-        self.cancel();
-        {
-            let _op = self.operation.lock().unwrap_or_else(|p| p.into_inner());
-            let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            if s.phase == "preparing" || s.error == Some("UPDATE_STORAGE") {
-                s.source_error = Some("UPDATE_BUSY");
-            } else {
-                let result = {
-                    let temporary = self
-                        .root
-                        .join(format!("transport-{}.tmp", uuid::Uuid::new_v4()));
-                    let result = (|| {
-                        let bytes = serde_json::to_vec(&TransportPreferences {
-                            version: 1,
-                            source: selected,
-                        })
-                        .map_err(|_| "UPDATE_SOURCE")?;
-                        let mut file = private_file(&temporary)?;
-                        file.write_all(&bytes)
-                            .and_then(|_| file.sync_all())
-                            .map_err(|_| "UPDATE_SOURCE")?;
-                        drop(file);
-                        fs::rename(&temporary, self.root.join("transport-preferences.json"))
-                            .map_err(|_| "UPDATE_SOURCE")
-                    })();
-                    let _ = fs::remove_file(temporary);
-                    result
-                };
-                if result.is_ok() {
-                    s.source = selected;
-                    s.source_error = None;
-                    if s.error == Some("UPDATE_CANCELED") {
-                        s.error = None;
-                        s.phase = if s.candidate.is_some() {
-                            "available"
-                        } else {
-                            "idle"
-                        };
-                    }
-                } else {
-                    s.source_error = Some("UPDATE_SOURCE");
-                }
-            }
+    }
+
+    /// Uses the confirmed HTTPS base only for package transport. Catalog and package trust stay fixed.
+    pub fn set_custom_download_base(&self, base_url: String) -> String {
+        if self.bootstrap.is_none() || !native_preferences::valid_mirror(&base_url) {
+            return self.invalid_source();
         }
-        self.source_changing.store(false, Ordering::Release);
-        self.snapshot()
+        match reqwest::Url::parse(&base_url) {
+            Ok(url) => self.change_transport(DownloadSource::Custom, Some(url.into())),
+            Err(_) => self.invalid_source(),
+        }
     }
 
     /// Fixed browser-only Linux entry. It never produces an installable candidate.
     pub fn manual_download_url(&self) -> String {
-        let source = self.state.lock().map_or(DownloadSource::Memo, |s| s.source);
-        match (source, cfg!(target_arch = "x86_64")) {
-            (DownloadSource::Memo, true) => "https://memo.djhx.site/downloads/latest/djhx-memo-linux-amd64.deb",
-            (DownloadSource::Github, true) => "https://github.com/Koril33/djhx-memo/releases/latest/download/djhx-memo-linux-amd64.deb",
-            (DownloadSource::Memo, false) => "https://memo.djhx.site/",
-            (DownloadSource::Github, false) => "https://github.com/Koril33/djhx-memo/releases/latest",
-        }.into()
+        self.state
+            .lock()
+            .ok()
+            .and_then(|state| browser_url(&state))
+            .unwrap_or_default()
     }
 
     /// Persists device-only preferences. Invalid policies are rejected without mutation.
@@ -401,7 +569,16 @@ impl UpdateService {
             let old = s.saved.clone();
             s.saved.auto_check = auto_check;
             s.saved.download_policy = download_policy;
-            if self.persist(&s.saved).is_err() {
+            let persisted = if self.bootstrap.is_some() {
+                native_preferences::change_updates(&self.config_root, |prefs| {
+                    prefs.auto_check = auto_check;
+                    prefs.download_policy.clone_from(&s.saved.download_policy);
+                })
+                .map_err(|_| "UPDATE_STORAGE")
+            } else {
+                self.persist(&s.saved)
+            };
+            if persisted.is_err() {
                 s.saved = old;
                 s.error = Some("UPDATE_STORAGE");
             }
@@ -435,6 +612,15 @@ impl UpdateService {
                 return Err("UPDATE_BUSY");
             }
             let _op = self.operation.try_lock().map_err(|_| "UPDATE_BUSY")?;
+            if self
+                .state
+                .lock()
+                .map_err(|_| "UPDATE_STORAGE")?
+                .source_error
+                == Some("UPDATE_SOURCE")
+            {
+                return Err("UPDATE_SOURCE");
+            }
             if self.state.lock().map_err(|_| "UPDATE_STORAGE")?.error == Some("UPDATE_STORAGE") {
                 return Err("UPDATE_STORAGE");
             }
@@ -443,7 +629,7 @@ impl UpdateService {
             if self.candidate()? != prior {
                 return Err("UPDATE_CHANGED");
             }
-            self.verify_file(&prior)?;
+            self.verify_cached_package(&prior)?;
             let mut s = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
             s.saved.attempted = Some(prior.version.clone());
             self.persist(&s.saved)?;
@@ -463,6 +649,38 @@ impl UpdateService {
         }
     }
 
+    /// Copies the currently verified package to a new platform-authorized file.
+    /// This method is native-only and does not install or expose the cached file path.
+    pub fn save_verified_package(&self, destination: String) -> String {
+        match self.export_package(Path::new(&destination)) {
+            Ok(()) => "OK",
+            Err(code) => code,
+        }
+        .into()
+    }
+
+    /// Clears only the updater's own files while the operation gate is idle.
+    /// The replay anchor and accepted catalog state are outside the cache.
+    pub fn clear_package_cache(&self) -> String {
+        let result = (|| {
+            let _operation = self.operation.try_lock().map_err(|_| "UPDATE_BUSY")?;
+            let mut state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            if self.source_changing.load(Ordering::Acquire) || state.phase == "preparing" {
+                return Err("UPDATE_BUSY");
+            }
+            self.remove_owned_package()?;
+            clean_staging(&self.root)?;
+            if state.phase == "ready" {
+                state.phase = "available";
+            }
+            state.downloaded = 0;
+            state.downloaded_from = None;
+            state.observed_package_url = None;
+            Ok(())
+        })();
+        result.err().unwrap_or("OK").into()
+    }
+
     /// Marks a canceled/failed handoff; successful installs are confirmed on next startup.
     pub fn installation_failed(&self) {
         self.fail("UPDATE_INSTALL");
@@ -474,14 +692,15 @@ impl UpdateService {
 pub fn validate_published_catalog(envelope: &[u8]) -> std::result::Result<String, String> {
     let trust: Trust = serde_json::from_str(TRUST).map_err(|_| "UPDATE_CATALOG")?;
     let (catalog, _, sequence) =
-        decode(envelope, &trust, Utc::now().timestamp()).map_err(str::to_owned)?;
+        decode(envelope, &trust, Utc::now().timestamp(), APPLICATION_ID).map_err(str::to_owned)?;
     for (target, release) in &catalog.targets {
-        validate_release(release, target, "app.djhx.memo", &trust).map_err(str::to_owned)?;
+        validate_release(release, target, APPLICATION_ID, &trust).map_err(str::to_owned)?;
     }
     Ok(sequence.to_string())
 }
 
-/// Checks a local publishing asset against signed size/hash and the pinned Windows package key.
+/// Checks a publishing asset against signed size/hash, the pinned Windows package key,
+/// or the DEB control metadata from system dpkg-deb on Linux.
 /// APK certificate/manifest identity additionally requires native Android/build-tools verification.
 pub fn validate_published_asset(
     envelope: &[u8],
@@ -490,9 +709,11 @@ pub fn validate_published_asset(
 ) -> std::result::Result<(), String> {
     let trust: Trust = serde_json::from_str(TRUST).map_err(|_| "UPDATE_CATALOG")?;
     let (catalog, _, _) =
-        decode(envelope, &trust, Utc::now().timestamp()).map_err(str::to_owned)?;
+        decode(envelope, &trust, Utc::now().timestamp(), APPLICATION_ID).map_err(str::to_owned)?;
+    // Publishers may retain the signed metadata and bytes of a withdrawn target.
+    // Client and helper candidate selection independently consult active_release.
     let release = catalog.targets.get(target).ok_or("UPDATE_UNAVAILABLE")?;
-    validate_release(release, target, "app.djhx.memo", &trust).map_err(str::to_owned)?;
+    validate_release(release, target, APPLICATION_ID, &trust).map_err(str::to_owned)?;
     let mut file = File::open(path).map_err(|_| "UPDATE_STORAGE")?;
     copy_verified(
         &mut file,
@@ -505,7 +726,88 @@ pub fn validate_published_asset(
     verify_package_signature(path, release, target, &trust).map_err(str::to_owned)
 }
 
+impl Runtime {
+    fn set_transport(&mut self, source: DownloadSource, base: Option<String>) {
+        if self.source != source || self.custom_base_url != base {
+            self.downloaded_from = None;
+            self.observed_package_url = None;
+            if self.phase == "ready" {
+                self.phase = "available";
+            }
+        }
+        self.source = source;
+        self.custom_base_url = base;
+    }
+}
+
+fn browser_url(state: &Runtime) -> Option<String> {
+    if state.source_error == Some("UPDATE_SOURCE") {
+        return None;
+    }
+    Some(match (state.source, cfg!(target_arch = "x86_64")) {
+        (DownloadSource::Memo, true) => "https://memo.djhx.site/downloads/latest/djhx-memo-linux-amd64.deb",
+        (DownloadSource::Github, true) => "https://github.com/Koril33/djhx-memo/releases/latest/download/djhx-memo-linux-amd64.deb",
+        (DownloadSource::Memo, false) => "https://memo.djhx.site/",
+        (DownloadSource::Github, false) => "https://github.com/Koril33/djhx-memo/releases/latest",
+        (DownloadSource::Custom, true) => {
+            let version = state.linux_release_version.as_ref()?;
+            let base = state.custom_base_url.as_deref()?;
+            let file = format!("djhx-memo-{version}-linux-amd64.deb");
+            return format_mirror(base, &format!("v{version}"), &file).ok();
+        }
+        (DownloadSource::Custom, false) => return None,
+    }.into())
+}
+
 impl UpdateService {
+    fn invalid_source(&self) -> String {
+        if let Ok(mut state) = self.state.lock() {
+            state.source_error = Some("UPDATE_SOURCE");
+        }
+        self.snapshot()
+    }
+
+    fn change_transport(&self, source: DownloadSource, base: Option<String>) -> String {
+        if self.source_changing.swap(true, Ordering::AcqRel) {
+            return self.snapshot();
+        }
+        self.cancel();
+        {
+            let _op = self.operation.lock().unwrap_or_else(|p| p.into_inner());
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.phase == "preparing" || state.error == Some("UPDATE_STORAGE") {
+                state.source_error = Some("UPDATE_BUSY");
+            } else {
+                let saved = if self.bootstrap.is_some() {
+                    native_preferences::change_updates(&self.config_root, |prefs| {
+                        prefs.set_source(source.as_str(), base.clone());
+                    })
+                } else {
+                    write_json(
+                        &self.config_root.join("transport-preferences.json"),
+                        &TransportPreferences { version: 1, source },
+                    )
+                };
+                if saved.is_ok() {
+                    state.set_transport(source, base);
+                    state.source_error = None;
+                    if state.error == Some("UPDATE_CANCELED") {
+                        state.error = None;
+                        state.phase = if state.candidate.is_some() {
+                            "available"
+                        } else {
+                            "idle"
+                        };
+                    }
+                } else {
+                    state.source_error = Some("UPDATE_SOURCE");
+                }
+            }
+        }
+        self.source_changing.store(false, Ordering::Release);
+        self.snapshot()
+    }
+    #[cfg(test)]
     fn open(
         root: PathBuf,
         target: String,
@@ -514,23 +816,103 @@ impl UpdateService {
         application_id: String,
         trust: Trust,
     ) -> Self {
-        let saved_path = root.join("state.json");
+        Self::open_paths(
+            root.clone(),
+            root.clone(),
+            root,
+            None,
+            true,
+            target,
+            version,
+            version_code,
+            application_id,
+            trust,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "single platform adapter construction boundary"
+    )]
+    fn open_paths(
+        root: PathBuf,
+        config_root: PathBuf,
+        state_root: PathBuf,
+        bootstrap: Option<(PathBuf, Context)>,
+        initialized: bool,
+        target: String,
+        version: String,
+        version_code: u64,
+        application_id: String,
+        trust: Trust,
+    ) -> Self {
         let loaded: Result<Saved> = (|| {
-            fs::create_dir_all(&root).map_err(|_| "UPDATE_STORAGE")?;
-            clean_staging(&root)?;
-            if saved_path.exists() {
-                serde_json::from_slice(&fs::read(saved_path).map_err(|_| "UPDATE_STORAGE")?)
-                    .map_err(|_| "UPDATE_STORAGE")
-            } else {
-                Ok(Saved {
-                    auto_check: true,
-                    download_policy: default_download(),
-                    ..Saved::default()
-                })
+            if !initialized {
+                return Err("UPDATE_STORAGE");
             }
+            if bootstrap.is_some() {
+                private_directory(&root).map_err(|_| "UPDATE_STORAGE")?;
+            } else {
+                fs::create_dir_all(&root).map_err(|_| "UPDATE_STORAGE")?;
+            }
+            clean_staging(&root)?;
+            let saved_path = state_root.join(if bootstrap.is_some() {
+                "update-state.json"
+            } else {
+                "state.json"
+            });
+            let mut saved = Saved {
+                auto_check: true,
+                download_policy: default_download(),
+                ..Saved::default()
+            };
+            if let Some((directory, context)) = &bootstrap {
+                let prefs =
+                    native_preferences::updates(&config_root).map_err(|_| "UPDATE_STORAGE")?;
+                saved.auto_check = prefs.auto_check;
+                saved.download_policy = prefs.download_policy;
+                if file_exists(&saved_path).map_err(|_| "UPDATE_STORAGE")? {
+                    let state = OrdinaryState::load(&saved_path, context)?;
+                    saved.sequence = decimal(&state.accepted_sequence).ok_or("UPDATE_STORAGE")?;
+                    saved.digest = state.accepted_digest.unwrap_or_default();
+                    saved.last_checked = state
+                        .last_checked_at
+                        .as_deref()
+                        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                        .map_or(0, |t| t.timestamp());
+                    saved.deferred = state.deferred_version.unwrap_or_default();
+                    saved.attempted = state.attempted_version;
+                }
+                let anchor: ReplayAnchor = read_json(&directory.join("replay-anchor.json"))
+                    .map_err(|_| "UPDATE_STORAGE")?;
+                let sequence = anchor.sequence(context).map_err(|_| "UPDATE_STORAGE")?;
+                let digest = anchor.digest.unwrap_or_default();
+                if saved.sequence > sequence || saved.sequence == sequence && saved.digest != digest
+                {
+                    return Err("UPDATE_STORAGE");
+                }
+                saved.sequence = sequence;
+                saved.digest = digest;
+            } else if file_exists(&saved_path).map_err(|_| "UPDATE_STORAGE")? {
+                saved = read_json(&saved_path).map_err(|_| "UPDATE_STORAGE")?;
+            }
+            Ok(saved)
         })();
         let error = loaded.as_ref().err().copied();
-        let (source, source_error) = load_source(&root);
+        let (source, custom_base_url, source_error) = if bootstrap.is_some() {
+            match native_preferences::updates(&config_root) {
+                Ok(prefs) => match prefs.source.as_str() {
+                    "memo" => (DownloadSource::Memo, None, None),
+                    "github" => (DownloadSource::Github, None, None),
+                    "custom" => (DownloadSource::Custom, prefs.custom_base_url, None),
+                    _ => (DownloadSource::Memo, None, Some("UPDATE_SOURCE")),
+                },
+                Err(_) => (DownloadSource::Memo, None, Some("UPDATE_SOURCE")),
+            }
+        } else {
+            let (source, error) = load_source(&config_root);
+            (source, None, error)
+        };
         let mut saved = loaded.unwrap_or_default();
         let phase = if error.is_some() {
             "failed"
@@ -542,6 +924,9 @@ impl UpdateService {
         };
         Self {
             root,
+            config_root,
+            state_root,
+            bootstrap,
             target,
             version,
             version_code,
@@ -556,6 +941,11 @@ impl UpdateService {
                 source,
                 source_error,
                 downloaded_from: None,
+                custom_base_url,
+                observed_package_url: None,
+                catalog_verified: false,
+                catalog_expires_at: 0,
+                linux_release_version: None,
             }),
             operation: Mutex::new(()),
             canceled: AtomicBool::new(false),
@@ -573,20 +963,53 @@ impl UpdateService {
     fn package_path(&self) -> PathBuf {
         self.root.join("package.bin")
     }
+    fn remove_owned_package(&self) -> Result<()> {
+        crate::storage_paths::check_private_directory(&self.root).map_err(|_| "UPDATE_STORAGE")?;
+        let receipt = self.root.join("package-receipt.json");
+        if file_exists(&receipt).map_err(|_| "UPDATE_STORAGE")? {
+            let metadata: PackageReceipt = read_json(&receipt).map_err(|_| "UPDATE_STORAGE")?;
+            if metadata.application_id != self.application_id || metadata.target != self.target {
+                return Err("UPDATE_STORAGE");
+            }
+            if file_exists(&self.package_path()).map_err(|_| "UPDATE_STORAGE")? {
+                fs::remove_file(self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
+            }
+            fs::remove_file(receipt).map_err(|_| "UPDATE_STORAGE")?;
+        }
+        Ok(())
+    }
     fn persist(&self, saved: &Saved) -> Result<()> {
-        let path = self
-            .root
-            .join(format!("state-{}.tmp", uuid::Uuid::new_v4()));
-        let bytes = serde_json::to_vec(saved).map_err(|_| "UPDATE_STORAGE")?;
-        let result = (|| {
-            let mut file = private_file(&path)?;
-            file.write_all(&bytes).map_err(|_| "UPDATE_STORAGE")?;
-            file.sync_all().map_err(|_| "UPDATE_STORAGE")?;
-            drop(file);
-            fs::rename(&path, self.root.join("state.json")).map_err(|_| "UPDATE_STORAGE")
-        })();
-        let _ = fs::remove_file(path);
-        result
+        let Some((_, context)) = &self.bootstrap else {
+            return write_json(&self.state_root.join("state.json"), saved)
+                .map_err(|_| "UPDATE_STORAGE");
+        };
+        let path = self.state_root.join("update-state.json");
+        let revision = if file_exists(&path).map_err(|_| "UPDATE_STORAGE")? {
+            let old = OrdinaryState::load(&path, context)?;
+            decimal(&old.revision)
+                .and_then(|n| n.checked_add(1))
+                .ok_or("UPDATE_STORAGE")?
+        } else {
+            1
+        };
+        let next = OrdinaryState {
+            document_type: "update_state".into(),
+            format_version: 1,
+            context_id: context.context_id,
+            revision: revision.to_string(),
+            accepted_sequence: saved.sequence.to_string(),
+            accepted_digest: (saved.sequence > 0).then(|| saved.digest.clone()),
+            last_checked_at: (saved.last_checked != 0)
+                .then(|| {
+                    DateTime::from_timestamp(saved.last_checked, 0)
+                        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                })
+                .flatten(),
+            deferred_version: (!saved.deferred.is_empty()).then(|| saved.deferred.clone()),
+            attempted_version: saved.attempted.clone(),
+            installer: None,
+        };
+        write_json(&path, &next).map_err(|_| "UPDATE_STORAGE")
     }
     fn fail(&self, code: &'static str) {
         if let Ok(mut s) = self.state.lock() {
@@ -611,6 +1034,12 @@ impl UpdateService {
             s.error = None;
             if phase == "downloading" {
                 s.downloaded = 0;
+                s.downloaded_from = None;
+                s.observed_package_url = None;
+            }
+            if phase == "checking" {
+                s.catalog_verified = false;
+                s.linux_release_version = None;
             }
         }
         if let Err(e) = f() {
@@ -621,31 +1050,37 @@ impl UpdateService {
         self.transport_client(false)
     }
     fn transport_client(&self, mirror: bool) -> Result<reqwest::blocking::Client> {
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| "UPDATE_NETWORK")?
-        .with_root_certificates(rustls::RootCertStore::from_iter(
-            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-        ))
-        .with_no_client_auth();
-        reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(600))
-            .user_agent(format!("djhx-memo-updater/{}", self.version))
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if mirror || attempt.previous().len() >= 5 || !allowed_url(attempt.url()) {
-                    attempt.error("untrusted update redirect")
-                } else {
-                    attempt.follow()
-                }
-            }))
-            .build()
-            .map_err(|_| "UPDATE_NETWORK")
+        update_client(mirror, &self.version)
     }
-    fn fetch_catalog(&self) -> Result<()> {
+}
+
+fn update_client(mirror: bool, version: &str) -> Result<reqwest::blocking::Client> {
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| "UPDATE_NETWORK")?
+    .with_root_certificates(rustls::RootCertStore::from_iter(
+        webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+    ))
+    .with_no_client_auth();
+    reqwest::blocking::Client::builder()
+        .use_preconfigured_tls(tls)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(600))
+        .user_agent(format!("djhx-memo-updater/{version}"))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if mirror || attempt.previous().len() >= 5 || !allowed_url(attempt.url()) {
+                attempt.error("untrusted update redirect")
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+        .map_err(|_| "UPDATE_NETWORK")
+}
+impl UpdateService {
+    fn fetch_catalog(&self) -> Result<Vec<u8>> {
         if self.trust.catalog_keys.is_empty() {
             return Err("UPDATE_NOT_CONFIGURED");
         }
@@ -664,67 +1099,107 @@ impl UpdateService {
         }
         let mut bytes = Vec::new();
         response
-            .take(MAX_FEED + 1)
+            .take(MAX_CATALOG_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "UPDATE_NETWORK")?;
-        let (catalog, digest, sequence) = decode(&bytes, &self.trust, Utc::now().timestamp())?;
+        self.accept_catalog(&bytes, Utc::now().timestamp())?;
+        Ok(bytes)
+    }
+    fn accept_catalog(&self, bytes: &[u8], now: i64) -> Result<()> {
+        let (catalog, digest, sequence) = decode(bytes, &self.trust, now, APPLICATION_ID)?;
         let mut s = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
         if s.error == Some("UPDATE_STORAGE") {
             return Err("UPDATE_STORAGE");
         }
         check_replay(&s.saved, sequence, &digest)?;
-        let release = catalog
-            .targets
-            .get(&self.target)
-            .filter(|r| {
-                !catalog
-                    .withdrawn
-                    .contains(&format!("{}@{}", self.target, r.version))
-            })
-            .cloned();
+        // The legacy browser adapter can discover a version but cannot install it.
+        let browser = self.target == "linux-browser-deb";
+        let signed_target = if browser {
+            "windows-x86_64-nsis"
+        } else {
+            self.target.as_str()
+        };
+        let release = catalog.active_release(signed_target).cloned();
         if let Some(r) = &release {
-            validate_release(r, &self.target, &self.application_id, &self.trust)?;
+            validate_release(r, signed_target, &self.application_id, &self.trust)?;
         }
+        let linux_unavailable = self.target == LINUX_DEB && release.is_none();
+        let browser_version = if browser || self.target == LINUX_DEB {
+            release.as_ref().map(|r| r.version.clone())
+        } else {
+            None
+        };
         let release = release.filter(|r| {
-            Version::parse(&r.version).ok() > Version::parse(&self.version).ok()
+            !browser
+                && Version::parse(&r.version).ok() > Version::parse(&self.version).ok()
                 && r.android
                     .as_ref()
                     .is_none_or(|a| a.version_code > self.version_code)
         });
         let old = s.saved.clone();
+        if let Some((directory, context)) = &self.bootstrap {
+            ReplayAnchor::advance(
+                &directory.join("replay-anchor.json"),
+                context,
+                sequence,
+                &digest,
+            )
+            .map_err(|_| "UPDATE_STORAGE")?;
+        }
         s.saved.sequence = sequence;
         s.saved.digest = digest;
-        s.saved.last_checked = Utc::now().timestamp();
+        s.saved.last_checked = now;
         if self.persist(&s.saved).is_err() {
             s.saved = old;
             return Err("UPDATE_STORAGE");
         }
+        if s.candidate != release {
+            s.downloaded_from = None;
+            s.observed_package_url = None;
+        }
+        s.catalog_verified = true;
+        s.catalog_expires_at = DateTime::parse_from_rfc3339(&catalog.expires_at)
+            .map_err(|_| "UPDATE_CATALOG")?
+            .timestamp();
+        s.linux_release_version = browser_version;
         s.candidate = release;
         s.phase = if s.candidate.is_some() {
             "available"
+        } else if linux_unavailable {
+            "unavailable"
         } else {
             "up_to_date"
         };
         s.error = None;
         drop(s);
+        if linux_unavailable {
+            self.remove_owned_package()?;
+        }
         if let Ok(release) = self.candidate()
-            && self.verify_file(&release).is_ok()
+            && let Ok(receipt) = self.verify_cached_package(&release)
         {
-            self.state.lock().map_err(|_| "UPDATE_STORAGE")?.phase = "ready";
+            let mut state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            state.phase = "ready";
+            state.downloaded_from = Some(receipt.source);
+            state.observed_package_url = receipt.redirect_url;
         }
         Ok(())
     }
     fn download_inner(&self) -> Result<()> {
+        self.check_cached_catalog()?;
         let release = self.candidate()?;
-        let source = self.state.lock().map_err(|_| "UPDATE_STORAGE")?.source;
-        let url = download_url(&release, &self.target, source)?;
+        let (source, base) = {
+            let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            (state.source, state.custom_base_url.clone())
+        };
+        let url = download_url_for(&release, &self.target, source, base.as_deref())?;
         let partial = self
             .root
             .join(format!("package-{}.part", uuid::Uuid::new_v4()));
         let result = (|| {
             let mut response = self
-                .transport_client(source == DownloadSource::Memo)?
-                .get(url)
+                .transport_client(source != DownloadSource::Github)?
+                .get(&url)
                 .send()
                 .map_err(|_| "UPDATE_NETWORK")?;
             if !response.status().is_success() {
@@ -746,48 +1221,158 @@ impl UpdateService {
             )?;
             file.sync_all().map_err(|_| "UPDATE_STORAGE")?;
             drop(file);
-            self.verify_desktop_signature(&partial, &release)?;
+            self.verify_platform_asset(&partial, &release)?;
             fs::rename(&partial, self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
-            self.state.lock().map_err(|_| "UPDATE_STORAGE")?.phase = "ready";
-            self.state
-                .lock()
-                .map_err(|_| "UPDATE_STORAGE")?
-                .downloaded_from = Some(source);
+            let mut observed = response.url().clone();
+            // Download redirects may carry signed query parameters.
+            observed.set_query(None);
+            observed.set_fragment(None);
+            let redirected = (observed.as_str() != url).then(|| observed.to_string());
+            let receipt = PackageReceipt {
+                application_id: self.application_id.clone(),
+                target: self.target.clone(),
+                version: release.version.clone(),
+                sha256: release.sha256.clone(),
+                source,
+                selected_url: url,
+                redirect_url: redirected,
+            };
+            write_json(&self.root.join("package-receipt.json"), &receipt)
+                .map_err(|_| "UPDATE_STORAGE")?;
+            let mut state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            state.phase = "ready";
+            state.downloaded_from = Some(source);
+            state.observed_package_url = receipt.redirect_url;
             Ok(())
         })();
         let _ = fs::remove_file(partial);
         result
     }
+    fn export_package(&self, target: &Path) -> Result<()> {
+        let _operation = self.operation.try_lock().map_err(|_| "UPDATE_BUSY")?;
+        if self.target == "system-managed"
+            || !target.is_absolute()
+            || self.source_changing.load(Ordering::Acquire)
+        {
+            return Err("UPDATE_UNSUPPORTED");
+        }
+        {
+            let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            if state.phase != "ready" || !state.catalog_verified || state.source_error.is_some() {
+                return Err("UPDATE_UNAVAILABLE");
+            }
+        }
+        let package = self.candidate()?;
+        self.verify_cached_package(&package)?;
+        if file_exists(target).map_err(|_| "UPDATE_STORAGE")? {
+            return Err("UPDATE_STORAGE");
+        }
+        let parent = target.parent().ok_or("UPDATE_STORAGE")?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| "UPDATE_STORAGE")?;
+        let mut file =
+            crate::attachments::open_input(&self.package_path()).map_err(|_| "UPDATE_PACKAGE")?;
+        copy_verified(
+            &mut file,
+            &mut temp,
+            &package,
+            &AtomicBool::new(false),
+            |_| Ok(()),
+        )?;
+        temp.as_file().sync_all().map_err(|_| "UPDATE_STORAGE")?;
+        temp.persist_noclobber(target)
+            .map_err(|_| "UPDATE_STORAGE")?;
+        #[cfg(unix)]
+        File::open(parent)
+            .and_then(|folder| folder.sync_all())
+            .map_err(|_| "UPDATE_STORAGE")?;
+        Ok(())
+    }
+
+    fn verify_cached_package(&self, release: &Release) -> Result<PackageReceipt> {
+        let receipt: PackageReceipt =
+            read_json(&self.root.join("package-receipt.json")).map_err(|_| "UPDATE_PACKAGE")?;
+        let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+        let expected = download_url_for(
+            release,
+            &self.target,
+            state.source,
+            state.custom_base_url.as_deref(),
+        )?;
+        if receipt.application_id != self.application_id
+            || receipt.target != self.target
+            || receipt.version != release.version
+            || receipt.sha256 != release.sha256
+            || receipt.source != state.source
+            || receipt.selected_url != expected
+            || receipt.redirect_url.as_deref().is_some_and(|url| {
+                state.source != DownloadSource::Github
+                    || reqwest::Url::parse(url).map_or(true, |url| {
+                        !allowed_url(&url) || url.query().is_some() || url.fragment().is_some()
+                    })
+            })
+        {
+            return Err("UPDATE_PACKAGE");
+        }
+        drop(state);
+        if let Err(code) = self.verify_file(release) {
+            if self.target == LINUX_DEB && code == "UPDATE_PACKAGE" {
+                self.remove_owned_package()?;
+            }
+            return Err(code);
+        }
+        Ok(receipt)
+    }
+
     fn verify_file(&self, release: &Release) -> Result<()> {
         let path = self.package_path();
         let metadata = fs::symlink_metadata(&path).map_err(|_| "UPDATE_PACKAGE")?;
         if !metadata.is_file() || metadata.len() != release.size {
             return Err("UPDATE_PACKAGE");
         }
-        let mut file = File::open(&path).map_err(|_| "UPDATE_PACKAGE")?;
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 65536];
-        loop {
-            let n = file.read(&mut buffer).map_err(|_| "UPDATE_PACKAGE")?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buffer[..n]);
-        }
-        if format!("{:x}", hash.finalize()) != release.sha256 {
-            return Err("UPDATE_PACKAGE");
-        }
-        self.verify_desktop_signature(&path, release)
+        let mut file = crate::attachments::open_input(&path).map_err(|_| "UPDATE_PACKAGE")?;
+        copy_verified(
+            &mut file,
+            &mut std::io::sink(),
+            release,
+            &AtomicBool::new(false),
+            |_| Ok(()),
+        )
+        .map_err(|_| "UPDATE_PACKAGE")?;
+        self.verify_platform_asset(&path, release)
     }
-    fn verify_desktop_signature(&self, path: &Path, release: &Release) -> Result<()> {
+    fn verify_platform_asset(&self, path: &Path, release: &Release) -> Result<()> {
+        if self.target == LINUX_DEB {
+            self.check_cached_catalog()?;
+            linux_deb::check_upgrade(&self.version, &release.version)?;
+        }
         verify_package_signature(path, release, &self.target, &self.trust)
+    }
+    fn check_cached_catalog(&self) -> Result<()> {
+        if self.target == LINUX_DEB {
+            let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            if !state.catalog_verified || state.catalog_expires_at <= Utc::now().timestamp() {
+                return Err("UPDATE_EXPIRED");
+            }
+        }
+        Ok(())
     }
 }
 
+#[cfg(test)]
 fn download_url(release: &Release, target: &str, source: DownloadSource) -> Result<String> {
+    download_url_for(release, target, source, None)
+}
+
+fn download_url_for(
+    release: &Release,
+    target: &str,
+    source: DownloadSource,
+    custom_base_url: Option<&str>,
+) -> Result<String> {
     let suffix = match target {
         "windows-x86_64-nsis" => "windows-x64-setup.exe",
         "android-universal-apk" => "android.apk",
+        LINUX_DEB => "linux-amd64.deb",
         _ => return Err("UPDATE_UNSUPPORTED"),
     };
     let filename = format!("djhx-memo-{}-{suffix}", release.version);
@@ -803,7 +1388,23 @@ fn download_url(release: &Release, target: &str, source: DownloadSource) -> Resu
         DownloadSource::Memo => {
             format!("https://memo.djhx.site/downloads/releases/{tag}/{filename}")
         }
+        DownloadSource::Custom => {
+            format_mirror(custom_base_url.ok_or("UPDATE_SOURCE")?, &tag, &filename)?
+        }
     })
+}
+
+fn format_mirror(base: &str, tag: &str, filename: &str) -> Result<String> {
+    if !native_preferences::valid_mirror(base) {
+        return Err("UPDATE_SOURCE");
+    }
+    let mut url = reqwest::Url::parse(base).map_err(|_| "UPDATE_SOURCE")?;
+    url.path_segments_mut()
+        .map_err(|_| "UPDATE_SOURCE")?
+        .pop_if_empty()
+        .push(tag)
+        .push(filename);
+    Ok(url.into())
 }
 
 fn verify_package_signature(
@@ -812,7 +1413,10 @@ fn verify_package_signature(
     target: &str,
     trust: &Trust,
 ) -> Result<()> {
-    if target != "windows-x86_64-nsis" {
+    if target == LINUX_DEB {
+        return linux_deb::package_identity(path, &release.version);
+    }
+    if !matches!(target, "windows-x86_64-nsis" | cli::WINDOWS | cli::LINUX) {
         return Ok(());
     }
     let key = release
@@ -827,10 +1431,11 @@ fn verify_package_signature(
     let text = std::str::from_utf8(&decoded).map_err(|_| "UPDATE_SIGNATURE")?;
     let sig = Signature::decode(text).map_err(|_| "UPDATE_SIGNATURE")?;
     // Tauri's version binding is checked again by restore_update/install.
-    if !sig
-        .trusted_comment()
-        .split('\t')
-        .any(|part| part == format!("version:{}", release.version))
+    if target == "windows-x86_64-nsis"
+        && !sig
+            .trusted_comment()
+            .split('\t')
+            .any(|part| part == format!("version:{}", release.version))
     {
         return Err("UPDATE_SIGNATURE");
     }
@@ -890,8 +1495,13 @@ fn public_key(encoded: &str) -> Result<PublicKey> {
     PublicKey::decode(std::str::from_utf8(&bytes).map_err(|_| "UPDATE_SIGNATURE")?)
         .map_err(|_| "UPDATE_SIGNATURE")
 }
-fn decode(bytes: &[u8], trust: &Trust, now: i64) -> Result<(Catalog, String, u64)> {
-    if bytes.len() as u64 > MAX_FEED {
+fn decode(
+    bytes: &[u8],
+    trust: &Trust,
+    now: i64,
+    application_id: &str,
+) -> Result<(Catalog, String, u64)> {
+    if bytes.len() as u64 > MAX_CATALOG_BYTES {
         return Err("UPDATE_CATALOG");
     }
     let env: Envelope = serde_json::from_slice(bytes).map_err(|_| "UPDATE_CATALOG")?;
@@ -915,7 +1525,7 @@ fn decode(bytes: &[u8], trust: &Trust, now: i64) -> Result<(Catalog, String, u64
         .parse::<u64>()
         .map_err(|_| "UPDATE_CATALOG")?;
     if catalog.schema_version != 1
-        || catalog.application_id != "app.djhx.memo"
+        || catalog.application_id != application_id
         || catalog.channel != "stable"
         || sequence == 0
         || sequence.to_string() != catalog.sequence
@@ -962,6 +1572,30 @@ fn validate_release(r: &Release, target: &str, application_id: &str, trust: &Tru
         return Err("UPDATE_INCOMPATIBLE");
     }
     match target {
+        LINUX_DEB => {
+            if application_id != APPLICATION_ID
+                || r.android.is_some()
+                || r.signature.is_some()
+                || r.package_key_id.is_some()
+                || r.sha256.bytes().any(|b| b.is_ascii_uppercase())
+            {
+                return Err("UPDATE_CATALOG");
+            }
+            download_url_for(r, target, DownloadSource::Github, None)?;
+        }
+        cli::WINDOWS | cli::LINUX if application_id == cli::APP => {
+            let file = cli::asset_name(target, &r.version);
+            if r.android.is_some()
+                || url.path_segments().and_then(|mut p| p.next_back()) != Some(file.as_str())
+                || r.signature.is_none()
+                || !r
+                    .package_key_id
+                    .as_ref()
+                    .is_some_and(|k| trust.package_keys.contains_key(k))
+            {
+                return Err("UPDATE_INCOMPATIBLE");
+            }
+        }
         "windows-x86_64-nsis" if r.android.is_none() && url.path().ends_with(".exe") => {
             if r.signature.is_none()
                 || !r

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: djhx-memo Web API
-  version: "0.2.15"
+  version: "0.3.4"
   description: Web 专项首版契约。浏览器使用同源 Cookie 与会话绑定。原生设备接口另见 openapi.yaml。
 servers:
   - url: /web-api

@@ -1,5 +1,7 @@
 # UI 与 core 的接口边界
 
+> 0.3.0 的[存储行为契约](client-storage.md)、[S0 格式/预算](client-storage-s0.md)与[StorageService 目标接口](client-storage-api.md)已细化，接口实现待开始；下表不是这些能力已存在的声明。特权设置可展示受控路径，笔记/Markdown 不获得任意文件访问权限。
+
 0.1.4 增量以[单条彻底删除与协议 2 契约](permanent-deletion.md)为准，替代下文旧基线中不提供永久删除及保留正文的对应范围。普通删除/恢复行为不变；永久删除不生成冲突副本。
 
 状态：语言无关的接口契约；Rust/UniFFI 和 Tauri 包装名称可遵循各语言风格，行为不得变化。具体类型定义随实现提交，本轮不生成绑定代码。

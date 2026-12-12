@@ -12,8 +12,8 @@
     "source_sha256": "1970cef1201bc15581156631df4c403c217626b92f7f30944b7e0d8296771cb4"
   },
   "identity": {
-    "application_id": "app.djhx.memo",
+    "application_id": "site.djhx.memo",
     "binary": "djhx-memo",
-    "windows_install_identity": "简记"
+    "windows_install_identity": "site.djhx.memo"
   }
 }

@@ -1,5 +1,8 @@
 # v1 平台桥接接口
 
+> 0.3.0 待实施的特权存储桥接、成功/失败信封及 STORAGE_* 稳定错误以[存储 API](client-storage-api.md)和[S0 格式](client-storage-s0.md)为准，不复用普通笔记 action 取得本机文件权限。
+> 0.3.0 的[存储规范](client-storage.md)待实施；本页现有构造器、固定 source 和不返回文件路径的笔记接口仍反映现有实现。新增路径设置、镜像和备份的目标签名已在存储 API 细化，仍待编码，不将任意路径/URL 参数开放给 Markdown。
+
 0.1.4 增量以[单条彻底删除与协议 2 契约](permanent-deletion.md)为准，替代下文旧基线中不提供永久删除及保留正文的对应范围。普通删除/恢复行为不变；永久删除不生成冲突副本。
 
 本文件细化 [core-api](core-api.md) 的语言包装，不改变同步协议。Rust 导出 UniFFI 对象 `MemoApp`，桌面 Rust 后端直接使用同一对象。所有调用在平台的后台线程执行。
@@ -16,7 +19,7 @@
 
 构造：`MemoApp(root: String, credentials: CredentialStore, allow_insecure_http: bool)`。`root` 由平台选择，不能来自笔记正文或前端任意路径。发布构建传入 false；测试/调试构建可以显式传入 true。
 
-`CredentialStore` 回调提供 `load(profile_id) -> String?`、`save(profile_id, token) -> bool`、`remove(profile_id)`；save=false 表示只驻留进程并向用户提示。token 不返回 UI。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化。
+`CredentialStore` 提供 `load(key) -> String?`、`save(key, token) -> bool` 和 `remove(key)`。S2 由 core 以引导上下文、活动数据集、空间及设备组成不透明键，原生回调直接使用该键。保存失败时令牌只留在进程内，UI 提示该状态。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化，UI 不接收秘密或系统凭据键。
 
 `invoke(request_json: String) -> String` 接收 JSON 对象，以 `action` 区分操作。返回 `{"ok":true,"data":...}` 或 `{"ok":false,"error":{"code":"...","message":"...","retryable":false}}`。错误不含正文、密码或 token。
 
@@ -42,7 +45,7 @@
 | export | include_deleted=false, deleted_only=false | `{filename,bytes_base64}`，ZIP 由核心生成；deleted_only=true 仅导出回收站，优先于 include_deleted |
 | login | server_url, username, password, device_name | `{profile,import_count,credential_persistent}` |
 | register | 同 login，加 invite_code | 同 login |
-| switch | profile_id | ProfileInfo；本机 id 为 `local` |
+| switch | profile_id | ProfileInfo；`local` 是本机空间选择器。返回值使用该数据集实际空间 UUID |
 | import | source_profile_id="local", ids（可省略，表示全部 active） | `{imported}`；当前目标必须为账号空间 |
 | logout | 无 | `{remote_revoked}`；即使离线也清除凭据、回本机空间 |
 | devices | 无 | 设备数组，字段同 OpenAPI Device |
@@ -135,3 +138,25 @@ Tauri `update_invoke`新增固定意图`source`（字段`downloadSource`只为me
 ## 已吊销设备记录移除
 
 `forget_device` 输入 `{action:"forget_device",profile_id,id}`，成功 `{forgotten:true}`；仅当前账号空间可调用，UUID非法为 INVALID_REQUEST；服务端 DEVICE_NOT_REVOKED/NOT_FOUND/AUTH_REQUIRED 如实返回，不因移除记录清其他本地空间或凭据。设备数组可选 `can_remove:boolean`，旧服务缺字段表示不提供入口。
+
+## CLI 单次会话
+
+`MemoApp::open_cli` 绑定 CLI 身份和本次空间，不启动后台网络同步。账号本地事务在同一空间的 sync_state 登记写入代次；收到经过协议校验的确认后，原子更新回执并移除冻结操作。GUI 的常驻会话和服务端线协议沿用既有入口。备份恢复按恢复空间的隔离规则处理这些本地状态。
+
+| CLI 动作 | 输入与结果 |
+| --- | --- |
+| write_receipt | 以空间、笔记 UUID、generation 和操作类型查持久结果；purge 可额外绑定 op_id。未知代次返回 RECEIPT_NOT_FOUND。普通接受返回 op_id 和 rev/seq；冲突使用权威原 rev 及 conflict_note_id、conflict_rev、conflict_seq。 |
+| confirm_observed_purge | 已经观察到永久标记、已保存原请求指纹且 epoch 一致时，用相同 op_id 和 base_rev 重查服务器。成功须与本机权威墓碑的 UUID、rev、seq 匹配。仅观察到墓碑时报告 observed_purged。 |
+| resolve_conflict | copy_id、target_id、original_generation、copy_generation、content。在单一写事务中核对关联、代次和写入资格，按实际目标返回 id、generation、original_id、copy_id。旧代次返回 LOCAL_GENERATION_CONFLICT。 |
+
+### CLI 图片与分享
+
+- `cli_image_list(id)` 在已就绪的空间中按已保存正文解析每处引用，返回 UTF-8 字节范围、摘要、本地可读性和当前 epoch 的云端观察。CLI 的 `local_image_usage` 可计量当前账号的本机字节。原生路径插图响应提供处理后字节的 SHA-256，CLI 插图代次与本地图片编辑在同一事务登记。
+- `cli_transfer(digest?)` 供短生命周期的进程显式驱动同一附件队列。传摘要时只处理该对象，使用既有会话、epoch、重试和完整性校验。仅当前 epoch 的成功观察且无待传需求时可返回 `verified`。未指定摘要时以最多 100 个任务和 30 秒的启动期限处理当前到期工作，单次网络请求沿用现有超时。
+- `cli_share_session` 只读服务端同步状态，核对协议、当前账号、epoch 与能力后签发进程内绑定。随后复用 `share_list/get/write` 的现有校验。客户端在失败后用原绑定重新读取当前状态，不自动重发授权。
+
+### CLI 备份恢复
+
+- `native_storage_overview` 与 `native_dataset_choices` 返回本次安装的分类和登记项。加密凭据文件仅计入设备状态。
+- `verify_native_backup` 在私有暂存区验证并持有归档，`NativeVerifiedBackup::zip_sha256` 返回该快照的 ZIP 字节摘要。`restore_cli_backup` 消费已验证句柄，校验登记版本、目标父目录身份与归档完整性，在独立子目录内恢复，成功后登记并按选择激活。
+- CLI 从 `archive_restore` 账号空间复制时，调用者列出笔记 UUID。core 通过目标账号会话读取服务端状态，校验当前 epoch、账号及同步游标。来源 epoch 缺失或变化时返回 `RECOVERY_EPOCH_CHANGED` 与两端 epoch。只有明确接受当前 epoch 才继续。普通回收站另需 `from_trash`，复制结果在目标账号中为新的活动笔记。

@@ -1,31 +1,15 @@
+@import '../../desktop/src/notebook-theme.css';
+
 /* Hallmark · shape: app screen · theme: jade ivory · modes: light+dark · signature: bound notebook with a searchable index and an uninterrupted sheet */
 /* Hallmark · pre-emit critique: P4 H5 E4 S4 R5 V4 · weakest: E, an index and toolbar could crowd the sheet; context resides in the header and mobile tools collapse around the editor */
 :root {
   --font-main:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  --canvas: #f7f6f2;
-  --surface: #fcfbf8;
   --secondary: #f1f2ea;
-  --ink: #292e2b;
-  --muted: #646d66;
-  --accent: #326d57;
-  --green: var(--accent);
-  --border: #dce2d8;
   --input-edge: #838d83;
-  --selected: #e5eee4;
-  --hover: #edf1e9;
-  --on-accent: #fcfbf8;
-  --danger: #983f35;
   --danger-fill: #983f35;
   --danger-ink: #fcfbf8;
-  --warning: #715623;
-  --warning-surface: #f6f0e4;
-  --error-surface: #f7eae6;
-  --shadow: #2435281a;
-  --backdrop: #17241c69;
-  --editor-active: #f1f4ec;
-  --editor-selection: #d3e5d9;
   --code-keyword: #805986;
   --code-name: #536a9b;
   --code-string: #41765b;
@@ -36,32 +20,15 @@
   --panel-radius: 0.9rem;
   --app-width: 100rem;
   --control-height: 2.375rem;
-  font: 15px/1.5 var(--font-main);
+  font: 14px/1.5 var(--font-main);
   color-scheme: light;
 }
 
 :root[data-theme='dark'] {
-  --canvas: #1d211f;
-  --surface: #242a26;
   --secondary: #232c26;
-  --ink: #e7ebe6;
-  --muted: #aab5ab;
-  --accent: #a3cbb7;
-  --border: #414c43;
   --input-edge: #78887d;
-  --selected: #34463a;
-  --hover: #2d3930;
-  --on-accent: #18281f;
-  --danger: #f0a99d;
   --danger-fill: #e1a195;
   --danger-ink: #331c19;
-  --warning: #dbc18b;
-  --warning-surface: #353128;
-  --error-surface: #3b2d29;
-  --shadow: #14251a44;
-  --backdrop: #0d130eb3;
-  --editor-active: #29342d;
-  --editor-selection: #425c4d;
   --code-keyword: #d5a6de;
   --code-name: #a4b6f0;
   --code-string: #8ad8ad;
@@ -538,11 +505,11 @@ summary:active {
   min-width: 0;
   flex-wrap: wrap;
 }
-.note-excerpt mark {
-  color: var(--accent);
-  background: var(--selected);
-  font-weight: 750;
-  border-radius: 0.15rem;
+.note-row mark {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0 1px;
 }
 .conflict-label {
   color: var(--warning);
@@ -788,9 +755,18 @@ summary:active {
 .markdown-preview ol {
   padding-inline-start: 1.55rem;
 }
-.markdown-preview li:has(> .task-check),
-.markdown-preview li:has(> .task-static) {
+.markdown-preview li.task-list-item {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  margin-inline-start: -1.55rem;
+  column-gap: 0.4rem;
   list-style: none;
+}
+.markdown-preview .task-content > :first-child {
+  margin-block-start: 0;
+}
+.markdown-preview .task-content > :last-child {
+  margin-block-end: 0;
 }
 .markdown-preview a {
   color: var(--accent);
@@ -849,28 +825,6 @@ summary:active {
 }
 .code-token-comment {
   color: var(--code-comment);
-}
-.task-check,
-.task-static {
-  display: inline-grid;
-  vertical-align: middle;
-  place-items: center;
-  width: 1.35rem;
-  height: 1.35rem;
-  color: var(--accent);
-  border: 1px solid var(--accent);
-  border-radius: 0.28rem;
-  padding: 0.1rem;
-  margin-inline-end: 0.2rem;
-}
-.task-check.checked,
-.task-static.checked {
-  background: var(--selected);
-}
-.task-check svg,
-.task-static svg {
-  width: 100%;
-  height: 100%;
 }
 .attachment-image {
   display: inline-grid;
@@ -1083,6 +1037,9 @@ summary:active {
 }
 
 @media (max-width: 44rem) {
+  :root {
+    font-size: 15px;
+  }
   :root {
     --control-height: 2.75rem;
   }

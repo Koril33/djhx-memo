@@ -3,6 +3,7 @@ import { createTranslator, type Language } from './i18n';
 import { Marked, type Tokens, type Token } from 'marked';
 import type { CodeHighlights } from './code-highlights';
 import { prepareAttachmentSource, type ImageNode } from './attachment-preview';
+import { taskMarker } from './preview-state';
 
 export function escapeHtml(value: string): string {
   return value.replace(
@@ -44,29 +45,47 @@ function checkIcon(): string {
 
 type LocatedCheckbox = Tokens.Checkbox & { sourceLine?: number };
 
-/** Only parser-recognized task items receive a source line. Code/HTML tokens advance past their text. */
-function locateTasks(parser: Marked, tokens: Token[], source: string): void {
-  const lines = source.split('\n');
-  let cursor = 0;
-  const comparable = (line: string) => line.trimStart().replace(/^(?:>\s*)+/, '');
-  parser.walkTokens(tokens, (token) => {
-    if (token.type === 'code' || token.type === 'html') {
-      const rawLines = token.raw.replace(/\n$/, '').split('\n');
-      const first = comparable(rawLines[0]);
-      const index = lines.findIndex((line, i) => i >= cursor && comparable(line) === first);
-      if (index >= 0) cursor = index + rawLines.length;
-    } else if (token.type === 'list_item' && (token as Tokens.ListItem).task) {
-      const item = token as Tokens.ListItem;
-      const first = comparable(item.raw.split('\n')[0]);
-      const index = lines.findIndex((line, i) => i >= cursor && comparable(line) === first);
-      const checkbox = item.tokens.find((t) => t.type === 'checkbox') as
-        LocatedCheckbox | undefined;
-      if (index >= 0 && checkbox) {
-        checkbox.sourceLine = index;
-        cursor = index + 1;
+function ownCheckbox(item: Tokens.ListItem): LocatedCheckbox | undefined {
+  const first = item.tokens[0];
+  if (!item.task) return;
+  const token = first?.type === 'paragraph' || first?.type === 'text' ? first.tokens?.[0] : first;
+  if (token?.type === 'checkbox') return token as LocatedCheckbox;
+}
+
+function lineBreaks(raw: string): number {
+  let count = 0;
+  for (let index = raw.indexOf('\n'); index !== -1; index = raw.indexOf('\n', index + 1)) count++;
+  return count;
+}
+
+/** Block token ranges and list-item ranges are sequential. Marked removes quote
+ * prefixes and list indentation while retaining physical line breaks. The
+ * synthetic task token and its optional paragraph wrapper own no extra lines.
+ */
+function locateTasks(tokens: Token[], lines: string[], start = 0): void {
+  let line = start;
+  for (const token of tokens) {
+    if (token.type === 'list') {
+      let itemLine = line;
+      for (const item of (token as Tokens.List).items) {
+        const checkbox = ownCheckbox(item);
+        if (checkbox && taskMarker(lines[itemLine] ?? '')?.checked === checkbox.checked)
+          checkbox.sourceLine = itemLine;
+        locateTasks(item.tokens, lines, itemLine);
+        itemLine += lineBreaks(item.raw);
       }
+    } else if (token.type === 'blockquote') {
+      locateTasks((token as Tokens.Blockquote).tokens, lines, line);
     }
-  });
+    line += lineBreaks(token.raw);
+  }
+}
+
+function taskContent(item: Tokens.ListItem): Token[] {
+  const [first, ...rest] = item.tokens;
+  return first.type === 'paragraph' || first.type === 'text'
+    ? [{ ...first, tokens: first.tokens?.slice(1) }, ...rest]
+    : rest;
 }
 
 /** Generated markup is the only HTML admitted to the preview. Raw Markdown HTML is escaped. */
@@ -119,7 +138,8 @@ export function renderMarkdown(
         }
         const alt = escapeHtml(node.alt);
         const unavailable = escapeHtml(t('attachmentUnavailable'));
-        if (!node.url) return `<span class="blocked-image">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
+        if (!node.url)
+          return `<span class="blocked-image">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
         const width = Math.max(1, Math.min(2048, Math.floor(node.width ?? 1)));
         const height = Math.max(1, Math.min(2048, Math.floor(node.height ?? 1)));
         return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
@@ -131,6 +151,11 @@ export function renderMarkdown(
           ? `<a href="${escapeHtml(url)}" rel="noreferrer noopener">${label}</a>`
           : `<span class="blocked-link">${label}</span>`;
       },
+      listitem(item: Tokens.ListItem) {
+        const checkbox = ownCheckbox(item);
+        if (!checkbox) return false;
+        return `<li class="task-list-item">${this.checkbox(checkbox)}<div class="task-content">${this.parser.parse(taskContent(item))}</div></li>\n`;
+      },
       checkbox(token: LocatedCheckbox) {
         if (token.sourceLine === undefined || !interactive)
           return `<span class="task-static ${token.checked ? 'checked' : ''}" role="checkbox" aria-readonly="true" aria-checked="${token.checked}" aria-label="${token.checked ? t('taskUncheck') : t('taskCheck')}">${token.checked ? checkIcon() : ''}</span> `;
@@ -139,7 +164,7 @@ export function renderMarkdown(
     },
   });
   const tokens = parser.lexer(source);
-  locateTasks(parser, tokens, source);
+  locateTasks(tokens, source.split('\n'));
   // Lex once, then render complete top-level blocks in order. Nested lists and
   // quotes remain one source block, with local interpolation for their height.
   // Offsets come from token.raw, never from searching repeated paragraph text.

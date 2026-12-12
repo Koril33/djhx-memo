@@ -106,10 +106,15 @@ else
     "${LOCAL_PYTHON[@]}" "$SCRIPT_DIR/prepare-download-assets.py" --verify "$WORK/downloads"
     cmp "$CATALOG" "$WORK/updates/stable/current.json"
     DEPLOY_STAGE="validate signed catalog"
+    # Older frozen releases contain only the Windows and Android targets.
+    extra_assets=()
+    if "${LOCAL_PYTHON[@]}" -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split("."))) < (0, 3, 2))' "$VERSION"; then
+        extra_assets+=(--asset linux-x86_64-deb "$WORK/downloads/releases/$TAG/djhx-memo-$VERSION-linux-amd64.deb")
+    fi
     cargo run --offline --locked --release --manifest-path "$SCRIPT_DIR/../core/Cargo.toml" \
       --bin validate-update-catalog -- "$CATALOG" \
       --asset windows-x86_64-nsis "$WORK/downloads/releases/$TAG/djhx-memo-$VERSION-windows-x64-setup.exe" \
-      --asset android-universal-apk "$WORK/downloads/releases/$TAG/djhx-memo-$VERSION-android.apk"
+      --asset android-universal-apk "$WORK/downloads/releases/$TAG/djhx-memo-$VERSION-android.apk" "${extra_assets[@]}"
 fi
 DEPLOY_STAGE="validate static homepage"
 "${LOCAL_PYTHON[@]}" "$SCRIPT_DIR/check-deploy-site.py" "$WORK/site" "$TAG"

@@ -1,5 +1,7 @@
 # 给 AI 协作者的开发指南
 
+> v1 前身份/目录/格式兼容性按[存储规范](../spec/client-storage.md)及维护者最新授权执行。0.3.0 本轮仅交付待实施设计，不更新功能代码或版本元数据；不要为旧包兼容擅自添加兼容层，也不能删除真实数据、历史迁移或安全保护。
+
 本文件与根/模块 `AGENTS.md` 一起使用。AI 是协作者，交付标准与人工贡献一致；已有代码、历史验证和计划并不自动证明当前行为正确。
 
 ## 进入项目
@@ -12,7 +14,7 @@
 
 | 改动 | 先读 | 主要边界 |
 | --- | --- | --- |
-| UI、语言、外观、图标 | product-v1、ui-design、brand-guidelines、模块 README | UI 只调用已有 model/core；不能重做同步、绕过保存或改安装/凭据身份 |
+| UI、语言、外观、图标 | product-v1、ui-design、brand-guidelines、模块 README | UI 只调用 model/core，不重做同步或绕过保存；普通 UI 调整不改身份，存储专项按明确身份契约实施 |
 | 本地保存、搜索、导出 | core-api、core-bridge、data-model、core AGENTS | SQLite/outbox/索引同事务；不丢编辑代次，不泄露正文 |
 | 同步、冲突、恢复 | sync-protocol、conformance、core/server AGENTS | 同一声明场景两侧验证，另做真实联调；必须独立交叉评审 |
 | 鉴权、账号、设备 | auth、api/OpenAPI、error-codes | 账号隔离、凭据生命周期、错误脱敏；必须独立交叉评审 |
