@@ -315,11 +315,47 @@ jobs:
           path: artifacts/
           retention-days: 14
 
+  standalone-cli:
+    needs: version-check
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-24.04, platform: linux}
+          - {os: windows-2022, platform: windows}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and package both CLI binaries
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path cli/Cargo.toml
+          cargo build --locked --release --manifest-path cli/Cargo.toml --bins
+          python scripts/package-mxm.py --bin-dir cli/target/release --output-dir cli-dist
+      - name: Sign standalone archive
+        if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          npm ci --prefix desktop
+          node desktop/node_modules/@tauri-apps/cli/tauri.js signer sign cli-dist/mxm-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mxm-${{ matrix.platform }}
+          path: cli-dist/
+          retention-days: 14
+
   release:
-    needs: [version-check, test, server, linux-deb, windows-exe, android, web]
+    needs: [version-check, test, server, linux-deb, windows-exe, android, web, standalone-cli]
     if: startsWith(github.ref, 'refs/tags/v') && github.server_url == 'https://github.com'
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 50
     permissions:
       contents: write
     steps:
@@ -331,11 +367,25 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare independent signed CLI catalog
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DJHX_CATALOG_SIGNING_KEY }}
+        run: |
+          npm ci --prefix desktop
+          cargo fetch --locked --manifest-path core/Cargo.toml
+          python scripts/build-mxm-catalog.py --assets dist --commit "$GITHUB_SHA" \
+            --sequence "$((GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT))"
       - name: Generate checksums
         run: |
           cd dist
           cp djhx-memo-*-linux-amd64.deb djhx-memo-linux-amd64.deb
-          sha256sum djhx-memo-* > SHA256SUMS
+          sha256sum djhx-memo-* mxm-* > SHA256SUMS
           ls -l
       - name: Create immutable internal draft and deployment manifest
         env:

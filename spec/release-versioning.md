@@ -4,7 +4,7 @@
 
 ## 范围与来源
 
-Windows、Linux、Android、Web、core 和 Go 服务端属于同一个发行单元，共用 [config/release.json](../config/release.json) 中的稳定 SemVer `version`。Android 使用同文件的正整数 `android_version_code`，新发行严格递增。官网、开发工具和第三方依赖不在统一编号范围内。
+CLI 工程的 Cargo 清单及锁文件从阶段 1 开始纳入版本检查；独立发行制品采用 mxm-{version}-windows-x64.zip 与 mxm-{version}-linux-x64.tar.gz，随 Release 提供独立签名目录 mxm-current.json。Windows、Linux、Android、Web、CLI、core 和 Go 服务端属于同一个发行单元，共用 [config/release.json](../config/release.json) 中的稳定 SemVer `version`。Android 使用同文件的正整数 `android_version_code`，新发行严格递增。官网、开发工具和第三方依赖不在统一编号范围内。
 
 各构建清单、锁文件中的项目自身版本、两份 OpenAPI `info.version` 和服务端开发版本文件是该来源的受管理副本，只能通过 `scripts/manage-version.py set` 同步。OpenAPI `info.version` 表示文档所属发行，不是协议或 API 路径版本；`openapi` 格式版本不随发行递增。文档不另设全仓版本号。
 

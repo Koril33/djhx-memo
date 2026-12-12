@@ -167,13 +167,25 @@ pub fn native_storage_overview(
             .into_string()
             .ok()
     };
-    categories.push(info(
-        "framework",
-        framework,
-        "platform",
-        "excluded",
-        "private",
-    ));
+    if application_id != "site.djhx.memo.cli" {
+        categories.push(info(
+            "framework",
+            framework,
+            "platform",
+            "excluded",
+            "private",
+        ));
+    }
+    if cfg!(target_os = "linux") && application_id == "site.djhx.memo.cli" {
+        let vault = Path::new(&defaults.state).join("credentials");
+        categories.push(info(
+            "encrypted_credentials",
+            vault.to_str().map(str::to_owned),
+            "fixed_state",
+            "excluded",
+            "private",
+        ));
+    }
     categories.push(info(
         "credentials",
         None,

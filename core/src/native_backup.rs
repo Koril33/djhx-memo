@@ -57,6 +57,22 @@ pub struct NativeVerifiedBackup {
     expires: Instant,
 }
 
+impl NativeVerifiedBackup {
+    /// Digest of the verified inner ZIP bytes for cross-process confirmation.
+    /// An expired or consumed snapshot cannot authorize a restore.
+    pub fn zip_sha256(&self) -> Result<String, BackupError> {
+        let slot = self.archive.lock().map_err(|_| BackupError::Busy)?;
+        if Instant::now() >= self.expires {
+            return Err(BackupError::Target);
+        }
+        Ok(slot
+            .as_ref()
+            .ok_or(BackupError::Target)?
+            .zip_sha256()
+            .to_owned())
+    }
+}
+
 #[uniffi::export]
 impl NativeVerifiedBackup {
     /// Returns the report used to confirm restore, without original paths or data.
@@ -211,6 +227,30 @@ impl MemoApp {
         target: RestoreDestination,
         cancel: Arc<BackupCancellation>,
     ) -> Result<String, BackupError> {
+        self.restore_verified(verified, target, cancel, None)
+    }
+}
+
+impl MemoApp {
+    /// Restore the verified bytes into the exact CLI-preflighted directory. An
+    /// expired snapshot, changed catalog or replaced directory fails closed.
+    pub fn restore_cli_backup(
+        &self,
+        verified: Arc<NativeVerifiedBackup>,
+        target: RestoreDestination,
+        cancel: Arc<BackupCancellation>,
+        context: &storage_locations::CliRestoreContext,
+    ) -> Result<String, BackupError> {
+        self.restore_verified(verified, target, cancel, Some(context.parent_identity))
+    }
+
+    fn restore_verified(
+        &self,
+        verified: Arc<NativeVerifiedBackup>,
+        target: RestoreDestination,
+        cancel: Arc<BackupCancellation>,
+        parent_id: Option<storage_locations::DirectoryIdentity>,
+    ) -> Result<String, BackupError> {
         let _job = BACKUP_WORK.try_lock().map_err(|_| BackupError::Busy)?;
         let mut slot = verified.archive.lock().map_err(|_| BackupError::Busy)?;
         let archive = slot.as_ref().ok_or(BackupError::Target)?;
@@ -239,6 +279,15 @@ impl MemoApp {
             storage_locations::planned_directory(DirectoryChange::NewData, parent, operation)
                 .map_err(|_| BackupError::Path)?
         };
+        let validate_parent = || -> Result<(), BackupError> {
+            if let Some(id) = parent_id
+                && storage_locations::directory_identity(parent)? != id
+            {
+                return Err(BackupError::Ownership);
+            }
+            Ok(())
+        };
+        validate_parent()?;
         let database_bytes = archive
             .manifest()
             .files
@@ -262,11 +311,16 @@ impl MemoApp {
         if stage_path.symlink_metadata().is_ok() {
             return Err(BackupError::Exists);
         }
-        crate::private_directory(&stage_path)?;
-        let mut stage = ScratchDirectory(Some(stage_path));
+        storage_locations::new_directory(&stage_path)?;
+        let mut stage = ScratchDirectory {
+            parent_id: storage_locations::directory_identity(temporary)?,
+            id: storage_locations::directory_identity(&stage_path)?,
+            path: stage_path,
+            published: false,
+        };
         stage_archive(
             archive,
-            stage.0.as_deref().ok_or(BackupError::Path)?,
+            &stage.path,
             id,
             target.allow_insecure_http,
             &cancel.0,
@@ -280,18 +334,22 @@ impl MemoApp {
         if cancel.0.load(Ordering::Acquire) {
             return Err(BackupError::Canceled);
         }
+        validate_parent()?;
+        if !stage.same_directory() {
+            return Err(BackupError::Ownership);
+        }
         // Pausing after staging keeps ordinary editing available during IO.
         if target.activate {
             self.pause_for_update().map_err(|_| BackupError::Busy)?;
         }
-        if let Err(error) = rename_new(stage.0.as_deref().ok_or(BackupError::Path)?, &destination) {
+        if let Err(error) = rename_new(&stage.path, &destination) {
             if target.activate {
                 self.resume_after_update();
             }
             return Err(error.into());
         }
         // Only the committed catalog can make this restored path writable.
-        stage.0.take();
+        stage.published = true;
         #[cfg(unix)]
         if std::fs::File::open(temporary)
             .and_then(|directory| directory.sync_all())
@@ -323,12 +381,27 @@ impl MemoApp {
     }
 }
 
-struct ScratchDirectory(Option<PathBuf>);
+struct ScratchDirectory {
+    path: PathBuf,
+    parent_id: storage_locations::DirectoryIdentity,
+    id: storage_locations::DirectoryIdentity,
+    published: bool,
+}
+
+impl ScratchDirectory {
+    fn same_directory(&self) -> bool {
+        self.path.parent().is_some_and(|parent| {
+            storage_locations::directory_identity(parent).is_ok_and(|id| id == self.parent_id)
+        }) && storage_locations::directory_identity(&self.path).is_ok_and(|id| id == self.id)
+    }
+}
 
 impl Drop for ScratchDirectory {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_dir_all(path);
+        // Cancellation or staging failure may follow an external rename. Only
+        // remove the private directory created by this operation.
+        if !self.published && self.same_directory() {
+            let _ = std::fs::remove_dir_all(&self.path);
         }
     }
 }
