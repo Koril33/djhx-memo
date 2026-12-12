@@ -67,8 +67,7 @@ class ServerIntegrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val input = context.filesDir.resolve("offline-integration-fixture.json")
         assumeTrue("requires disposable loopback service and two fresh invitations", input.isFile)
-        val fixture = JSONObject(input.readText())
-        check(input.delete())
+        val fixture = OfflineFixture.consume(input)
         val root = context.filesDir.resolve("offline-test-${UUID.randomUUID()}")
         val credentials = Credentials()
         val username = "offline_${UUID.randomUUID().toString().take(10)}"
@@ -78,14 +77,14 @@ class ServerIntegrationTest {
             call(it, "foreground", "active" to false)
         }
         try {
-            OfflineLoopback(fixture.getInt("port")).use { connection ->
-                fun register(app: MemoApp, key: String): String {
+            OfflineLoopback(fixture.port).use { connection ->
+                fun register(app: MemoApp, name: String, invitation: String): String {
                     val result = call(
                         app,
                         "register",
                         "server_url" to connection.origin,
-                        "invite_code" to fixture.getString(key),
-                        "username" to if (key == "first") username else "other_${UUID.randomUUID().toString().take(10)}",
+                        "invite_code" to invitation,
+                        "username" to name,
                         "password" to password,
                         "device_name" to "Android offline fixture"
                     ) as JSONObject
@@ -93,8 +92,8 @@ class ServerIntegrationTest {
                     return result.getJSONObject("profile").getString("id")
                 }
                 val (first, second, draft) = open("device", credentials).use { app ->
-                    val second = register(app, "second")
-                    val first = register(app, "first")
+                    val second = register(app, "other_${UUID.randomUUID().toString().take(10)}", fixture.second)
+                    val first = register(app, username, fixture.first)
                     assertNotEquals(first, second)
                     connection.setDisconnected(true)
                     val note = call(

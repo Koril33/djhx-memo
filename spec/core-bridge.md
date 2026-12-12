@@ -93,6 +93,8 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 
 联调应先在未调度同步的全新账号上验收未就绪的读写拒绝，再显式同步至 `sync.bootstrap` 消失。核实账号未被自动填充、本机可复制数量及重复导入幂等。多设备的写入与彻底删除验收须分别等待各设备自己的引导完成。
 
+Android 离线多账号联调仅使用一次性测试数据和隔离的回环服务。未提供私有夹具文件时跳过该用例。读取文件后无论成功或失败都要尝试删除，删除失败即停止。仅接受 1 至 65535 的整数端口和两个不同的非空字符串邀请码。解析或字段校验失败时只报告固定错误，异常链、测试报告与日志不得携带原始内容。回环代理连接上游须设有限超时，服务未启动或重启时关闭对应连接，不得使测试进程崩溃；用同一代理重连后须能双向传输。上述约束仅用于测试，不改变客户端桥接协议。
+
 - `SyncInfo` 可选 `bootstrap: {mode,phase}`。`mode` 为 `snapshot`、`legacy_pull`、`null`（尚未选路径）；`phase` 为 `preparing`、`downloading`、`catching_up`、`retry_wait`、`paused`、`failed`。仅对符合资格但尚未完成初始化的空间返回，完成后省略。错误用既有 `sync.error`，不得把初始化中的账号标作 `synced`。`state` 与 `sync` 使用同一 SyncInfo；不把会话指纹、远端作业标识或暂存正文返回 UI。
 - 选中初始化中的账号时，`list`、`get`、导出和笔记读写（含复制导入）返回 `BOOTSTRAP_NOT_READY`，不能返回伪成功空列表或包含部分笔记的 ZIP。`search_notes` 按选定作用域跳过初始化中的账号，可用可选 `initializing_profile_ids` 提示被排除的 profile；不阻止独立本机结果。其他库的读取失败仍按原契约返回整次错误。
 - `cancel_bootstrap(profile_id)` 返回 `{canceled: boolean}`：与发布事务串行。取消赢才清理未发布正文、持久暂停；发布先完成则 `canceled=false`、不得撤销提交。发起时非选中空间返回 `PROFILE_CHANGED`。UI 等确认后用现有 `switch(local)` 返回本机；不能把发出取消当已停止。
