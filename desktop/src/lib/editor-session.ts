@@ -217,8 +217,16 @@ export class EditorSession {
   }
 
   private async drain(): Promise<void> {
-    if (this.generationConflict) throw this.error;
-    while (this.unsaved) {
+    for (;;) {
+      if (this.generationConflict) throw this.error;
+      // A new IME session can start during the previous native write. Wait
+      // even before the first candidate changes the text so a navigation
+      // awaiting this drain cannot replace the active composition.
+      if (this.compositionWait) {
+        await this.compositionWait;
+        continue;
+      }
+      if (!this.unsaved) break;
       // A whitespace-only draft is deliberately not a note. Existing notes can be empty.
       if (!this.note && !this.content.trim()) {
         this.committed = this.content;
