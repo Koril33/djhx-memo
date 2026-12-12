@@ -7,13 +7,13 @@
 
 ## 1. 检查方式：本地验证 + GitHub Actions 构建自动化
 
-构建与可自动化测试由 GitHub Actions 承担（见 [CI/CD 计划](ci-cd-plan.md) 与 [ADR-0017](adr/0017-github-actions-ci.md)），真实设备验收、签名与 Release 公开仍由维护者本地完成。提交人执行本地检查并记录：提交 SHA、平台、工具版本、命令、结果和未运行原因。另一位协作者评审同步、迁移与鉴权实现；没有评审或未通过必要检查的变更不能仅凭 CI 通过而直接投入真实数据。
+构建与可自动化测试由 GitHub Actions 承担（见 [CI/CD 计划](ci-cd-plan.md) 与 [ADR-0017](adr/0017-github-actions-ci.md)）。维护者审阅并合并源码、确认发行授权后，通过[生产发行入口](production-release.md)发布正式 tag。发行工作流执行签名、Go/Web 部署、Release 公开及更新目录推广。各阶段结果分别核实，真实设备验收单独记录。提交人执行本地检查并记录：提交 SHA、平台、工具版本、命令、结果和未运行原因。另一位协作者评审同步、迁移与鉴权实现；没有评审或未通过必要检查的变更不能仅凭 CI 通过而直接投入真实数据。
 
-业务工程已建立。入口为 `bash scripts/validate-local.sh core|server|integration|desktop|android`，每次选择一个模块；工具与原生构建前置条件见各模块 README。真实结果分别记录于 [core](verification/core-validation.md)、[server](server-validation.md)、[desktop](desktop-validation.md)、[Android](verification/android-validation.md)，独立评审见 [核心](reviews/core-review.md)、[服务端](reviews/server-review.md)、[桌面](reviews/desktop-review.md) 和 [Android](reviews/android-review.md)。云端实际检查另见 [部署记录](cloud-deployment.md) 与 [配置评审](reviews/deployment-review.md)。环境阶段的仓库外探针不等同于这些业务检查。
+本地入口为 `bash scripts/validate-local.sh <模块>`，参数可选 `version`、`core`、`server`、`integration`、`desktop`、`android`、`web` 或 `cli`。工具与原生构建前置条件见各模块 README。模块验证记录与计划分别见 [core](verification/core-validation.md)、[server](server-validation.md)、[desktop](desktop-validation.md)、[Android](verification/android-validation.md)、[Web](verification/web-client-validation.md) 和 [CLI](cli-development-plan.md)，独立评审见 [核心](reviews/core-review.md)、[服务端](reviews/server-review.md)、[桌面](reviews/desktop-review.md) 和 [Android](reviews/android-review.md)。云端实际检查另见 [部署记录](cloud-deployment.md) 与 [配置评审](reviews/deployment-review.md)。环境阶段的仓库外探针不等同于这些业务检查。
 
-文档结构检查入口为 `python3 scripts/check-docs.py`（Markdown 本地目标、OpenAPI JSON/元数据/内部引用/operationId），再执行 `git diff --check`；该脚本不冒充完整 OpenAPI 3.1 语义校验或业务接口测试。
+交付前运行 `python3 scripts/manage-version.py check`、`python3 scripts/check-docs.py` 和 `git diff --check`。文档脚本检查 Markdown 本地文件目标以及原生 `spec/openapi.yaml` 的 JSON、元数据、内部引用和 operationId。另行检查标题锚点、[Web OpenAPI](../spec/web-openapi.yaml) 的跨文件引用和实际接口行为。
 
-2026-11-08 的客户端 0.1.1 展示增量另见[桌面界面预览验证](verification/desktop-ui-preview-validation.md)、[Android 界面预览验证](verification/android-ui-preview-validation.md)及[独立复核](reviews/quiet-ui-review.md)。本轮服务端、core、协议和迁移没有变化，不以此前检查替代本轮界面验证，也不重复宣称完整三端发布清单已通过。
+2026-11-08 的客户端 0.1.1 展示增量另见[桌面界面预览验证](verification/desktop-ui-preview-validation.md)、[Android 界面预览验证](verification/android-ui-preview-validation.md)及[独立复核](reviews/quiet-ui-review.md)。该次检查未涉及服务端、core、协议和迁移，不能据此认定完整三端发布清单已通过。
 
 2026-11-08 的 0.1.2 下拉框文字与 Android 编辑滚动修正见[增量验证](verification/client-fixes-0.1.2-validation.md)；既有验证按原日期保留，不将其当作本轮全部重新执行。
 
@@ -27,10 +27,12 @@
 | server | gofmt、go vet、选定 Go lint 工具 | go test -race；认证、越权、幂等、事务回滚和分页 |
 | Android | Kotlin 格式、detekt、编译 | 单元测试、绑定测试、关键仪器测试和 arm64 真机 |
 | desktop | prettier、eslint、TypeScript 检查，Tauri Rust 检查 | 编辑器测试、Windows/Linux 安装与托盘/输入法 |
+| Web | svelte-check、单元测试和正式构建 | 隔离实例的登录、搜索、草稿恢复、会话边界与编辑器回归，按 [Web README](../web/README.md) 另跑浏览器端到端测试 |
+| CLI | rustfmt、Clippy 拒绝警告、Rust 测试 | [mxm](../cli/README.md) 的跨进程读写、数据与凭据隔离、同步回执、完整独立包安装与签名更新 |
 | 集成 | 契约及数据格式检查 | 真实服务端 + 多个独立 core 数据库，重启/断网/恢复 |
 | 文档 | 链接/锚点、OpenAPI 校验 | 命令与实际工程一致 |
 
-`spec` 改动复核所有依赖模块；core 变化复核 Android 与桌面绑定；server 变化执行 core 联调。不同模块职责通过同一组场景的不同适配器断言，不把服务端单测等同于客户端可靠性。
+`spec` 改动复核所有依赖模块；core 变化复核 Android、桌面绑定及 CLI 调用方；共享编辑组件变化复核桌面和 Web；server 变化执行 core 联调。不同模块职责通过同一组场景的不同适配器断言，不把服务端单测等同于客户端可靠性。
 
 ## 3. 三端发布清单
 
@@ -42,7 +44,7 @@
 
 - [ ] 未登录、断网启动和笔记 CRUD；已提交内容正常重启后完整保留。
 - [ ] 中文输入法、emoji、长文、Markdown 预览、任务勾选和常规撤销/复制。
-- [ ] 一字/两字中文、英文混合搜索，回收站过滤、删除恢复与本地 ZIP 导出。
+- [ ] 一字/两字中文、英文混合搜索，本机与当前账号范围、回收站来源标识、删除恢复与本地 ZIP 导出。
 - [ ] 邀请注册、登录、本机笔记可选导入、注销重登与账号隔离。
 - [ ] 三端互相编辑同步，前台性能达到产品目标。
 - [ ] 冲突、同时删除编辑、响应丢失重试、分页中断和通知丢失。
@@ -58,9 +60,9 @@
 
 性能条件、数据规模和 P95 指标见 [产品规范](../spec/product-v1.md)，每组测量至少 30 次并记录样本及设备；无法达到时先定位并更新实现，不擅自降低目标。
 
-### 3.1 0.3.0 存储专项（均待实施/验证）
+### 3.1 存储专项
 
-行为见[存储规范](../spec/client-storage.md)，阶段与矩阵见[实施计划](client-storage-implementation.md)。旧包覆盖升级不作为本专项门槛，但不取消新装、数据保护及完整三端矩阵。
+行为见[存储规范](../spec/client-storage.md)，阶段与矩阵见[实施计划](client-storage-implementation.md)。以下清单供逐次验收使用，已有结果见[发行记录](releases/)。0.3.0 变更应用身份时不要求跨旧 ID 覆盖升级，新装、数据保护、同 ID 升级和完整三端矩阵仍需分别记录。
 
 - [ ] 三端新 ID、目录解析、开发包隔离、JSON 登记/偏好与实际路径展示。
 - [ ] 桌面迁移/打开/新建、跨卷与中断恢复；Android SAF 权限、目标失联及卸载说明。

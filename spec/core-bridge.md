@@ -12,7 +12,7 @@
 
 ## 入口与凭据
 
-构造：`MemoApp(root: String, credentials: CredentialStore, allow_insecure_http: bool)`。`root` 由平台选择，不能来自笔记正文或前端任意路径。发布构建传入 false；测试/调试构建可以显式传入 true。
+桌面和 Android 使用 `MemoApp.open_native(paths: StoragePaths, application_id: String, credentials: CredentialStore, allow_insecure_http: bool)`，先按[存储引导信息](client-storage.md)打开选定的数据集，再启动同步协调器。路径和应用身份由原生端提供，不能来自笔记正文或前端任意路径。发布构建传入 false，测试或调试构建可显式允许 HTTP。隔离目录构造器 `MemoApp.new(root, credentials, allow_insecure_http)` 不代替原生存储引导。
 
 `CredentialStore` 提供 `load(key) -> String?`、`save(key, token) -> bool` 和 `remove(key)`。S2 由 core 以引导上下文、活动数据集、空间及设备组成不透明键，原生回调直接使用该键。保存失败时令牌只留在进程内，UI 提示该状态。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化，UI 不接收秘密或系统凭据键。
 
@@ -26,7 +26,7 @@
 |---|---|---|
 | state | 无 | `{profile,profiles,event_seq,sync,credential_persistent,local_import_count}` |
 | list | query="", deleted=false | NoteView 数组 |
-| search_notes | query, scope{kind: current\|all_local\|account, space_ids?, include_deleted} | `{hits:[SearchHit],truncated}`；见 [搜索接口](core-api.md) |
+| search_notes | query, profile_id?, scope{kind: current\|all_local\|account\|local_and_current_account, space_ids?, include_deleted} | `{hits:[SearchHit],truncated,initializing_profile_ids?}`，固定范围必传 profile_id，见[搜索目标](#搜索目标) |
 | get | id | NoteView |
 | create | content, request_id（UUID） | NoteView；重试同 request_id 返回同笔记 |
 | import_markdown | profile_id, filename, bytes_base64, request_id（UUID） | NoteView；UTF-8/BOM/行尾及大小由 core 校验，同请求幂等 |
@@ -79,8 +79,8 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 固定范围请求使用 `search_notes(query, profile_id, scope{kind: local_and_current_account, include_deleted})`。字段与错误见[搜索接口](core-api.md#搜索目标扩展)。
 
 - 新模式根 `profile_id` 必填；格式错误为 `INVALID_REQUEST`，与同一 registry 快照 selected 不同为 `PROFILE_CHANGED`。枚举全部本机＋selected 为账号时的该一个账号，不聚合其他账号，不包含 recovery。
-- 不得同时传 `scope.space_ids`；混用为 `INVALID_REQUEST`。原生界面 固定 `include_deleted=true`，该字段对旧模式仍沿用默认 false。旧接口调用兼容。
-- 响应和 SearchHit 不变；一库失败为整次错误，无部分成功 DTO。profile/note 复合身份、来源快照、请求失效与跳转规则见 [版本规范](client/desktop-session.md)。
+- 不得同时传 `scope.space_ids`，混用为 `INVALID_REQUEST`。原生界面固定 `include_deleted=true`，旧模式仍默认 false。
+- 除[首次引导](#首次云同步引导扩展)中跳过尚未发布的账号外，一库读取失败即整次查询失败。profile/note 复合身份、来源快照、请求失效与跳转规则见[客户端搜索](client/search.md#固定范围的本地全局搜索)。
 - 仍经 JSON 桥接调用；不新增 UniFFI 方法，不触发云搜索或同步。UI 可丢弃过期回执，但不可声称因此终止了原生调用。
 
 ## 首次云同步引导扩展
@@ -99,7 +99,7 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 - `attachment_editor_anchor(profile_id)` 返回 `{selection_revision}`；平台另外捕获笔记或草稿及编辑会话身份。空间切走再切回也会改变这个进程内代次。重新打开进程后须重新获取，不能当成持久会话标识。
 - `state.attachments` 返回 `insert` 和十进制字符串 `revision`。账号另返回待上传 `uploads`、待下载 `downloads` 和带退避或阻塞的 `stalled`。`attachment_retry_downloads(profile_id)` 重新调度已耗尽次数且仍有引用的下载。
 - `import` 的 `attachments` 可选 `complete`（默认）或 `text`。返回 `imported`、未完整复制的 `blocked[{id,reason,digests}]` 和仅文本模式的 `omitted_attachments`。UI 可在原空间锚点下确认仅复制受影响笔记的文字。
-- 原生 `prepare_note_set_export` 接受 `profile_id`、`selection_revision`、`include_deleted`、`deleted_only`、`text_only`，与单篇入口共用分块作业。无图片引用时保持已有 ZIP 清单格式。
+- 原生 `prepare_note_set_export` 接受 `profile_id`、`selection_revision`、`include_deleted`、`deleted_only`、`text_only`，与单篇入口共用分块作业。无图片引用时使用[整空间文字导出的 ZIP 清单](client/list-actions.md#整空间文字导出)。
 - `MemoApp.insert_local_image(request, input)` 是 UniFFI 方法，桌面 Rust 等价入口为 `insert_local_image_from(request, reader)`。`request` 是 JSON：`profile_id`、`selection_revision`、稳定 UUID `request_id`、`source`、UTF-8 半开区间 `start/end`，已有笔记还带 `id/expected_generation`。回调 `AttachmentInput.read_chunk(maximum)` 返回至多请求长度（最多 64 KiB）的字节、空数组表示 EOF、`None` 表示失败；不得在回调中重入 Core。总输入不超过 64 MiB。响应使用 JSON 信封，成功的 `data` 为 `{note,may_shift_color}`，不含图片或路径。平台须独立锁定编辑会话或拒绝过期选择，旧笔记代次不会覆盖新正文。
 - `local_image_receipt(profile_id,selection_revision,request_id)` 可不重读图片就确认落盘结果。成功回执含 `committed:true,note_id,generation,may_shift_color`；只在原保存代次仍是活动笔记时返回 `note`，否则为 `null`，不得据此覆盖新编辑。尚无回执为 `{committed:false}`。
 - `MemoApp.read_local_image(request)` 只返回与 `profile_id,selection_revision,id,expected_generation,digest` 一致的当前本机正文所引用且已校验的二进制 `LocalImage{bytes,mime,width,height}`，不会取网，也不返回文件路径。预览使用 `local_preview_nodes`（桌面 `prepare_local_preview`）：对已保存快照返回 UTF-16 `start/end`、纯文本 `alt` 和可空的不透明对象授权。`read_local_preview_object`（桌面 `read_preview_object`）复核确切文件代次；失败为 `ATTACHMENT_BUSY` 或 `ATTACHMENT_UNAVAILABLE`。平台还要绑定当前窗口和正文快照、精确匹配节点、限制可见图片并发，不按全局 digest 或 Markdown URL 暴露文件。
@@ -120,15 +120,18 @@ state 的 event_seq 变化提示重新读取；前台可定期调用 state。不
 
 ## 原生更新接口
 
-更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(root,target,version,version_code,application_id)` 使用编译时公钥，公开 `snapshot/check/download/cancel/preferences/defer`；平台 UI 只能提交固定意图。`prepare_install` 返回路径/包身份仅供可信原生安装适配器，不作为 WebView 可调用动作。返回的更新状态与固定错误码见 [自动更新](automatic-updates.md)。
+更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(paths: StoragePaths, target, version, version_code, application_id)` 使用编译时公钥及本机引导信息。平台通过 `snapshot/check/download/cancel/preferences/defer` 查看状态或发起固定操作。`prepare_install` 返回的包路径和身份仅供可信原生安装适配器使用，不作为 WebView 可调用动作。[自动更新](automatic-updates.md)规定检查、下载和安装条件。
 
-`MemoApp.pause_for_update()` 在 UI 最终保存后阻止新调用、等待已有工作并 checkpoint；失败自动恢复并返回 Storage。`resume_after_update()` 释放取消/失败的屏障。暂停期间普通 JSON action 返回 `UPDATE_BUSY`，不读取或改写同步语义，不删除未发送操作。该接口由原生安装协调器使用，不能由 Markdown 触发。
+`MemoApp.pause_for_update()` 在 UI 最终保存后阻止新调用、等待已有工作并对可写空间执行 checkpoint，失败自动恢复并返回 Storage。确认可安全恢复后，`resume_after_update()` 释放取消或失败的屏障。暂停期间普通 JSON action 返回 `UPDATE_BUSY`，不删除未发送操作。该接口由原生安装协调器使用，不能由 Markdown 触发。
 
 ## 原生更新意图
 
-`UpdateService`新增`set_download_source(source)`、`manual_download_url()`，字段/错误见[core API](core-api.md#更新传输入口)。Android直接从后台调用UniFFI，更新偏好等待跨设置页生命周期保持；笔记JSON桥接无新action。
+Android 在后台线程调用 UniFFI，离开设置页后仍跟踪在途的偏好请求。Tauri 的 `update_invoke` 只接受主窗口的固定操作。传输字段与错误见[core API](core-api.md#更新传输入口)。
 
-Tauri `update_invoke`新增固定意图`source`（字段`downloadSource`只为memo/github）、`download_page`（Linux最新入口）、`release_page`（固定GitHub发布页）。不接受UI传URL或路径；浏览器打开失败为`UPDATE_BROWSER`。Windows安装仍走已有保存/IME/outbox屏障，Linux浏览器操作不进入安装屏障。
+- `source` 通过 `downloadSource` 选择 `memo` 或 `github`，也可提供 `customBaseUrl` 调用 `set_custom_download_base`。用户可配置镜像基础地址，不能指定待安装的资产 URL、文件路径、命令或公钥。
+- `download_page` 使用 `manual_download_url()` 提供的 Linux 浏览器入口，`release_page` 打开固定 GitHub 发行页。无可用地址返回 `UPDATE_SOURCE`，浏览器打开失败返回 `UPDATE_BROWSER`。浏览器操作不进入安装屏障。
+- `clear_cache` 只清理更新器拥有的安装包缓存。另存已验证包使用独立的 `export_verified_update` 命令，由原生端取得用户选择的目标。
+- Windows 和受支持的 Linux DEB 通过独立的 `install_update(version, sha256)` 交接。原生端重新核验候选并比对用户确认的版本和摘要，匹配后才进入保存后的安装屏障。Linux 系统授权及安装结果不明时的处理见[DEB 更新](linux-deb-updates.md)。
 
 ## 已吊销设备记录移除
 

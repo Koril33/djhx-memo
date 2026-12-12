@@ -4,7 +4,7 @@
 
 1. 本地操作先持久化，再发送；UI 不依赖联网完成保存。
 2. 仅依据服务端 rev 校验并发，不用客户端时间或 ID 排序判断新旧。
-3. 原笔记版本不匹配时保留权威当前状态，传入内容保存为独立冲突副本。
+3. 新操作遇到较新的权威版本时保留权威状态。普通过期写入生成独立冲突副本，重复删除相同墓碑与已彻底删除的笔记按第 3 节分别处理。
 4. 推送幂等结果、笔记、变化日志和 seq 在同一事务提交；通知在事务提交后发出。
 5. 拉取变化应用、shadow、保护中的本地修改和 cursor 在同一个本地事务提交。
 6. 服务端 epoch 不匹配时禁止执行推送；客户端保全旧数据后恢复。
@@ -36,12 +36,13 @@
 
 | 当前状态 | base_rev 与操作 | 结果 |
 |---|---|---|
+| 已彻底删除 | 任意合法 base_rev 的新操作 | NOTE_PURGED，不复活、不生成冲突副本。已处理请求仍优先按幂等记录返回 |
 | 不存在 | base_rev=0 | 创建普通笔记，rev=1；可创建墓碑，以覆盖创建已发送但本地随后删除的恢复情况 |
 | 不存在 | base_rev>0 | NOTE_NOT_FOUND，不把丢失的基准当成新建 |
-| 已存在 | base_rev 大于当前 rev | INVALID_BASE_REV，不执行 |
-| 已存在 | base_rev 等于当前 rev | 接受内容和 deleted，rev+1、分配账号下一个 seq，追加完整快照 |
-| 已是墓碑 | base_rev 小于当前 rev，且 deleted=true、content 与当前完全相同 | already_deleted，不产生新版本；返回当前 rev/seq |
-| 已存在 | 其余 base_rev 小于当前 rev（含 0） | conflict：原笔记不变，以新 UUID 创建 active 副本，rev=1，保留传入正文与来源元数据 |
+| 已存在且未彻底删除 | base_rev 大于当前 rev | INVALID_BASE_REV，不执行 |
+| 已存在且未彻底删除 | base_rev 等于当前 rev | 接受内容和 deleted，rev+1、分配账号下一个 seq，追加完整快照 |
+| 普通墓碑 | base_rev 小于当前 rev，且 deleted=true、content 与当前完全相同 | already_deleted，不产生新版本；返回当前 rev/seq |
+| 已存在且未彻底删除 | 其余 base_rev 小于当前 rev（含 0） | conflict：原笔记不变，以新 UUID 创建 active 副本，rev=1，保留传入正文与来源元数据 |
 
 冲突 reason：传入 deleted=true 为 stale_delete；否则原笔记已删除为 edit_after_delete；其他为 stale_edit。冲突副本始终 deleted=false，保证离线内容可见。普通删除保留正文。不存在的普通新建 ID 碰撞依同样版本规则处理，不覆盖既有内容。
 
@@ -72,7 +73,7 @@ GET sync/pull 提交 epoch、cursor，可选 until、limit。首个页面未传 
 - 第一页后的并发编辑获得更大 seq，留到下一轮；当前轮的旧快照不被替换或删除，所以分页不会跳过变化。
 - cursor 或 until 大于服务端 head、until<cursor 或不符合类型时返回 CURSOR_INVALID，不静默跳到最新位置。
 
-客户端逐条 reducer 应用快照：shadow 只前进，不倒退；无待发送/本地新代次的笔记可更新可见内容，有本地内容则保留其不可变基准及草稿。已通过 Push 知道更高版本时，可跳过较旧实体快照，仍按顺序推进 cursor。本页应用失败则整个本地事务回滚，cursor 不变。
+客户端逐条应用快照，shadow 只前进，不倒退。已通过 Push 知道更高版本时，可跳过较旧实体快照，仍按顺序推进 cursor。遇到有效的永久标记时，优先按[彻底删除规则](permanent-deletion.md)清除当前正文、旧 outbox 和相关待删请求，不生成冲突副本。其余笔记无待发送或本地新代次时可更新可见内容，有本地内容则保留其不可变基准及草稿。本页应用失败则整个本地事务回滚，cursor 不变。
 
 本机 Push 已确认的相同 rev 再从 changes 拉取时，仅规范化权威时间/来源元数据，不再次提高可见 generation，已返回 UI 的保存代次仍可用于续写。同一 rev 出现不同正文或删除标记属于异常响应，应回滚该页并保留本地内容。
 

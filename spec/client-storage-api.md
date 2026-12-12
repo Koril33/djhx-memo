@@ -2,18 +2,18 @@
 
 ## 1. 状态和权限边界
 
-输入和输出遵循[存储格式](client-storage-s0.md)与 [JSON Schema](schemas/client-storage-v1.schema.json)。
+本文规定原生存储操作的权限边界和统一接口目标。格式与校验遵循[存储格式](client-storage-s0.md)与 [JSON Schema](schemas/client-storage-v1.schema.json)。下文的 `StorageService`、`storage_invoke`、通用能力 ID、操作计划及回执查询仍是待实施接口，不可据此调用或宣称已完成验收。
 
-S2 提供偏好文件的阶段性原生入口。桌面只接受主窗口发出的导入/导出意图，Android 由 Activity 持有系统选择器。两者以原生持有的一次性输入快照完成预检、确认和替换。界面无需获得任意路径、SAF URI 或更新凭据。取消返回无变更，成功返回当前展示偏好；通用的能力 ID、计划回执和异步批量操作仍依以下契约分阶段实现。
+已接入的原生入口各自限定用途。桌面通过 [Tauri 专用命令](../desktop/src-tauri/src/main.rs)访问偏好、存储总览、目录切换、清单、归档和备份任务。Android 由 Activity 持有系统选择器，通过 UniFFI 使用共享 core。偏好导入预检、确认和替换绑定同一份输入快照；归档恢复使用[一次性原生验证句柄](../core/src/native_backup.rs)。这些入口不授予任意文件读写权限，也不要求现有调用方发送下述统一请求信封。
 
-原生层构造 `StorageService(paths, platform_io, credentials, backup_secrets)`：
+统一接口要求原生层构造 `StorageService(paths, platform_io, credentials, backup_secrets)`，各组件职责如下。
 
 - `StoragePaths` 含解析后的 data/config/state/cache 根及固定 bootstrap 根，均为原生 PathBuf/平台等价类型，不从笔记、网页 URL 或普通 JSON 构造器读取。
 - `PlatformIo` 提供位置选择/高级路径输入确认、能力创建、限量读写/关闭/同步、原子发布、空间查询及持久授权核验。Android URI 不强转成磁盘路径。
 - `CredentialStore` 与 `BackupSecrets` 按应用/context/dataset/profile/task 隔离；秘密只通过原生回调或系统服务取用，接口不向前端返回 token、备份口令或系统密钥。
 - core 持有排他协调门闩、事务及业务规则；平台异步工作线程执行 IO/KDF。桌面主线程、Android Main 和 WebView 不承担大文件/同步数据库工作。
 
-新增 Tauri `storage_invoke(request_json)` 只向可信本地设置视图授权；Android 调用同一 StorageService/UniFFI 等价方法。成功信封固定为 `{ok:true,data:<类型化对象>}`，失败信封见第 7 节。它不进入通用 Markdown/图片协议，不接受来自 Web 客户端的本机文件请求。现有 `core_invoke` 的笔记接口不因此变成任意文件操作接口。
+目标 Tauri 命令 `storage_invoke(request_json)` 只向可信本地设置视图授权；Android 调用同一 StorageService/UniFFI 等价方法。成功信封固定为 `{ok:true,data:<类型化对象>}`，失败信封见第 7 节。它不进入通用 Markdown/图片协议，不接受来自 Web 客户端的本机文件请求。现有 `core_invoke` 的笔记接口不因此变成任意文件操作接口。
 
 ## 2. 原生位置与秘密能力
 

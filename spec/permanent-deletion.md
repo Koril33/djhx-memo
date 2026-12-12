@@ -10,7 +10,7 @@
 ## 2. 本地请求与并发
 
 - UI 先 flush，按 profile_id、note_id、expected_generation 请求 core 的 purge。正常笔记、只读空间、过期代次不可请求。
-- 本机或从未冻结上传的账号新笔记可以本地完成。其他账号笔记先持久化 purge_requests，返回 purge_state=pending；条目显示“待彻底删除”，禁止编辑、恢复和重复请求，后续导出排除它。批量彻底删除对已 `pending` 的条目幂等成功、**不重复写入 purge_requests、不计新增请求（回执仍为 pending，计入批量结果的“待同步”）**；已 `purged` 的条目亦幂等成功。
+- 本机笔记或从未冻结上传的账号新笔记（`base_rev=0`、无冻结 outbox 且无 shadow）可以本地完成。其他账号笔记先持久化 purge_requests，返回 purge_state=pending；条目显示“待彻底删除”，禁止编辑、恢复和重复请求，后续导出排除它。批量彻底删除对已 `pending` 的条目幂等成功、**不重复写入 purge_requests、不计新增请求（回执仍为 pending，计入批量结果的“待同步”）**；已 `purged` 的条目亦幂等成功。
 - 请求绑定申请时的权威回收站版本。若普通删除仍在 outbox 中，先可靠确认原操作，再将它确认的删除版本绑定到请求；不得使用随后拉取的新版本自动提高基准。
 - 待确认的普通删除若已发生冲突，沿用普通删除规则保全副本，并取消原笔记的彻底删除请求；不得迁移到冲突副本继续删除。
 - 退出、重启、断网、注销和空间切换均保留请求及原账号归属。网络及临时服务错误按原 op_id 重试。
@@ -39,7 +39,7 @@
 
 - 输入：`profile_id`（两端 UI 均显式携带，经 `self.profile()` 校验，与选中空间不符返回 `PROFILE_CHANGED`）、`items[{id, expected_generation}]`，上限 10_000，重复 id 返回 `INVALID_REQUEST`。
 - 输出：`results[{id, ok, error?, purge_state?}]`（**精简视图**，不含正文/标题/冲突，避免大批次回执体积）。
-- 逐项复用 `purge::request` 单条语义：已 `purged` 幂等 Ok（代次检查前）；代次不符 `LOCAL_GENERATION_CONFLICT`；非回收站 `PURGE_CONFLICT`；已 `pending` 幂等 Ok（**不重复写入 purge_requests、不计新增请求；回执仍为 pending，计入“待同步”**）；否则本机空间直接 `purged`、账号空间入队 `pending`。
+- 逐项复用 `purge::request` 单条语义：已 `purged` 幂等 Ok（代次检查前）；代次不符 `LOCAL_GENERATION_CONFLICT`；非回收站 `PURGE_CONFLICT`；已 `pending` 幂等 Ok（**不重复写入 purge_requests、不计新增请求；回执仍为 pending，计入“待同步”**）；否则按第 2 节判断，本机笔记和从未冻结上传的账号新笔记直接 `purged`，其余账号笔记入队 `pending`。
 - 逐项事务与可写校验、整批错误与逐项错误、中断后已提交结果，语义同 `batch_set_deleted`。
 
 ## 6. 必须覆盖的场景

@@ -28,7 +28,7 @@
 
 完整 Note wire 字段：`id, content, deleted, purged, rev, seq, created_at, updated_at, conflict`。普通笔记 `conflict=null`；冲突副本包含 `source_note_id, source_device_id, source_device_name, source_op_id, reason, detected_at`，reason 取 `stale_edit / stale_delete / edit_after_delete`。元数据由服务端生成并在后续编辑中保留，客户端不能注入或修改。
 
-服务端更新 notes、分配序号、追加 changes、保存 processed_ops 结果必须原子完成。冲突只创建副本时，原笔记 rev/seq 不变，副本 rev=1，消耗一个新 seq。删除保留正文，恢复复用原 ID 并增加版本。
+服务端更新 notes、分配序号、追加 changes、保存 processed_ops 结果必须原子完成。冲突只创建副本时，原笔记 rev/seq 不变，副本 rev=1，消耗一个新 seq。普通删除保留正文，恢复复用原 ID 并增加版本。[彻底删除](permanent-deletion.md)清空当前正文，永久保留标记，禁止恢复旧 ID 或自动生成冲突副本。
 
 服务端和客户端启用 WAL、foreign_keys 和 busy_timeout；可靠性优先，事务使用适当的 FULL 同步持久性配置。具体连接池、锁和超时由技术验证确定，测试必须覆盖写入竞争、磁盘满和事务回滚。WAL 不代替备份。
 
@@ -62,31 +62,32 @@
 
 迁移前保全数据库，使用版本化脚本；升级测试包括从上一版本迁移、失败回滚以及备份恢复。旧版本应用发现高于自身支持的 schema 时只读提示升级，不自动降级。
 
-备份恢复导致 epoch 改变时，不在旧数据库内清空 notes 或 outbox。先将旧库保全为可导出的恢复空间，再创建新副本全量同步。选中的旧内容以新 ID 导入恢复笔记，避免旧操作覆盖新历史，见 [协议恢复规则](sync-protocol.md)。
+服务器恢复导致 epoch 改变时，不在旧数据库内清空 notes 或 outbox。按[协议恢复规则](sync-protocol.md#6-epoch-与备份恢复)以原 profile ID 保存只读副本，退役原账号目录，再为正常账号空间分配新 ID 全量同步。选中的旧内容以新笔记 ID 显式导入。[客户端历史归档恢复](client-storage.md#9-恢复设备身份与云端边界)另建数据集并重映射全部空间，不触发服务器 epoch 变更。
 
 changes 的完整快照用于可靠增量同步，并不意味着 v1 提供历史版本 UI。v1 不自动清理 changes、processed_ops 或墓碑；观察存储增长，日后裁剪需另立契约。
 
 ## 首次引导扩展
 
-[首次引导契约](sync-bootstrap.md)在本机 schema 5 的账号 SQLite 中单独保存作业绑定、阶段/位置与暂存笔记；暂存中无明文 token，不视为活动 notes/shadow/FTS。活动数据和正式 cursor 的安装在同一个提交内生效。服务端 schema 2 不变；服务端私有快照页是有界临时文件，不是账号表、受支持备份或永久历史。
+[首次引导契约](sync-bootstrap.md)从本机 schema 5 起在账号 SQLite 中单独保存作业绑定、阶段/位置与暂存笔记；暂存中无明文 token，不视为活动 notes/shadow/FTS。活动数据和正式 cursor 的安装在同一个提交内生效。首次引导未增加服务端迁移；服务端私有快照页是有界临时文件，不进入账号表、受支持备份或永久历史。
 
 ## 图片附件扩展
 
-- `0006` 追加本机 schema 6。`attachment_objects` 按 profile 保存 digest、确切文件代次、MIME、大小、尺寸；本机使用 `local.blobs`，账号使用 `<profile_id>.blobs`，恢复空间沿用原 ID 和目录。`attachment_insert_receipts` 把插图请求绑定到参数指纹、笔记 ID 和提交代次；对象元数据、笔记与回执同一事务生效。
+- `0006` 追加本机 schema 6。`attachment_objects` 按 profile 保存 digest、确切文件代次、MIME、大小、尺寸。`attachment_insert_receipts` 把插图请求绑定到参数指纹、笔记 ID 和提交代次；对象元数据、笔记与回执同一事务生效。
 - `note_attachment_refs` 去重记录活动正文包含的有效 digest，包括普通回收站正文；无引用的笔记不占该表。`note_search` 使用稀疏 `note_projection` 提供 FTS 和精确匹配：完整无附件节点的笔记沿用原文，超出预算的笔记有明确的未完成投影，搜索不回退到它的原文。新增、改写及删除由同一 SQLite 写入的触发器维护三者。
 - 5→6 只废弃尚未发布的引导输入，保留资格、绑定、明确暂停/失败及替换预算。正式 cursor、原文、shadow 和冻结 outbox 不改写。升级前完整复制 SQLite 到私有同目录临时文件，核验版本、迁移历史和完整性后原子发布 `before-v6.sqlite`。发现不完整的正式备份时停止升级。重试使用当前源库重新生成恢复点，完成新快照前保留先前副本。从 schema 6 重新打开并继续升级时，按相同规则建立 `before-v7.sqlite`。旧 FTS 只改名退役，不在首次打开事务中回收旧索引页。首开整库备份和旧引导暂存重置不计为有界回填步骤。
 - `note_search_backfill` 持久化升级时的 rowid 上界和处理游标，`note_search_early` 标记游标尚未经过、但已由写触发器更新的新投影。回填每事务最多 32 行、4 MiB 原文，不对同一行做重复 FTS 插入；回滚不移动游标。回填期间原文仍可读写，搜索明确返回 `SEARCH_INDEX_NOT_READY`，不展示部分索引或回退到含附件地址的正文。当前后台只推进本机库和选中的可写账号库，恢复空间补建及实际发行升级矩阵仍待验收。
 
 - 0007 追加本机 schema 7，按摘要和方向保存任务、需求代次、重试时间和阻塞状态。
-- 0008 追加本机 schema 8 和空间所有权表。按[客户端存储规范](client-storage.md#5-数据集布局与-json-登记表)验证 dataset/profile/kind、账号归属和恢复来源。空间库与附件采用相同的空间目录，空间登记和本机设备状态分别使用 JSON。0006 时的 `*.blobs` 路径保留为历史布局。
+- 0008 追加本机 schema 8 和空间所有权表。按[客户端存储规范](client-storage.md#5-数据集布局与-json-登记表)验证 dataset/profile/kind、账号归属和恢复来源。正常空间位于 `spaces/<profile_id>/`，恢复空间位于 `recovery/<profile_id>/`，均使用 `notes.sqlite` 与 `attachments/`，空间登记和本机设备状态分别使用 JSON。schema 6、7 时的 `*.blobs` 仅为历史布局。
 - 服务端 005 建立权威引用索引，包含普通墓碑和冲突副本，彻底删除同事务解除引用。旧正文使用 `attachments-index` 分批补建，未建立的索引不能提供零引用依据。
+- 服务端 006 追加[离线定期回收](attachment-auto-gc.md)所需的持久状态，按确切文件代次处理删除意图，不按摘要通配删除。
 
 ## 笔记分享
 
-[账号笔记分享](share.md)在服务端图片迁移 `003` 后追加 `004`（schema 4）。分享状态按账号和笔记绑定，签发摘要用于禁止重用已知 token。权威删除同事务失效，公开查询还检查当前 epoch 和墓碑。分享状态不进入账号同步或导出，合并版本使用本机 schema 7、服务端 schema 5。
+[账号笔记分享](share.md)在服务端图片迁移 `003` 后追加 `004`（schema 4）。分享状态按账号和笔记绑定，签发摘要用于禁止重用已知 token。权威删除同事务失效，公开查询还检查当前 epoch 和墓碑。分享状态不进入账号同步或导出。服务端 `007_share_images.sql` 为 `note_share_states` 追加 `image_grant`，默认 0 保留原链接的文字授权，仅成功创建或轮换的链接获得当前笔记图片授权。
 
 预升级使用服务端 `backup` 和 `check` 时，校验现有版本及迁移校验值，保留源库和备份的 schema，不执行初始化或迁移。附件对象根已经绑定后，数据库单文件备份仍须拒绝，改用成套备份入口。
 
 ## 设备记录展示状态
 
-服务端追加 schema8 `devices.hidden_at TEXT NULL`，只控制设备列表可见性。登录替换 token 时同事务清 hidden_at/revoked_at；删除记录保留设备ID和所属账号，鉴权继续依吊销和有效期。详见 [修复契约](client/desktop-session.md)。本机 schema 不变。
+服务端 `008_device_records.sql` 追加 `devices.hidden_at TEXT NULL`，只控制设备列表可见性。登录替换 token 时同事务清除 hidden_at/revoked_at；删除记录保留设备 ID 和所属账号，鉴权继续依吊销和有效期。详见[已吊销设备记录移除](auth.md#已吊销设备记录移除)。该变更不涉及本机 schema。

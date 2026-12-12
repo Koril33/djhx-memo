@@ -6,7 +6,8 @@
 - 实现用 `@codemirror/search` 的 `search({ createPanel })` **自定义面板外壳**（输入框 + 计数 + 上/下一个 + 关闭 + 大小写开关），查找/高亮/跳转复用 CM 的 `setSearchQuery`/`findNext`/`matchHighlighter`；**不含替换框**（默认 `searchPanel` 自带替换且无隐藏开关，故用 `createPanel`）。守 IME 组合（中文 Enter 二义）。
 - 大小写/正则/整词：默认大小写不敏感（与全局搜索一致）、非正则、非整词（`literal:true`）。
 - 不提供替换；查找不改动正文、选区、撤销栈或 IME 组合。
-- **窗口级绑定 Ctrl+F**（守卫 1 `defaultPrevented` 保证编辑器聚焦时由 CM 消费、窗口级不重复处理；编辑器未聚焦时由窗口级接管）。全局 keydown 统一遵守 `defaultPrevented` → `isComposing` → 上下文的守卫顺序（shortcuts-design §2.1）；Escape 优先级链见 shortcuts-design §4.4。
+- 窗口级 Ctrl+F 先排除已被内层控件处理的按键（`defaultPrevented`），再排除输入法组合事件（`isComposing` 或 `keyCode=229`），最后检查模态上下文。编辑器已响应的按键不会在窗口重复执行。
+- Esc 先由查找面板或当前模态控件处理。没有内层控件消费时，编辑器有焦点则移交焦点到笔记列表，否则关闭菜单，并在可操作时退出多选。输入法处理候选词时不抢占 Esc。
 - 触发语义（已定）：编辑器聚焦 → 开面板；编辑器未聚焦但有打开笔记 → 聚焦编辑器并开面板；**无打开笔记 → 无动作**；预览态 → 切编辑态再开面板。
 - 修饰键只认 `ctrlKey`（不认 `metaKey`）；现有 Ctrl/Cmd+N/S 一并改为只认 `ctrlKey`（Linux Super 组合让位于桌面环境）。
 

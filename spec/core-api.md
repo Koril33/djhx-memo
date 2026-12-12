@@ -66,11 +66,16 @@ NoteView 同时带 generation、正文、删除/冲突元数据、本地保存�
 
 ## 更新传输入口
 
-更新器仍独立于笔记action。`UpdateService.set_download_source(source: String) -> String`只接受`memo`/`github`，返回与`snapshot`相同的JSON。设置时取消在途传输，等待原生operation锁释放后持久化；不自动重新下载。准备安装或安全状态损坏时不改变来源。调用可能等待网络当前阻塞读取返回，平台必须在后台执行并保持返回/编辑可用，不能把发出cancel视为传输已结束。
+更新器独立于笔记操作。以下两个入口返回与 `snapshot()` 相同结构的 JSON。切源只改变安装包的传输地址，签名目录、信任根、校验规则和防回放记录保持不变。
 
-`manual_download_url() -> String`仅为可信原生浏览器适配器返回固定Linux最新amd64DEB入口；不产生安装候选、不访问网络。非x86_64返回对应官网下载页/GitHub Release页，snapshot的`manual_download_supported=false`须提示架构边界。
+- `UpdateService.set_download_source(source: String) -> String` 只接受内置来源 `memo` 或 `github`。
+- `UpdateService.set_custom_download_base(base_url: String) -> String` 对已初始化原生存储中的自定义 HTTPS 镜像基础地址执行[镜像校验](client-storage-s0.md)。校验通过后使用来源 `custom`，由更新器拼接受信任的版本与文件名。
 
-snapshot新增`download_source`、`source_error`、`source_changing`、`downloaded_from`、`manual_download_supported`。来源失败用`UPDATE_SOURCE`；准备安装时切源为`UPDATE_BUSY`，损坏安全状态继续保留`UPDATE_STORAGE`。`downloaded_from`只表示本进程实际校验完成缓存的传输来源，重启后未知就不显示来源，不猜测。
+切源时先取消在途传输，等待原生操作锁释放再持久化，不自动重新下载。平台须在后台执行并允许用户返回或编辑，不能把发出取消请求当作传输已结束。来源失败通过 `source_error` 报告 `UPDATE_SOURCE`。准备安装或安全状态损坏时拒绝切源并报告 `UPDATE_BUSY`，损坏的安全状态继续保留 `UPDATE_STORAGE`。
+
+`manual_download_url() -> String` 由可信原生适配器获取 Linux 浏览器地址，不访问网络，不产生可安装候选。x86_64 的内置来源指向最新 amd64 DEB。自定义镜像须先核验签名目录并取得可用版本，再拼接版本化地址。其他架构由内置来源返回官网或 GitHub 发行页，界面根据 `manual_download_supported=false` 提示架构限制。来源无效、镜像缺少版本或架构不适用时返回空串，不打开浏览器。
+
+`snapshot()` 区分当前选择的 `download_source`、`custom_base_url`、`selected_package_url` 与实际传输的 `downloaded_from`、`observed_package_url`。切源期间显示 `source_changing`。进程重启时先清空候选和传输来源，重新接受签名目录、确认候选并验证缓存与回执后，才可恢复原包的传输来源。未知来源不以当前设置推断。
 
 更新传输偏好损坏时可恢复默认来源，但不得清除防回放序号或摘要。偏好和安全状态的存放位置见[存储规则](client-storage.md)。
 

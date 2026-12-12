@@ -2,7 +2,7 @@
 
 源码发行版本以[统一来源](../config/release.json)为准，规则见[统一发行版本](../spec/release-versioning.md)；公开、部署与验收事实见[发行记录](../docs/releases/)。下文旧版章节仅记录历史。
 
-已实现 v1 HTTP API、SQLite 权威存储、邀请码注册登录、设备管理、幂等 Push、固定上界 Pull、SSE、完整 ZIP 导出和本机管理命令。行为以 [spec](../spec/README.md) 为准；已有 [独立交叉评审](../docs/reviews/server-review.md) 及 core 联调，完整三端验收仍待完成。候选实例 `https://memo.djhx.site` 的实际部署检查见 [云部署记录](../docs/cloud-deployment.md)。
+已实现 v1 HTTP API、SQLite 权威存储、邀请码注册登录、设备管理、幂等 Push、固定上界 Pull、SSE、完整 ZIP 导出和本机管理命令。行为以 [spec](../spec/README.md) 为准；已有 [独立交叉评审](../docs/reviews/server-review.md) 及 core 联调，完整三端验收仍待完成。正式实例 `https://memo.djhx.site` 的初次部署见[云部署记录](../docs/cloud-deployment.md)，后续部署按[生产发行操作](../docs/production-release.md)执行。
 
 ## 构建与本地运行
 
@@ -29,13 +29,15 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 首条命令只在终端显示一次邀请码；不要把输出加入版本库、日志或截图。客户端服务器根 URL 为 `http://127.0.0.1:8080`，模拟器使用宿主机映射或 `adb reverse tcp:8080 tcp:8080`；注册接口见 [OpenAPI](../spec/openapi.yaml)。生产必须使用 HTTPS 反向代理，去掉 `--dev-http`。
 
-### 首次快照试验（未发布、默认关）
+### 首次同步快照（默认关闭）
 
-仅在隔离实例重启 `serve` 时同时提供 `--bootstrap-dir "$RUN_DIR/bootstrap" --bootstrap-users "$USER_UUIDS"`。`RUN_DIR` 为存在的私有绝对运行目录；其 `bootstrap` 专用于该实例，权限 `0700`，不得与其他实例共享，须排除备份/导出及代理缓存。`USER_UUIDS` 是逗号分隔的合成账号 `user_id`，不是用户名或 token。只为允许列表广告能力。关闭时优雅停止再移除两参数启动，不能复用旧作业；异常退出后在同一实例私有目录启用时会清除残留，常态交由独占临时运行目录的服务管理器清理。诊断不记录快照响应和完整取页 URL。正式启用前遵循[验收与发布闸门](../docs/sync-snapshot-bootstrap-validation.md#3-性能与发布闸门)。
+在隔离实例中，为 `serve` 同时提供 `--bootstrap-dir "$RUN_DIR/bootstrap" --bootstrap-users "$USER_UUIDS"`。`RUN_DIR` 是私有绝对运行目录，`bootstrap` 子目录由该实例独占，权限 `0700`。该目录不得进入备份或导出，代理不得缓存快照。`USER_UUIDS` 填入逗号分隔的合成账号 `user_id`，不能填写用户名或 token。服务端仅向获准账号声明快照能力。`all` 会扩大到全部账号，应先核对[首次同步规范](../spec/sync-bootstrap.md)和[性能与发布闸门](../docs/verification/sync-snapshot-bootstrap-validation.md#3-性能与发布闸门)。
 
-### 笔记分享（开发分支，默认关闭）
+关闭时优雅停止服务，移除两项参数再启动，不复用旧作业。异常退出后，启用快照时会在同一实例的专用目录中清理残留。诊断日志不记录快照响应和完整取页 URL。
 
-在隔离实例中为 `serve` 指定 `--share-origin https://shares.example.test` 才启用。可选 `--share-users` 接收逗号分隔的试点账号 UUID。TLS 代理应按[部署样例](deploy/nginx.conf)独立转发 `/s/`，验证安全头、禁用缓存和敏感 URI 日志，再对用户开放。服务端 schema 追加至 3，旧二进制不得直接打开迁移后的数据库。协议和恢复规则见[分享规范](../spec/share.md)。
+### 笔记分享（默认关闭）
+
+为 `serve` 指定公开 HTTPS 来源即可启用分享，例如 `--share-origin https://shares.example.test`。在隔离实例中限制试点范围时，同时用 `--share-users` 指定逗号分隔的账号 UUID。启用分享却未指定账号列表时，所有账号都可使用分享。TLS 代理应按[部署样例](deploy/nginx.conf)独立转发 `/s/`，验证安全头、禁用缓存和敏感 URI 日志，再对用户开放。服务端 schema 追加至 3，旧二进制不得直接打开迁移后的数据库。协议和恢复规则见[分享规范](../spec/share.md)。
 
 `share-count` 可用 `--share-user`、`--share-note` 缩小范围，只输出计数。 `share-revoke` 必须指定 `--share-user` 或 `--share-all`，停用范围的链接也可撤销。 `share-clean` 每次清除最多 256 条无效凭据，不清除当前状态版本、签发摘要或任何笔记。命令均使用与服务相同的 `--db` 和 `--epoch-file`。
 
@@ -61,11 +63,11 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 | `check` | 无 | SQLite integrity_check |
 | `epoch-rotate` | 无 | 持有实例锁后原子轮换独立 epoch，运行中拒绝 |
 
-`serve` 可使用 `--registration-disabled` 停止注册；`--login-failures` 默认 5（IP 与账号各 15 分钟窗口）、`--register-attempts` 默认每 IP 每小时 5 次。限流在单进程内存保存，重启重新计数；反向代理同时限制连接。Argon2 请求并发上限 4，超额返回 503 和 Retry-After。HTTP 不输出请求正文或认证字段；CLI 失败只输出安全错误类别和路径，不能输出密码或正文。
+`serve` 可使用 `--registration-disabled` 停止注册；`--login-failures` 默认 5（IP 与账号各 15 分钟窗口）、`--register-attempts` 默认每 IP 每小时 5 次。限流在单进程内存保存，重启重新计数；反向代理同时限制连接。Argon2 请求并发上限 4，超额返回 503 和 Retry-After。HTTP 不输出请求正文或认证字段；服务端管理命令失败时只输出安全错误类别和路径，不能输出密码或正文。
 
 `version` 输出版本与构建提交。普通构建使用自动生成的 `<version>-dev`，正式打包入口从统一来源读取版本并通过 Go ldflags 注入版本与提交号；不要另行手写发行版本。设备 last_seen_at 最多每分钟落盘一次。
 
-附件分支的 `attachments-backup`、`attachments-verify`、`attachments-restore` 专用于 Linux schema 3 的隔离停写演练，需绝对路径，不能初始化或升级现有生产库。命令与验证边界见[附件离线运维](../docs/image-attachments-offline-operations.md)。
+附件运维命令 `attachments-backup`、`attachments-verify`、`attachments-restore` 专用于 Linux schema 3 的隔离停写演练，需绝对路径，不能初始化或升级现有生产库。命令与验证边界见[附件离线运维](../docs/image-attachments-offline-operations.md)。
 
 单实例锁位于 `<epoch-file>.lock`。运行时不要手动替换数据库或 epoch；已有数据库缺失 epoch 拒绝启动。迁移版本与 SHA-256 记录在数据库，发现高版本/校验错误时拒绝写入。
 

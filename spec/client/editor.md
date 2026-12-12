@@ -12,6 +12,10 @@
 - 原始 HTML 只作为文本展示，禁用脚本、嵌入页面、外部图片自动加载和危险链接协议。允许的外部 `https:` / `http:` 链接交由系统浏览器打开；不授予 Markdown 内容 Tauri 命令权限。
 - 文本以 UTF-8 保存、行尾统一 LF，不做破坏性的正文 trim 或 Unicode 归一化。中文组合输入不得被同步更新或语法高亮中断。
 
+## Android 源码滚动
+
+长笔记支持连续触摸拖动，抬指后惯性滚动，到达边界时停止。正文只在可见编辑区内绘制，不越过状态栏或工具栏。滚动手势不得妨碍点击定位、长按选择或输入法编辑，也不得修改正文、保存代次、选区、组合输入和撤销历史。切换预览时保留同一编辑器。须在设备上验证滚动与输入，手势分发单元测试仅覆盖事件处理。
+
 ## Android 基础列表回车续写
 
 ### 续写规则
@@ -85,7 +89,7 @@ MD013长行、MD025/MD041一级标题、MD047文末换行及其他未列规则�
 
 ## Markdown 标题目录
 
-目录是**派生展示**（与列表标题同口径，见 [product-v1.md](../product-v1.md) §4），不修改正文、不参与保存/同步、两端各自本地解析。
+桌面和 Android 各自在本机从正文派生目录。目录与列表标题一样只用于展示，不修改正文，不参与保存或同步。
 
 - 标题识别采用**两端共享的识别范围**：仅 ATX（`#{1,6} `）与 setext（`===`/`---` 下划线）标题；排除代码围栏、引用/列表内标题；目录标签取纯文本（剥离行内加粗/斜体/链接/行内代码标记，解码 HTML 实体）。
 - 桌面 `source`/`preview`/`split` 三模式、Android `source`/`preview` 两模式均显示目录开关。
@@ -96,14 +100,14 @@ MD013长行、MD025/MD041一级标题、MD047文末换行及其他未列规则�
 
 ## Android 移动端预览美化
 
-本条仅改 Android 预览的排版与配色，不改 core、不改正文、不改标题派生规则；桌面预览不变（两端不对称写入已知项）。安全边界延续 [product-v1.md](../product-v1.md) §4：原始 HTML 仅文本、图片仅占位、链接走 `safeLink` 白名单。
+Android 预览的排版与配色不改变正文或标题派生规则。原始 HTML 只显示文本，链接受 `safeLink` 白名单限制。有效的本地图片附件按[图片预览规则](image-input.md#android-预览)解码、排版并支持全屏查看。缺图显示替代文字，不自动加载外部图片。
 
 - 新增集中样式类 `MarkdownStyle`（`@Immutable` data class）+ `LocalMarkdownStyle`，从应用既有 `MaterialTheme`（固定品牌色）派生，不写死色值、不启用 Material You；渲染器只读 `LocalMarkdownStyle`，语法色留在 `CodeKind` 不动。
 - 样式阶梯（字号/行高/字重/颜色）：正文 16/27 Normal onSurface；H1 28/36、H2 22/30、H3 18/26、H4 16/24 SemiBold onSurface；H5 14/20 SemiBold、H6 14/20 Medium onSurfaceVariant。行高随系统字体缩放（sp）；`lineHeightStyle = LineHeightStyle(Center, None)`；标题 `LineBreak.Heading`、正文 `LineBreak.Paragraph`（minSdk 29 生效）；不额外打包字体、不写 `includeFontPadding`（Compose 1.7 默认已关闭）。
 - 间距采用“每块 spaceBefore、首块为 0”模型，移除 `Arrangement.spacedBy`；段落 12、H1 28/12、H2 24/8、H3 20/6、H4–H6 16/4、标题紧跟标题减半（最小 8）、列表 12、引用/代码块 12、分隔线 24/24；紧凑列表 4、松散列表 8（`isTight()`）。
 - 强调：Emphasis `Italic`、StrongEmphasis `SemiBold`；删除线 `Strikethrough`（`~~x~~` 与 `~x~`，扩展默认）渲染 `LineThrough`；已完成任务项文字 `onSurfaceVariant`+`LineThrough`。
 - 列表：无序每级缩进 20dp、标记按层级循环 `•/◦/▪`；有序右对齐按最大序号位数计算、悬挂缩进沿用 Row+weight、`fontFeatureSettings="tnum"`；任务项视觉缩小 Checkbox（~20dp）+ 局部 `LocalMinimumInteractiveComponentSize`（不压到 24dp 以下），可操作区与图形分离定义。
-- 代码块等宽 13/20、`surfaceContainer`、圆角 8dp、内边距 12dp、`softWrap=false + horizontalScroll`、保留 `CodeHighlights` 语法高亮；行内代码 0.9 倍字号、`surfaceContainerHighest` 背景；引用左侧 3dp `outlineVariant` 竖线 + 左缩进 12dp；分隔线 1dp `outlineVariant`；HTML 保持纯文本；表格不在范围（无 tables 扩展）；图片继续占位。
+- 代码块等宽 13/20、`surfaceContainer`、圆角 8dp、内边距 12dp、`softWrap=false + horizontalScroll`、保留 `CodeHighlights` 语法高亮。行内代码为正文的 0.9 倍字号，背景为 `surfaceContainerHighest`。引用左侧使用 3dp `outlineVariant` 竖线，左缩进 12dp。分隔线为 1dp `outlineVariant`。不启用表格扩展。
 - 页面水平边距 20–24dp、宽屏最大 640dp 居中、顶部底部 24dp；大笔记（沿用 128 KiB 判断）至少关闭 `LineBreak.Paragraph`。
 
 ## 桌面源码行号
@@ -116,7 +120,7 @@ MD013长行、MD025/MD041一级标题、MD047文末换行及其他未列规则�
 - 勾选框的视觉中心与首行文字的行盒居中。已勾选、未勾选和只读状态使用一致的尺寸与对齐，切换状态不改变文字位置。长行折行从正文起点继续缩进，视觉框仍对齐首行。点击区域和键盘焦点可独立于视觉框大小。
 - 紧凑和松散的任务列表、嵌套层级以及普通项与任务项混排均须保持 Markdown 列表结构。只去掉任务项原生 marker，普通项保留自身序号或项目符号。每个获准交互的任务控件有可读名称、明确的勾选状态及可见焦点。
 - Markdown 解析器识别任务标记，并从原文位置建立可核验的任务归属。段落包裹不改变所属任务，父任务不能拿到子列表的勾选框。重复文字不能用全局字符串查找猜测行号。图片预览改写及 CRLF 归一化后，传给 core 的仍是原文零基行号。
-- 交互继续以 core 能验证的同一标记为准。代码块、已转义的语法、字面 `- []` 与无法可靠映射的条目不提供写入入口。只读恢复空间和回收站按现有读写限制显示。raw HTML 转义、链接及图片限制继续遵循[产品契约](../product-v1.md)和[附件契约](../attachments.md)。
+- 交互继续以 core 能验证的同一标记为准。代码块、已转义的语法、字面 `- []` 与无法可靠映射的条目不提供写入入口。只读恢复空间和回收站按现有读写限制显示。原始 HTML、链接及图片限制见[编辑与展示](#编辑展示与-markdown)和[附件契约](../attachments.md)。
 
 ## 预览任务勾选
 

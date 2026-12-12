@@ -1,6 +1,10 @@
 # 存储文件、归档与事务
 
-文件结构见 [JSON Schema](schemas/client-storage-v1.schema.json) 和[正反例](schemas/client-storage-v1.examples.json)。
+## 1. 格式版本与验证边界
+
+本文细化[客户端存储规范](client-storage.md)。文件格式 `format_version=1`、数据布局 `layout_version=1`、[接口格式](client-storage-api.md)、SQLite schema 和软件发行版本分别演进。统一操作、计划与回执格式属于接口目标，已接入的专用入口按各自契约使用。
+
+[JSON Schema 2020-12](schemas/client-storage-v1.schema.json) 与[正反例](schemas/client-storage-v1.examples.json)用于结构验证。运行时还须核对字节与资源预算、路径和文件身份、唯一性、跨文件归属及事务顺序。通过 Schema 不能授权操作或证明文件安全。依赖见 [ADR-0031](../docs/adr/0031-storage-contract-dependencies.md)，设计复核见[评审记录](../docs/reviews/client-storage-s0-review.md)。
 
 ## 2. JSON 编码与解析
 
@@ -28,9 +32,9 @@
 | 普通状态根 `device-state.json` | DeviceState / device_state | 按数据集隔离的选择、设备绑定和系统凭据引用 |
 | 普通状态根 `update-state.json` | UpdateState / update_state | 普通检查/延后/尝试状态及安装会话恢复，不能覆盖固定安全锚 |
 | 普通状态根 `backup-jobs.json`、`backup-ledger.json` | BackupJobs、BackupLedger | 本机任务、授权/秘密引用、成功输出身份及轮换范围 |
-| 固定 bootstrap 的 `operations/<operation-id>.json` | Transaction / transaction | 跨目录/手动输出事务与提交恢复证据，不进入用户数据备份 |
-| 同目录 `backup-publication.json` | BackupPublication / backup_publication | 定期任务持有跨进程排他锁时的单个输出回执，嵌入同一 OutputCommit 定义，不含临时能力或秘密 |
-| 同目录 `results/<operation-id>.json`、`reports/<operation-id>.json` | OperationReceipt、ValidationReport | 持久请求回执与只读报告；能力 ID 不作为持久授权 |
+| 固定 bootstrap 的 `operations/<operation-id>.json` | Transaction / transaction | 统一接口目标，跨目录/手动输出事务与提交恢复证据，不进入用户数据备份 |
+| 固定 bootstrap 的 `backup-publication.json` | BackupPublication / backup_publication | 定期任务持有跨进程排他锁时的单个输出回执，嵌入同一 OutputCommit 定义，不含临时能力或秘密 |
+| 同目录 `results/<operation-id>.json`、`reports/<operation-id>.json` | OperationReceipt、ValidationReport | 统一接口目标，持久请求回执与只读报告；能力 ID 不作为持久授权 |
 | 空间库单行 `storage_identity` 的逻辑投影 | SpaceBinding / space_binding | dataset/profile/kind/server/user、identity_revision、来源绑定；不是另一份可手改 JSON 文件 |
 | 归档根 `manifest.json` | BackupManifest / backup_manifest | 文件角色、确切大小/hash、库 schema、缺失对象和备份范围 |
 
@@ -40,7 +44,7 @@
 
 ### 3.1 数据集与空间
 
-数据集恰有一个 local，正常 account 的规范服务器 URL + user_id 唯一，recovery 可有相同账号的多个只读副本。注册表、库内单行归属及目录派生结果必须一致。SQL 表的具体版本号在 S2 追加迁移时分配，不重编号既有迁移。
+数据集恰有一个 local，正常 account 的规范服务器 URL + user_id 唯一，recovery 可有相同账号的多个只读副本。登记表、库内单行归属及目录派生结果必须一致。本机迁移 [0008](../core/migrations/0008_storage_identity.sql) 追加空间归属表，不重编号既有迁移。
 
 普通空间路径 `spaces/<profile-id>/notes.sqlite`，恢复空间路径 `recovery/<profile-id>/notes.sqlite`，附件在各空间的 `attachments/blob-<object-generation>`。对象代次为 UUID，内容 SHA-256 与库内登记一致；最大 3 MiB，沿用既有图片约束，不在备份时重编码。JSON 不接受用户指定空间相对路径。
 
@@ -171,4 +175,4 @@ Transaction.output 持久保存 backup_id/task_id/dataset_id、实际 Native/SAF
 
 ## 声明式验证
 
-开发期离线校验 Schema 和[契约样例](schemas/client-storage-v1.examples.json)。日期、URI、重复键、u64、跨文件映射和文件摘要还须按本文规则核验。校验器不联网解析引用。
+开发期离线校验 Schema 和[契约样例](schemas/client-storage-v1.examples.json)。日期、URI、重复键、u64、跨文件映射和文件摘要还须按本文规则核验。校验器不联网解析引用，也不假设 `format` 一定会被执行。平台原子性、故障注入、内存和 KDF 预算、age 互操作及三端恢复需要单独的[运行验收](client-storage.md#11-验收与实施门槛)。

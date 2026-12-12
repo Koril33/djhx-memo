@@ -15,7 +15,9 @@
 
 Web 和 Go 服务端沿用统一发行流程。Web 会复用桌面的 Markdown 和编辑器模块，相关共享改动须跑 Web 回归。Android 沿用其原生任务渲染及编辑行为，core 的共享笔记契约仍按三端检查。
 
-[草稿首存插入点归零](../../research/draft-first-save-caret-0.2.15.md)和[新建进入源码并聚焦](../../research/new-note-source-mode-0.2.15.md)保留为独立候选。当前继续沿用[桌面模式契约](../../../spec/client/editor.md)。
+[草稿首存插入点归零](../../research/draft-first-save-caret-0.2.15.md)和[新建进入源码并聚焦](../../research/new-note-source-mode-0.2.15.md)在 0.3.0 时保留为独立候选。0.3.0 沿用[当时的桌面模式契约](client-0.2.7.md#4-markdown-标题目录)。
+
+后续记录详见[0.3.2 新建进入源码并聚焦](client-0.3.2.md)和[0.3.3 首次保存光标验证](../../releases/0.3.3-validation.md)。
 
 ## 2. TODO 对齐与列表结构
 
