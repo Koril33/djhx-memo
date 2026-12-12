@@ -7,6 +7,11 @@ case "${1:-help}" in
     python3 scripts/manage-version.py check
     python3 scripts/check-docs.py
     ;;
+  cli)
+    cargo fmt --manifest-path cli/Cargo.toml --check
+    cargo clippy --locked --manifest-path cli/Cargo.toml --all-targets -- -D warnings
+    cargo test --locked --manifest-path cli/Cargo.toml
+    ;;
   core)
     cargo fmt --manifest-path core/Cargo.toml --check
     cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
@@ -45,7 +50,7 @@ case "${1:-help}" in
     npm run build
     ;;
   *)
-    printf '%s\n' '用法：bash scripts/validate-local.sh version|core|server|integration|desktop|android|web' 'Android JNI 与 Web 浏览器端到端测试见各模块 README。'
+    printf '%s\n' '用法：bash scripts/validate-local.sh version|cli|core|server|integration|desktop|android|web' 'Android JNI 与 Web 浏览器端到端测试见各模块 README。'
     exit 2
     ;;
 esac

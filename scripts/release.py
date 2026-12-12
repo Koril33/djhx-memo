@@ -73,13 +73,14 @@ def sync_reviewed_main():
 
 
 def release_manifest(tag):
-    result = subprocess.run(["gh", "release", "view", tag, "--repo", CONFIG["repository"], "--json", "assets"],
+    result = subprocess.run(["gh", "release", "view", tag, "--repo", CONFIG["repository"], "--json", "assets,isDraft"],
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode:
         require("release not found" in result.stderr.lower() or "HTTP 404" in result.stderr, "RELEASE_METADATA_UNAVAILABLE")
         return None
     info = json.loads(result.stdout)
-    if not any(asset["name"] == "deployment-manifest.json" for asset in info["assets"]):
+    marker = next((asset for asset in info["assets"] if asset["name"] == "deployment-manifest.json"), None)
+    if marker is None or (info["isDraft"] and marker["state"] == "starter" and marker["size"] == 0):
         return None
     with tempfile.TemporaryDirectory(prefix="release-identity-") as directory:
         gh("release", "download", tag, "--pattern", "deployment-manifest.json", "--dir", directory)

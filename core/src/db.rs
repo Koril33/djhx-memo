@@ -596,12 +596,24 @@ pub(crate) fn apply_notes(tx: &Connection, notes: &[WireNote]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn acknowledge(
     db: &mut Connection,
     op: &Operation,
     generation: i64,
     result: &Value,
     device: &Profile,
+) -> Result<()> {
+    acknowledge_operation(db, op, generation, result, device, false)
+}
+
+pub(crate) fn acknowledge_operation(
+    db: &mut Connection,
+    op: &Operation,
+    generation: i64,
+    result: &Value,
+    device: &Profile,
+    record_receipt: bool,
 ) -> Result<()> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let still_present: bool = tx.query_row(
@@ -854,6 +866,22 @@ pub(crate) fn acknowledge(
             tx.execute("INSERT INTO redirects VALUES(?1,?2,?3,?4) ON CONFLICT(source_id) DO UPDATE SET target_id=excluded.target_id,source_generation=excluded.source_generation,target_generation=excluded.target_generation",params![op.note_id,focus,latest.generation,focus_generation])?;
         }
         _ => return Err(AppError::new("INVALID_REQUEST", "服务器确认状态无效")),
+    }
+    if record_receipt {
+        let mut receipt = json!({"sync":if status=="conflict" {"conflict"} else {"synced"},
+            "op_id":op.op_id,"rev":result["rev"]});
+        if status == "conflict" {
+            for field in ["conflict_note_id", "conflict_rev", "conflict_seq"] {
+                receipt[field] = result[field].clone();
+            }
+        } else {
+            receipt["seq"] = result["seq"].clone();
+        }
+        set_state(
+            &tx,
+            &crate::cli_operations::receipt_key(&op.note_id, generation),
+            &receipt.to_string(),
+        )?;
     }
     tx.execute("DELETE FROM outbox WHERE op_id=?", [&op.op_id])?;
     tx.commit()?;

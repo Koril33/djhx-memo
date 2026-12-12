@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 0.3.3 客户端发行范围
+
+桌面草稿首次保存修复、Web 笔记本和搜索改进、Windows/Linux 的 `mxm` 首版一并交付。范围见[发行契约](spec/client-0.3.3.md)，候选检查和未验项见[验证记录](docs/releases/0.3.3-validation.md)。
+
 ## 0.3.2 客户端发行范围
 
 本次交付目标为 Linux DEB 应用内更新、桌面新建笔记进入编辑模式并聚焦正文，以及 Linux 选区高亮修复。各端边界、发布门槛和实际验收入口见[发行契约](spec/client-0.3.2.md)和[开发与验收计划](docs/client-0.3.2-development.md)。
@@ -24,7 +28,7 @@
 
 ## 1. 目标与范围
 
-后续平台路线为 Windows、Linux、Android、Web、CLI。当前专项以 0.2.12 为基线，推进账号在线 Web，详见 [Web 首版契约](spec/web-client.md) 与 [开发和验证计划](docs/web-client-development.md)。CLI 后续独立立项，原生三端交付与验收沿用既有范围。
+后续平台路线为 Windows、Linux、Android、Web、CLI。当前专项以 0.2.12 为基线，推进账号在线 Web，详见 [Web 首版契约](spec/web-client.md) 与 [开发和验证计划](docs/web-client-development.md)。CLI 已完成阶段 0–4，阶段 5 的补全、独立包与更新进入候选验收，本机笔记、脚本、账号同步、图片、分享、备份和断网恢复已有开发构建实测，详见 [mxm 开发与验收计划](docs/cli-development-plan.md)。原生三端交付与验收沿用既有范围。
 
 让项目负责人在 Windows、Android、Linux 上日常记录 Markdown 笔记，本地断网可用，联网自动同步到自有服务器。面向个人与少数受邀朋友，不做公开社区服务。
 

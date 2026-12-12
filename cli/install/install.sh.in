@@ -1,0 +1,50 @@
+#!/bin/sh
+# Generated from the verified release catalog. Run as the user who will use mxm.
+install_mxm() (
+    set -eu
+    umask 077
+    die() { printf '%s\n' "mxm: $*" >&2; exit 1; }
+    [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || die 'Linux x86_64 is required'
+    case ${HOME-} in /*) ;; *) die 'HOME must be an absolute path';; esac
+    parent="$HOME/.local/share"
+    dest="$parent/djhx-memo-cli"
+    if [ -n "${MXM_INSTALL_DIR-}" ]; then
+        case $MXM_INSTALL_DIR in /*) ;; *) die 'MXM_INSTALL_DIR must be absolute';; esac
+        dest=$MXM_INSTALL_DIR
+        parent=$(dirname -- "$dest")
+    fi
+    bin="$HOME/.local/bin"
+    mkdir -p -- "$parent"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        die "Directory already exists: $dest. For an existing mxm installation use '$dest/mxm' update."
+    fi
+    other=$(command -v mxm || :)
+    if [ -n "$other" ]; then
+        case ":$PATH:" in *":$dest:"*) die "Directory already on PATH: $dest. Choose another MXM_INSTALL_DIR to preserve $other";; esac
+    fi
+    stage=$(mktemp -d -- "$parent/.mxm-install.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    curl --proto '=https' --proto-redir '=https' -fLsS '@ARCHIVE_URL@' -o "$stage/package"
+    [ "$(stat -c %s "$stage/package")" = '@SIZE@' ] || die 'Archive size mismatch'
+    (cd "$stage" && printf '%s  package\n' '@SHA256@' | sha256sum -c --status) || die 'Archive digest mismatch'
+    mkdir "$stage/app"
+    tar -xzf "$stage/package" --no-same-owner -C "$stage/app"
+    [ "$("$stage/app/mxm" --version)" = 'mxm @VERSION@' ] || die 'Version check failed'
+    mv -Tn -- "$stage/app" "$dest"
+    [ ! -e "$stage/app" ] || die "Another installation already occupies $dest"
+    printf 'Installed %s\n' "$dest/mxm"
+    if [ -n "$other" ]; then
+        printf 'Name conflict: %s. Use %s\n' "$other" "$dest/mxm" >&2
+        exit 0
+    fi
+    [ "${MXM_NO_MODIFY_PATH-}" != 1 ] || exit 0
+    mkdir -p -- "$bin"
+    if ! ln -sT -- "$dest/mxm" "$bin/mxm"; then
+        printf 'Could not create %s. Use %s\n' "$bin/mxm" "$dest/mxm" >&2
+        exit 0
+    fi
+    case ":$PATH:" in *":$bin:"*) ;; *) printf '%s\n' 'To use mxm in this shell: export PATH="$HOME/.local/bin:$PATH"';; esac
+)
+# The invocation is last so a truncated download cannot start an incomplete function.
+install_mxm
