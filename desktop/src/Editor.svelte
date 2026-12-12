@@ -46,6 +46,7 @@
   export let language: Language = 'en';
   export let value = '';
   export let documentId = '';
+  export let createdFromDraft: string | undefined = undefined;
   export let documentGeneration = '';
   export let cacheable = true;
   export let drawEditorSelection = false;
@@ -515,6 +516,7 @@
       view.scrollDOM.scrollTop,
       view.scrollDOM.scrollLeft,
       view.scrollSnapshot(),
+      createdFromDraft,
     );
     if (saved !== undefined && !view.compositionStarted) {
       const installed = saved?.state ?? createDocument(normalized);

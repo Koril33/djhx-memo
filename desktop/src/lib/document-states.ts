@@ -25,8 +25,12 @@ export class DocumentStates {
     top: number,
     left: number,
     scroll?: StateEffect<unknown>,
+    createdFromDraft?: string,
   ): Saved | null | undefined {
-    if (id === this.current) {
+    // The first create acknowledgement gives the current draft a durable key.
+    // Keep its live EditorState, including edits made while the create was in flight.
+    if (id === this.current || this.current === createdFromDraft) {
+      this.current = id;
       this.generation = generation;
       this.cacheable = cacheable;
       return undefined;

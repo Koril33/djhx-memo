@@ -31,6 +31,16 @@ export class EditorSession {
     return this.content !== this.committed;
   }
 
+  /** The create request ID survives retries and the first save. Opening any document
+   * starts a new request ID, so an unrelated note cannot claim the active draft. */
+  get draftDocumentId(): string {
+    return `${this.profileId}:draft:${this.requestId}`;
+  }
+
+  get documentId(): string {
+    return this.note ? `${this.profileId}:${this.note.id}` : this.draftDocumentId;
+  }
+
   /** Capture displayed text before opening a native picker; saving failures do not block rescue. */
   exportSnapshot(): string {
     if (this.composing)
