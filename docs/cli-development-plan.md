@@ -1,6 +1,6 @@
 # mxm CLI 分阶段开发与验收计划
 
-**状态：阶段 0–4 已实施，阶段 5 待开发。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1–4 实施记录见下文，阶段 5 及发行候选验收待执行。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
+**状态：阶段 0–4 已实施，阶段 5 已编码并进入候选验收。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1–5 的实施与实测记录见下文，候选验收按实际覆盖的平台登记。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
 
 ## 阶段与出口
 
@@ -87,6 +87,29 @@ Windows 通过 CLI 本地检查入口和 core 的格式、Clippy 检查。core �
 | --- | --- |
 | Windows x64 mxm | `efdf4392e45924873cc2cd80e80e176a413c9a89da2100f2c6b650f7cffaf36c` |
 | Ubuntu x86_64 mxm | `5d5fded4bd5409d7e8e3eade3b09562f3ad9c12aa94ac00edbdd34f6ff04217c` |
+
+## 阶段 5 独立安装、补全与更新
+
+Windows 10 22H2 x64、Ubuntu 24.04.3 x86_64、Debian 13 x86_64 均从完整归档解压后运行。两版测试包在隔离源码副本中使用独立公钥和测试目录，版本为 0.3.0 与 0.3.1；后者仅用于验收。Linux 包在 Ubuntu 构建，Ubuntu 与 Debian 使用完全相同的字节。
+
+| 检查 | 观察结果 |
+| --- | --- |
+| A10 补全 | Windows PowerShell 用 TabExpansion2 解析命令行，Debian 在 Bash、Fish 以及真实交互式 Zsh 的 TAB 编辑器中加载生成脚本。四种 shell 均补出 `backup restore` 和 `update --check`。 |
+| A11 无库检查 | 在空根目录查询，分别得到无适用目标和可升级状态。活动程序指针未变，`storage overview` 显示尚无笔记数据集。 |
+| A11 正常升级 | 三个系统均从旧版写入带图笔记，再通过启动器执行更新。升级后原数据集和空间 UUID、笔记 UUID、正文均一致。从新版导出的 ZIP 重新计算图片摘要，与旧版一致。更新期间旧写作进程保持打开，升级后仍能正常保存。 |
+| A11 验签与中断 | 三端分别拒绝目录签名错误、制品签名错误、目录回放、正确签名但架构不符的制品及截断包。在真实暂存写入开始后终止更新进程，再从同一入口启动，仍是旧版，笔记和图片可以读取。重新运行更新成功，PATH 中另一个同名文件逐字节保留。两个 Linux 系统还在普通用户只读安装目录复测，拒绝写入且旧版可用。 |
+| 渠道和授权 | 独立包由自身更新。Windows 的 WinGet、Linux 的 APT 渠道标记构建均返回对应包管理器命令。正式渠道仍为 ZIP 和 tar.gz。发行 workflow、签名授权与公开操作由维护者按既有流程审阅。 |
+
+| 测试归档 | 旧版 SHA-256 | 新版 SHA-256 |
+| --- | --- | --- |
+| Windows x64 ZIP | `62cd530c2242aa22ca7bc07a5af6bf08a9138c18f311de514f296d9217eacdc1` | `3fcb89fa2143a7dfb8136a384a98aaefa7567659d097638b4720fb43d74d3fae` |
+| Linux x64 tar.gz | `d013ba4670bee2e3aa88b21b97ff064f00e141cfe71fd75dcf16e468c0344b2c` | `b9aef16249a788272228894b386328d2bf3848325d3aefa1b0bd6957f18d9b62` |
+
+Tauri 实际签名工具也已在隔离密钥下签署两个归档和 CLI 目录。发布端离线验证器按客户端公钥规则验签成功。
+
+**待验收**：Windows 11 25H2 x64。现有 Windows 主机与虚拟机是 Windows 10；本轮新建的 Debian 13 虚拟机已完成实测。CLI 与 GUI 串联的整轮候选演练以及正式公开制品验收仍需单独记录。
+
+复跑时先用 `python cli/tests/update_fixtures.py init 私有夹具目录` 生成临时密钥与公钥配置（测试机需安装 Python cryptography）。在两个隔离源码副本中使用该目录的公钥配置，通过统一版本工具设置两版，构建 debug 程序并用仓库打包脚本生成两种归档。在制品目录执行夹具生成器的 `generate 密钥目录 制品目录 旧版本 新版本`，仅向验收机复制对应平台归档及已签名用例，无需传输私钥。在每台机器运行 `python cli/tests/update_workflow.py 制品目录`；运行 `python cli/tests/completion_workflow.py 已安装的启动器路径` 验证其本机 shell。[更新回归](../cli/tests/update_workflow.py) · [签名夹具](../cli/tests/update_fixtures.py) · [补全回归](../cli/tests/completion_workflow.py)
 
 ## 验收矩阵
 

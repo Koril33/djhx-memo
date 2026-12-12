@@ -42,6 +42,7 @@ pub use storage_inventory::{NativeStorageOverview, native_storage_overview, stor
 pub use storage_paths::{
     APPLICATION_ID, StoragePaths, prepare_storage, private_directory, valid_app_id,
 };
+pub use update_catalog::cli as cli_update;
 pub use update_catalog::{
     AndroidRelease, Release, UpdateService, validate_published_asset, validate_published_catalog,
 };

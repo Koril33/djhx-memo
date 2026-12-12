@@ -23,12 +23,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cli", action="store_true", help="Sign the separate standalone CLI catalog")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     trust = json.loads((root / "config/update-trust.json").read_text(encoding="utf-8-sig"))
     manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    payload = {"schema_version": 1, "application_id": "site.djhx.memo", "channel": "stable",
+    payload = {"schema_version": 1, "application_id": "site.djhx.memo.cli" if args.cli else "site.djhx.memo", "channel": "stable",
                "sequence": str(manifest["sequence"]), "issued_at": now.isoformat(),
                "expires_at": (now + timedelta(days=30)).isoformat(), "targets": {},
                "withdrawn": manifest.get("withdrawn", [])}
@@ -63,7 +64,7 @@ def main():
         checked = Path(temporary) / "envelope.json"
         checked.write_text(json.dumps(envelope, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         run(["cargo", "run", "--offline", "--locked", "--release", "--manifest-path", str(root / "core/Cargo.toml"),
-             "--bin", "validate-update-catalog", "--", str(checked)] + assets)
+             "--bin", "validate-update-catalog", "--"] + (["--cli"] if args.cli else []) + [str(checked)] + assets)
         versioned = args.output / ("catalog-" + payload["sequence"] + ".json")
         with versioned.open("xb") as out:
             out.write(checked.read_bytes())

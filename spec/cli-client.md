@@ -1,6 +1,6 @@
 # mxm CLI 首版规范
 
-**状态：已实施至阶段 4，后续阶段见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
+**状态：阶段 5 命令及打包已实施，候选验收进度见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
 
 ## 1. 平台、数据与身份
 
@@ -64,6 +64,10 @@ Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密�
 - `backup create --output FILE` 保存活动数据集的完整归档，遇缺图默认失败；显式传 `--allow-incomplete` 才交付不完整归档。目标必须位于受管理根以外且不能覆盖已有文件。`--encrypt` 启用 age，口令从隐藏提示或 `--passphrase-stdin` 单独读取，与设备凭据分开。
 - `backup verify FILE` 与 `backup restore FILE --target DIR` 都独立验证归档；后者默认只预检。报告包括来源、完整性及已验证 ZIP 字节的 SHA-256。独立 verify 的摘要可通过 `--expect-sha256` 固定。预检返回十分钟有效的 confirmation，绑定目标父目录的规范路径与文件系统身份、归档摘要、激活及不完整选项、安装位置和当前登记版本。执行时显式传入预检的 `--confirm CONFIRMATION` 及相同选项；CLI 重新验证并匹配后，使用同一份私有快照创建新数据集。默认激活，`--no-activate` 只登记；不完整归档的执行另需 `--allow-incomplete`。错误口令、损坏或摘要不符均在打开目标数据集前失败。
 - 从归档恢复空间执行 `copy --from SPACE ID...` 只复制列出的笔记，需先重新登录并同步目标账号。core 比对实例和用户，在线核验目标 epoch。归档 epoch 缺失或变化时默认拒绝，用户核对后可显式传 `--accept-epoch-change CURRENT_EPOCH`（拒绝回执列出原 epoch 与当前 epoch）接受来源差异。普通回收站需显式 `--from-trash` 才能复制为新笔记；待彻底删除和永久标记不可回传。复制默认保存在本机，`--sync` 等待新操作的回执。
+
+### 阶段 5 命令与安装契约
+
+四种 shell 的补全脚本由 clap 命令树生成。独立包在同一私有安装目录提供稳定的 mxm 启动器、活动程序文件名指针和按内容摘要命名的程序。启动器格式为 1。更新在同一文件系统内验证并落盘新程序，确认版本后原子替换指针；运行中的 Windows 进程可以继续使用旧文件。中断发生在提交之前时，下一次启动仍使用旧程序。CLI 独立签名目录以 `mxm-current.json` 随 Release 交付，采用已有公钥、CLI 应用身份、独立序号和两个 x64 目标，归档另验制品签名。只在当前运行程序与活动指针匹配时更新。
 
 ## 4. 备份、恢复及更新边界
 

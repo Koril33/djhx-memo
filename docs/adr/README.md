@@ -36,3 +36,5 @@
 - [ADR-0031：S0 存储格式校验与备份依赖](0031-storage-contract-dependencies.md)
 - [ADR-0032：mxm 参数解析与平台适配](0032-cli-shell.md)
 - [ADR-0033：mxm 的设备凭据与一次性同步](0033-cli-account-credentials.md)
+
+[mxm 独立包、补全及自更新](0034-cli-standalone-updates.md)

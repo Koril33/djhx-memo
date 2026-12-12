@@ -104,6 +104,19 @@ fn ensure_private(path: &Path) -> std::io::Result<()> {
     }
 }
 
+pub(crate) fn ensure_parent(dir: &Path) -> Result<()> {
+    let parent = dir.parent().ok_or("INVALID_ROOT")?;
+    // An XDG root may itself be the app directory. Never harden shared ancestors.
+    if parent.file_name().is_some_and(|name| name == APP_ID) {
+        std::fs::create_dir_all(parent.parent().ok_or("INVALID_ROOT")?)
+            .map_err(|_| "ROOT_UNAVAILABLE")?;
+        ensure_private(parent).map_err(|_| "ROOT_UNAVAILABLE")?;
+    } else {
+        std::fs::create_dir_all(parent).map_err(|_| "ROOT_UNAVAILABLE")?;
+    }
+    Ok(())
+}
+
 impl Session {
     pub fn open(
         paths: &StoragePaths,
@@ -116,15 +129,7 @@ impl Session {
     }
     pub fn lock_installation(paths: &StoragePaths) -> Result<File> {
         for dir in [&paths.data, &paths.config, &paths.state, &paths.cache] {
-            let parent = Path::new(dir).parent().ok_or("INVALID_ROOT")?;
-            // An XDG root may itself be the app directory. Never harden shared ancestors.
-            if parent.file_name().is_some_and(|name| name == APP_ID) {
-                std::fs::create_dir_all(parent.parent().ok_or("INVALID_ROOT")?)
-                    .map_err(|_| "ROOT_UNAVAILABLE")?;
-                ensure_private(parent).map_err(|_| "ROOT_UNAVAILABLE")?;
-            } else {
-                std::fs::create_dir_all(parent).map_err(|_| "ROOT_UNAVAILABLE")?;
-            }
+            ensure_parent(Path::new(dir))?;
         }
         let state = Path::new(&paths.state);
         ensure_private(state).map_err(|_| "STATE_UNAVAILABLE")?;

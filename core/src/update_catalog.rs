@@ -23,6 +23,8 @@ use std::{
     time::Duration,
 };
 
+pub mod cli;
+
 const MAX_FEED: u64 = 1_048_576;
 const MAX_PACKAGE: u64 = 512 * 1_048_576;
 const TRUST: &str = include_str!("../../config/update-trust.json");
@@ -1023,30 +1025,36 @@ impl UpdateService {
         self.transport_client(false)
     }
     fn transport_client(&self, mirror: bool) -> Result<reqwest::blocking::Client> {
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| "UPDATE_NETWORK")?
-        .with_root_certificates(rustls::RootCertStore::from_iter(
-            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-        ))
-        .with_no_client_auth();
-        reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(600))
-            .user_agent(format!("djhx-memo-updater/{}", self.version))
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if mirror || attempt.previous().len() >= 5 || !allowed_url(attempt.url()) {
-                    attempt.error("untrusted update redirect")
-                } else {
-                    attempt.follow()
-                }
-            }))
-            .build()
-            .map_err(|_| "UPDATE_NETWORK")
+        update_client(mirror, &self.version)
     }
+}
+
+fn update_client(mirror: bool, version: &str) -> Result<reqwest::blocking::Client> {
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| "UPDATE_NETWORK")?
+    .with_root_certificates(rustls::RootCertStore::from_iter(
+        webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+    ))
+    .with_no_client_auth();
+    reqwest::blocking::Client::builder()
+        .use_preconfigured_tls(tls)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(600))
+        .user_agent(format!("djhx-memo-updater/{version}"))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if mirror || attempt.previous().len() >= 5 || !allowed_url(attempt.url()) {
+                attempt.error("untrusted update redirect")
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+        .map_err(|_| "UPDATE_NETWORK")
+}
+impl UpdateService {
     fn fetch_catalog(&self) -> Result<()> {
         if self.trust.catalog_keys.is_empty() {
             return Err("UPDATE_NOT_CONFIGURED");
@@ -1361,7 +1369,7 @@ fn verify_package_signature(
     target: &str,
     trust: &Trust,
 ) -> Result<()> {
-    if target != "windows-x86_64-nsis" {
+    if !matches!(target, "windows-x86_64-nsis" | cli::WINDOWS | cli::LINUX) {
         return Ok(());
     }
     let key = release
@@ -1376,10 +1384,11 @@ fn verify_package_signature(
     let text = std::str::from_utf8(&decoded).map_err(|_| "UPDATE_SIGNATURE")?;
     let sig = Signature::decode(text).map_err(|_| "UPDATE_SIGNATURE")?;
     // Tauri's version binding is checked again by restore_update/install.
-    if !sig
-        .trusted_comment()
-        .split('\t')
-        .any(|part| part == format!("version:{}", release.version))
+    if target == "windows-x86_64-nsis"
+        && !sig
+            .trusted_comment()
+            .split('\t')
+            .any(|part| part == format!("version:{}", release.version))
     {
         return Err("UPDATE_SIGNATURE");
     }
@@ -1516,6 +1525,19 @@ fn validate_release(r: &Release, target: &str, application_id: &str, trust: &Tru
         return Err("UPDATE_INCOMPATIBLE");
     }
     match target {
+        cli::WINDOWS | cli::LINUX if application_id == cli::APP => {
+            let file = cli::asset_name(target, &r.version);
+            if r.android.is_some()
+                || url.path_segments().and_then(|mut p| p.next_back()) != Some(file.as_str())
+                || r.signature.is_none()
+                || !r
+                    .package_key_id
+                    .as_ref()
+                    .is_some_and(|k| trust.package_keys.contains_key(k))
+            {
+                return Err("UPDATE_INCOMPATIBLE");
+            }
+        }
         "windows-x86_64-nsis" if r.android.is_none() && url.path().ends_with(".exe") => {
             if r.signature.is_none()
                 || !r

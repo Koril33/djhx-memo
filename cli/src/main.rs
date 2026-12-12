@@ -4,8 +4,10 @@ mod conflict;
 mod credentials;
 mod files;
 mod image;
+mod install_layout;
 mod share;
 mod storage;
+mod update;
 mod writing;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
@@ -74,8 +76,26 @@ enum Task {
         expected_generation: Option<u64>,
     },
 }
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+    Powershell,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
+    /// 为指定 shell 输出命令补全脚本
+    Completions {
+        #[arg(value_enum)]
+        shell: CompletionShell,
+    },
+    /// 检查并安装已签名的独立 CLI 更新
+    Update {
+        #[arg(long)]
+        check: bool,
+    },
     /// 使用账号登录并保存本设备凭据
     Login(account::Login),
     /// 使用邀请码注册账号
@@ -261,6 +281,7 @@ fn allow_debug_http() -> bool {
 fn execute(cli: &Cli) -> Result<Value> {
     let paths = storage::paths(cli.root.as_deref())?;
     match &cli.command {
+        Cmd::Update { check } => return update::run(&paths, *check),
         Cmd::Backup { command } => return backup::execute(&paths, command, cli),
         Cmd::Storage { command } => return backup::storage(&paths, command, cli),
         _ => (),
@@ -488,7 +509,11 @@ fn execute(cli: &Cli) -> Result<Value> {
                 *text_only,
             )
         }
-        Cmd::Doctor | Cmd::Backup { .. } | Cmd::Storage { .. } => unreachable!(),
+        Cmd::Completions { .. }
+        | Cmd::Update { .. }
+        | Cmd::Doctor
+        | Cmd::Backup { .. }
+        | Cmd::Storage { .. } => unreachable!(),
     }
 }
 
@@ -542,6 +567,17 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Cmd::Completions { shell } = cli.command {
+        use clap_complete::Shell;
+        let generator = match shell {
+            CompletionShell::Bash => Shell::Bash,
+            CompletionShell::Zsh => Shell::Zsh,
+            CompletionShell::Fish => Shell::Fish,
+            CompletionShell::Powershell => Shell::PowerShell,
+        };
+        clap_complete::generate(generator, &mut Cli::command(), "mxm", &mut io::stdout());
+        return ExitCode::SUCCESS;
+    }
     if cli.sync
         && !matches!(
             cli.command,

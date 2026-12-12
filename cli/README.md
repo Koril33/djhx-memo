@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-使用项目[开发环境](../docs/dev-setup.md)中的 Rust 工具链。仓库根目录执行 `cargo build --locked --manifest-path cli/Cargo.toml`。默认生成 `cli/target/debug/mxm`（Windows 为 `mxm.exe`）。下面的命令假设该目录已加入 PATH。检查入口为 `bash scripts/validate-local.sh cli`，跨进程测试使用 Python 3。首发安装包和自更新安排在阶段 5。
+使用项目[开发环境](../docs/dev-setup.md)中的 Rust 工具链。仓库根目录执行 `cargo build --locked --manifest-path cli/Cargo.toml`。默认生成 `cli/target/debug/mxm`（Windows 为 `mxm.exe`）。下面的命令假设该目录已加入 PATH。检查入口为 `bash scripts/validate-local.sh cli`，跨进程测试使用 Python 3。独立包可从同一份源码构建，安装和更新方法见下文。
 
 ## 写作与脚本
 
@@ -125,3 +125,26 @@ mxm backup restore "$archive" --target "$target" --expect-sha256 "$sha" \
 无人值守可为每次调用单独提供 `--passphrase-stdin`，从受保护的输入读取一行备份口令。错误口令返回 `STORAGE_AUTH_FAILED`，附件摘要不符返回 `STORAGE_CORRUPT_ARCHIVE`，换成另一份有效归档会在核对预期摘要时返回 `BACKUP_SNAPSHOT_CHANGED`。预检后目标目录或活动数据集变化须重新预检。缺少引用图片时默认创建失败；接受缺图要在创建时指定 `--allow-incomplete`，恢复预检和执行也需分别带上该选项。
 
 恢复后用 `mxm space list --json` 找到只读账号恢复空间，断网也能用 `mxm --space 恢复空间UUID show 笔记UUID` 阅读。回传前先重新登录同一实例的同一账号并执行 `mxm sync`，再运行 `mxm copy --from 恢复空间UUID 笔记UUID --sync --json`。只复制点名的条目，创建新的账号笔记。复制普通回收站条目需加 `--from-trash`。如果归档与当前服务端 epoch 不一致，应先核对服务实例，再按回执提供的当前 UUID 加上 `--accept-epoch-change UUID`。
+
+## 安装、补全与更新
+
+Windows x64 使用 ZIP，Linux x64 使用 tar.gz。把完整归档解压到单独的用户可写目录，将该目录加入 PATH。在终端运行 `mxm --version` 核对安装。启动器依赖同目录内的 `mxm-active` 和程序文件，请保留两者。从源码制包可运行以下命令，输出文件名由统一发行版本决定。
+
+```bash
+cargo fetch --locked --manifest-path cli/Cargo.toml
+cargo build --locked --release --manifest-path cli/Cargo.toml --bins
+python scripts/package-mxm.py --bin-dir cli/target/release --output-dir dist
+```
+
+用 `mxm completions SHELL` 输出适合当前 shell 的脚本，SHELL 可选 `bash`、`zsh`、`fish` 或 `powershell`。以下命令分别在对应 shell 执行。
+
+| Shell | 加载方式 |
+| --- | --- |
+| Bash | `source <(mxm completions bash)` |
+| Zsh | 将 `mxm completions zsh` 的输出保存为 fpath 中的 `_mxm`，然后运行 `autoload -Uz compinit && compinit` |
+| Fish | `mxm completions fish \| source` |
+| PowerShell | `mxm completions powershell \| Out-String \| Invoke-Expression` |
+
+`mxm update --check --json` 返回已安装版本、候选版本、平台和渠道。`available` 表示有新版，`up_to_date` 表示已达到目录版本，`unavailable` 表示没有适用目标；查询或验签失败会以非零退出码返回错误。`mxm update` 在成功验签并启动候选程序核对版本后切换，下次调用使用新版。签名失败得到 `UPDATE_SIGNATURE`，目录回放得到 `UPDATE_REPLAY`。中断后可再次运行相同命令。源代码构建的散装程序可查询目录，执行自更新需要从完整独立包启动。账号登录和笔记库初始化均可在更新后进行。
+
+[验收结果与待测平台](../docs/cli-development-plan.md) · [安装与签名设计](../docs/adr/0034-cli-standalone-updates.md)
