@@ -25,7 +25,9 @@ mod storage_paths;
 mod sync;
 mod update_barrier;
 mod update_catalog;
-pub use dataset::{StorageInspection, inspect_storage};
+pub use dataset::{
+    AccountQueueInspection, StorageInspection, inspect_account_queues, inspect_storage,
+};
 pub use markdown_export::markdown_export_filename;
 pub use native_backup::{
     BackupCancellation, DatasetChoice, NativeVerifiedBackup, RestoreDestination,

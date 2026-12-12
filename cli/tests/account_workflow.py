@@ -147,6 +147,10 @@ def exercise(exe, server, work, systemd):
             Proxy.offline = True
             direct = cli("new","--sync",body="offline write",rc=1)
             assert direct["sync"] == "offline" and direct["local"] == "saved"
+            offline_report = cli("doctor", managed=systemd)
+            assert offline_report["credentials"]["unlock_source"] == ("systemd" if systemd else "fd")
+            assert offline_report["sync"] == dict(state="account", accounts=1, bootstrapping_accounts=0, pending_notes=1)
+            assert "offline write" not in str(offline_report) and "phase2_user" not in str(offline_report)
             newer = cli("edit",direct["note_id"],body="merged before freeze")
             Proxy.offline = False
             previous = cli("sync","--note",direct["note_id"],"--generation",direct["generation"],rc=1)

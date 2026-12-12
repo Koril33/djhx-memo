@@ -128,6 +128,26 @@ mxm backup restore "$archive" --target "$target" --expect-sha256 "$sha" \
 
 ## 安装、补全与更新
 
+### 一行安装
+
+首个包含 CLI 的公开 Release 上线后，普通用户可在对应终端执行以下命令。Linux x86_64（含无桌面环境）使用 sh：
+
+```sh
+curl -fLsS https://github.com/Koril33/djhx-memo/releases/latest/download/install.sh | sh
+```
+
+Windows x64 使用 Windows PowerShell：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/Koril33/djhx-memo/releases/latest/download/install.ps1 | iex"
+```
+
+脚本提供方为项目 GitHub Release。可以先下载脚本检查其中固定的版本、下载地址和 SHA-256，再运行。Linux 默认安装到 `~/.local/share/djhx-memo-cli`，通过 `~/.local/bin/mxm` 调用；若当前 shell 尚未包含该目录，可执行 `export PATH="$HOME/.local/bin:$PATH"`。Windows 默认安装到 `%LOCALAPPDATA%\Programs\djhx-memo-cli`，新终端从用户 PATH 发现命令。可设置 `MXM_INSTALL_DIR` 指定新的绝对目录，`MXM_NO_MODIFY_PATH=1` 可跳过创建命令链接或修改用户 PATH。
+
+已有同名命令时，脚本保留其优先级，并打印新安装的完整调用路径。手动解压后也可先在安装目录执行 `./mxm doctor` 或 `.\mxm.exe doctor`。用绝对路径执行 `mxm update` 可更新已安装的独立包。
+
+### 手动安装与补全
+
 Windows x64 使用 ZIP，Linux x64 使用 tar.gz。把完整归档解压到单独的用户可写目录，将该目录加入 PATH。在终端运行 `mxm --version` 核对安装。启动器依赖同目录内的 `mxm-active` 和程序文件，请保留两者。从源码制包可运行以下命令，输出文件名由统一发行版本决定。
 
 ```bash
@@ -148,3 +168,9 @@ python scripts/package-mxm.py --bin-dir cli/target/release --output-dir dist
 `mxm update --check --json` 返回已安装版本、候选版本、平台和渠道。`available` 表示有新版，`up_to_date` 表示已达到目录版本，`unavailable` 表示没有适用目标；查询或验签失败会以非零退出码返回错误。`mxm update` 在成功验签并启动候选程序核对版本后切换，下次调用使用新版。签名失败得到 `UPDATE_SIGNATURE`，目录回放得到 `UPDATE_REPLAY`。中断后可再次运行相同命令。源代码构建的散装程序可查询目录，执行自更新需要从完整独立包启动。账号登录和笔记库初始化均可在更新后进行。
 
 [验收结果与待测平台](../docs/cli-development-plan.md) · [安装与签名设计](../docs/adr/0034-cli-standalone-updates.md)
+
+### 诊断
+
+`mxm doctor --json` 可在建库前运行。`installation.path_command` 是 PATH 中找到的第一个可执行文件，`path_conflicts` 列出其他同名候选，`invocation_path` 给出本程序的入口。shell 自身的别名或函数可用 `type mxm` 或 `Get-Command mxm` 查看。分享诊断前可自行隐去程序路径中的用户名。
+
+`storage_roots` 显示有效根目录的脱敏路径、来源和权限。`credentials` 报告系统密钥环能否查询，或加密文件后端可用的解锁输入（FD、systemd、终端或锁定）。`sync` 汇总当前数据集所有账号空间的本地待发笔记数和仍在首次同步的账号数，无法确定的计数为 `null`。这些检查无需登录或联网。

@@ -2,6 +2,7 @@ mod account;
 mod backup;
 mod conflict;
 mod credentials;
+mod doctor;
 mod files;
 mod image;
 mod install_layout;
@@ -17,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-use storage::{APP_ID, Session};
+use storage::Session;
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
@@ -287,15 +288,7 @@ fn execute(cli: &Cli) -> Result<Value> {
         _ => (),
     }
     if matches!(cli.command, Cmd::Doctor) {
-        let state = Path::new(&paths.state).join("bootstrap");
-        let existing = state.try_exists().map_err(|_| "STATE_UNAVAILABLE")?;
-        let report = djhx_memo_core::inspect_storage(paths, APP_ID.into(), false);
-        return Ok(
-            json!({"initialized":existing,"registry_valid":report.registry_valid,
-            "previous_registry_available":report.previous_registry_available,"transaction_pending":report.transaction_pending,
-            "unavailable_spaces":report.unavailable_spaces,"unregistered_spaces":report.unregistered_spaces,
-            "healthy":!existing || (report.registry_valid && !report.transaction_pending && report.unavailable_spaces.is_empty() && report.unregistered_spaces.is_empty())}),
-        );
+        return doctor::report(cli, paths);
     }
     let auth = matches!(cli.command, Cmd::Register(_) | Cmd::Login(_));
     let remote = auth
@@ -526,6 +519,22 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
         return writeln!(out, "{data:#}");
     }
     match cli.command {
+        Cmd::Doctor => {
+            let installation = &data["installation"];
+            for path in installation["path_conflicts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                writeln!(
+                    out,
+                    "发现同名命令 {}。可使用 {} 调用本程序。",
+                    path.as_str().unwrap_or_default(),
+                    installation["invocation_path"].as_str().unwrap_or_default()
+                )?;
+            }
+            writeln!(out, "{data:#}")
+        }
         Cmd::Search { .. } => {
             for hit in data["hits"].as_array().into_iter().flatten() {
                 writeln!(

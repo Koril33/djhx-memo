@@ -26,6 +26,58 @@ pub enum Store {
     Encrypted,
 }
 
+#[cfg(target_os = "linux")]
+fn uses_encrypted_store(store: Option<Store>, fd: Option<u32>) -> Result<bool> {
+    let desktop = ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+    let encrypted = match store {
+        Some(Store::System) => false,
+        Some(Store::Encrypted) => true,
+        None => fd.is_some() || !desktop,
+    };
+    if !encrypted && fd.is_some() {
+        return Err("UNLOCK_FD_REQUIRES_ENCRYPTED_STORE".into());
+    }
+    Ok(encrypted)
+}
+
+pub fn diagnose(store: Option<Store>, fd: Option<u32>) -> Result<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    if uses_encrypted_store(store, fd)? {
+        use std::io::IsTerminal;
+        let source = if let Some(fd) = fd {
+            let fd = i32::try_from(fd).map_err(|_| "INVALID_UNLOCK_FD")?;
+            // Inspect only descriptor flags. Reading here would consume the caller's unlock input.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            if fd < 3 || flags < 0 || flags & libc::O_ACCMODE == libc::O_WRONLY {
+                return Err("INVALID_UNLOCK_FD".into());
+            }
+            "fd"
+        } else if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
+            let file = Path::new(&dir).join("mxm-unlock");
+            if !file.is_file() || std::fs::File::open(file).is_err() {
+                return Err("SYSTEMD_CREDENTIAL_UNAVAILABLE".into());
+            }
+            "systemd"
+        } else if std::io::stderr().is_terminal() {
+            "prompt"
+        } else {
+            "locked"
+        };
+        return Ok(serde_json::json!({"backend":"encrypted","unlock_source":source}));
+    }
+    #[cfg(windows)]
+    {
+        let _ = store;
+        if fd.is_some() {
+            return Err("UNLOCK_FD_LINUX_ONLY".into());
+        }
+    }
+    let status = system::perform("mxm-doctor-backend-check", Op::Load);
+    Ok(serde_json::json!({"backend":"system","available":status.is_ok(),"error":status.err()}))
+}
+
 pub fn hidden(label: &str) -> Result<String> {
     system::hidden(label)
 }
@@ -65,17 +117,7 @@ impl Credentials {
     ) -> Result<Arc<Self>> {
         #[cfg(target_os = "linux")]
         let file = {
-            let desktop = ["DISPLAY", "WAYLAND_DISPLAY"]
-                .iter()
-                .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
-            let encrypted = match store {
-                Some(Store::System) => false,
-                Some(Store::Encrypted) => true,
-                None => fd.is_some() || !desktop,
-            };
-            if !encrypted && fd.is_some() {
-                return Err("UNLOCK_FD_REQUIRES_ENCRYPTED_STORE".into());
-            }
+            let encrypted = uses_encrypted_store(store, fd)?;
             encrypted
                 .then(|| encrypted::Vault::new(state, fd, interactive))
                 .transpose()?

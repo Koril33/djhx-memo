@@ -429,6 +429,55 @@ pub fn inspect_storage(
     application_id: String,
     allow_http: bool,
 ) -> StorageInspection {
+    inspect_with(paths, application_id, allow_http, |_, _| {})
+}
+
+/// Local account queue totals for the active dataset. No account identifiers or secrets are exposed.
+#[derive(Default)]
+pub struct AccountQueueInspection {
+    /// Registered account spaces observed, including unavailable spaces.
+    pub accounts: usize,
+    /// Account spaces whose queue could not be read.
+    pub unavailable: usize,
+    /// Pending notes across readable account spaces.
+    pub pending_notes: usize,
+    /// Readable account spaces still performing first sync.
+    pub bootstrapping: usize,
+}
+
+/// Inspects storage and account queues through the same verified read-only database handles.
+pub fn inspect_account_queues(
+    paths: StoragePaths,
+    application_id: String,
+    allow_http: bool,
+) -> (StorageInspection, AccountQueueInspection) {
+    let mut queues = AccountQueueInspection::default();
+    let report = inspect_with(paths, application_id, allow_http, |entry, connection| {
+        if entry.kind != "account" {
+            return;
+        }
+        queues.accounts += 1;
+        let counts = connection.and_then(|db| {
+            let tx = db.unchecked_transaction().ok()?;
+            Some((db::pending(&tx).ok()?, crate::bootstrap::pending(&tx).ok()?))
+        });
+        match counts {
+            Some((notes, bootstrap)) => {
+                queues.pending_notes += notes;
+                queues.bootstrapping += usize::from(bootstrap);
+            }
+            None => queues.unavailable += 1,
+        }
+    });
+    (report, queues)
+}
+
+fn inspect_with(
+    paths: StoragePaths,
+    application_id: String,
+    allow_http: bool,
+    mut inspect: impl FnMut(&Entry, Option<&Connection>),
+) -> StorageInspection {
     let bootstrap = paths.bootstrap();
     let mut report = StorageInspection {
         registry_valid: false,
@@ -480,7 +529,9 @@ pub fn inspect_storage(
             report.registry_valid = true;
             for entry in &profiles.profiles {
                 let relative = format!("{}/{}", entry.collection(), entry.id);
-                if store.verify(entry).is_err() {
+                let db = store.verify(entry);
+                inspect(entry, db.as_ref().ok());
+                if db.is_err() {
                     report.unavailable_spaces.push(relative.clone());
                 }
                 registered.insert(relative);
