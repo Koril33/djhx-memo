@@ -111,6 +111,10 @@ impl Session {
         access: Arc<Credentials>,
         allow_http: bool,
     ) -> Result<Self> {
+        let guard = Self::lock_installation(paths)?;
+        Self::open_locked(paths, requested, access, allow_http, guard)
+    }
+    pub fn lock_installation(paths: &StoragePaths) -> Result<File> {
         for dir in [&paths.data, &paths.config, &paths.state, &paths.cache] {
             let parent = Path::new(dir).parent().ok_or("INVALID_ROOT")?;
             // An XDG root may itself be the app directory. Never harden shared ancestors.
@@ -136,6 +140,15 @@ impl Session {
             std::fs::TryLockError::WouldBlock => "DATASET_BUSY",
             _ => "STORAGE_LOCK_FAILED",
         })?;
+        Ok(guard)
+    }
+    pub fn open_locked(
+        paths: &StoragePaths,
+        requested: Option<&str>,
+        access: Arc<Credentials>,
+        allow_http: bool,
+        guard: File,
+    ) -> Result<Self> {
         let app = MemoApp::open_cli(
             paths.clone(),
             Box::new(Callback(access.clone())),

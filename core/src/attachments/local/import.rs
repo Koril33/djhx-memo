@@ -47,6 +47,48 @@ impl Engine {
         drop(self.writable(target)?);
         let source_db = self.open_db(&source)?;
         let mut target_db = self.open_db(target)?;
+        let from_trash = self.cli_mode && request["from_trash"] == true;
+        let accept_epoch = request["accept_epoch_change"]
+            .as_str()
+            .filter(|_| self.cli_mode);
+        let archive = if self.cli_mode && source.kind == "recovery" {
+            lock(&self.registry)?
+                .origins
+                .get(&source.id)
+                .filter(|o| o.reason == "archive_restore")
+                .cloned()
+        } else {
+            None
+        };
+        if let Some(origin) = archive {
+            if ids.as_ref().is_none_or(HashSet::is_empty) {
+                return Err(invalid());
+            }
+            let token = self.token(target)?;
+            let status = self.api_with_token(target, &token, "GET", "/v1/sync/status", None)?;
+            let epoch = text(&status, "epoch")?;
+            let head = counter(&text(&status, "head_seq")?)?;
+            let cursor =
+                counter(&db::get_state(&target_db, "cursor")?.unwrap_or_else(|| "0".into()))?;
+            if cursor > head
+                || status["protocol_version"] != 2
+                || !valid_id(&epoch)
+                || db::get_state(&target_db, "epoch")?.as_deref() != Some(&epoch)
+            {
+                return Err(AppError::new(
+                    "RECOVERY_SYNC_REQUIRED",
+                    "请先同步当前账号空间",
+                ));
+            }
+            if accept_epoch.is_some_and(|v| v != epoch)
+                || (origin.epoch.as_deref() != Some(&epoch) && accept_epoch != Some(&epoch))
+            {
+                return Ok(json!({"ok":false,"error":{"code":"RECOVERY_EPOCH_CHANGED"},
+                    "source_space":source.id,"target_space":target.id,"archive_epoch":origin.epoch,"current_epoch":epoch}));
+            }
+        } else if from_trash || accept_epoch.is_some() {
+            return Err(invalid());
+        }
         let _slot = self
             .attachment_work
             .try_lock()
@@ -56,7 +98,10 @@ impl Engine {
         let mut selected_missing = ids.clone().unwrap_or_default();
         let mut imported = 0;
         let mut created = Vec::new();
-        for note in db::list(&source_db, "", false)? {
+        for note in db::list(&source_db, "", from_trash)? {
+            if matches!(note.purge_state.as_str(), "pending" | "purged") {
+                continue;
+            }
             selected_missing.remove(note.id.as_str());
             if ids
                 .as_ref()
@@ -121,6 +166,10 @@ impl Engine {
                 enqueue_upload(&tx, &image.digest)?;
             }
             let mut copy = note.clone();
+            if from_trash {
+                copy.deleted = false;
+                copy.purge_state = "none".into();
+            }
             copy.id = id();
             copy.generation = 1;
             copy.acknowledged = 0;

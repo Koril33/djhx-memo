@@ -1,4 +1,5 @@
 mod account;
+mod backup;
 mod conflict;
 mod credentials;
 mod files;
@@ -92,6 +93,16 @@ enum Cmd {
         #[arg(long, requires = "purge")]
         op_id: Option<Uuid>,
     },
+    /// 查看或选择已登记的数据集
+    Storage {
+        #[command(subcommand)]
+        command: backup::Storage,
+    },
+    /// 创建、验证和恢复数据集备份
+    Backup {
+        #[command(subcommand)]
+        command: backup::Backup,
+    },
     /// 查看设备或管理已吊销的设备
     Devices {
         #[command(subcommand)]
@@ -120,6 +131,12 @@ enum Cmd {
         ids: Vec<Uuid>,
         #[arg(long)]
         text_only: bool,
+        /// 从归档恢复空间选择普通回收站笔记，复制为新的活动笔记
+        #[arg(long)]
+        from_trash: bool,
+        /// 已核对恢复空间的来源，接受原 epoch 变化或未知
+        #[arg(long)]
+        accept_epoch_change: Option<Uuid>,
     },
     /// 显示活动数据集和空间
     Status,
@@ -236,8 +253,18 @@ fn batch(
     }
     Ok(data)
 }
+fn allow_debug_http() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var_os("MXM_DEBUG_HTTP").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn execute(cli: &Cli) -> Result<Value> {
     let paths = storage::paths(cli.root.as_deref())?;
+    match &cli.command {
+        Cmd::Backup { command } => return backup::execute(&paths, command, cli),
+        Cmd::Storage { command } => return backup::storage(&paths, command, cli),
+        _ => (),
+    }
     if matches!(cli.command, Cmd::Doctor) {
         let state = Path::new(&paths.state).join("bootstrap");
         let existing = state.try_exists().map_err(|_| "STATE_UNAVAILABLE")?;
@@ -251,6 +278,7 @@ fn execute(cli: &Cli) -> Result<Value> {
     }
     let auth = matches!(cli.command, Cmd::Register(_) | Cmd::Login(_));
     let remote = auth
+        || matches!(&cli.command, Cmd::Copy { from, .. } if from != "local")
         || cli.sync
         || matches!(
             cli.command,
@@ -276,8 +304,7 @@ fn execute(cli: &Cli) -> Result<Value> {
         cli.unlock_fd,
         remote,
     )?;
-    let allow_http = cfg!(debug_assertions)
-        && std::env::var_os("MXM_DEBUG_HTTP").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let allow_http = allow_debug_http();
     let s = Session::open(&paths, cli.space.as_deref(), access, allow_http)?;
     if cli.sync && !s.account() {
         return Err("USAGE_LOCAL_SYNC".into());
@@ -343,9 +370,14 @@ fn execute(cli: &Cli) -> Result<Value> {
             from,
             ids,
             text_only,
+            from_trash,
+            accept_epoch_change,
         } => {
             let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
-            let mut data=s.call(json!({"action":"import","source_profile_id":from,"ids":ids,"attachments":if *text_only{"text"}else{"complete"}}))?;
+            let mut data=s.call(json!({"action":"import","source_profile_id":from,"ids":ids,"from_trash":from_trash,"accept_epoch_change":accept_epoch_change,"attachments":if *text_only{"text"}else{"complete"}}))?;
+            if data["ok"] == false {
+                return Ok(data);
+            }
             let round = cli.sync.then(|| account::sync(&s));
             let mut results = Vec::new();
             for saved in data["created"].as_array().ok_or("INVALID_CORE_RESPONSE")? {
@@ -456,7 +488,7 @@ fn execute(cli: &Cli) -> Result<Value> {
                 *text_only,
             )
         }
-        Cmd::Doctor => unreachable!(),
+        Cmd::Doctor | Cmd::Backup { .. } | Cmd::Storage { .. } => unreachable!(),
     }
 }
 
@@ -541,6 +573,8 @@ fn main() -> ExitCode {
         && matches!(
             cli.command,
             Cmd::Register(_)
+                | Cmd::Backup { .. }
+                | Cmd::Storage { .. }
                 | Cmd::Login(_)
                 | Cmd::Space {
                     command: Space::Use { .. }
@@ -548,10 +582,7 @@ fn main() -> ExitCode {
         )
     {
         Cli::command()
-            .error(
-                ErrorKind::ArgumentConflict,
-                "该命令会改变默认空间，不能与 --space 合用",
-            )
+            .error(ErrorKind::ArgumentConflict, "该命令不能与 --space 合用")
             .exit()
     }
     match execute(&cli) {

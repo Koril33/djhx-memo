@@ -154,3 +154,9 @@ Tauri `update_invoke`新增固定意图`source`（字段`downloadSource`只为me
 - `cli_image_list(id)` 在已就绪的空间中按已保存正文解析每处引用，返回 UTF-8 字节范围、摘要、本地可读性和当前 epoch 的云端观察。CLI 的 `local_image_usage` 可计量当前账号的本机字节。原生路径插图响应提供处理后字节的 SHA-256，CLI 插图代次与本地图片编辑在同一事务登记。
 - `cli_transfer(digest?)` 供短生命周期的进程显式驱动同一附件队列。传摘要时只处理该对象，使用既有会话、epoch、重试和完整性校验。仅当前 epoch 的成功观察且无待传需求时可返回 `verified`。未指定摘要时以最多 100 个任务和 30 秒的启动期限处理当前到期工作，单次网络请求沿用现有超时。
 - `cli_share_session` 只读服务端同步状态，核对协议、当前账号、epoch 与能力后签发进程内绑定。随后复用 `share_list/get/write` 的现有校验。客户端在失败后用原绑定重新读取当前状态，不自动重发授权。
+
+### CLI 备份恢复
+
+- `native_storage_overview` 与 `native_dataset_choices` 返回本次安装的分类和登记项。加密凭据文件仅计入设备状态。
+- `verify_native_backup` 在私有暂存区验证并持有归档，`NativeVerifiedBackup::zip_sha256` 返回该快照的 ZIP 字节摘要。`restore_cli_backup` 消费已验证句柄，校验登记版本、目标父目录身份与归档完整性，在独立子目录内恢复，成功后登记并按选择激活。
+- CLI 从 `archive_restore` 账号空间复制时，调用者列出笔记 UUID。core 通过目标账号会话读取服务端状态，校验当前 epoch、账号及同步游标。来源 epoch 缺失或变化时返回 `RECOVERY_EPOCH_CHANGED` 与两端 epoch。只有明确接受当前 epoch 才继续。普通回收站另需 `from_trash`，复制结果在目标账号中为新的活动笔记。

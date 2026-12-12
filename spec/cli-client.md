@@ -1,6 +1,6 @@
 # mxm CLI 首版规范
 
-**状态：已实施至阶段 3，后续阶段见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
+**状态：已实施至阶段 4，后续阶段见开发计划。** 本文规定完整首版目标，阶段 1 只覆盖本机空间。实施顺序、场景编号与证据要求见[开发与验收计划](../docs/cli-development-plan.md)。
 
 ## 1. 平台、数据与身份
 
@@ -57,6 +57,13 @@ Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密�
 - `image add ID FILE` 默认在正文末尾插入。可指定 UTF-8 字节范围 `--start/--end` 和 `--expected-generation`；切开字符、越界或代次不符时拒绝写入。账号下 `--sync` 分别报告正文回执和目标图片传输状态。后续 `sync` 继续当前可执行的附件任务。图片引用列表区分本地可读、缺图与云端已观察状态。
 - 完整导出受阻时退出 1，返回稳定错误码、独立缺图摘要数组和预算标记，保留既有目标文件。用户显式传 `--text-only` 时返回省略摘要列表。
 - `share show ID` 读取当前权威笔记 rev、分享版本；创建和轮换显式传入这两个值、有效期及 `--yes`，在已确认的本地代次上校验。撤销确认当前分享版本。读分享状态不提交本地编辑；发生冲突或回执不明时只重读状态。显式传 `--url` 的单笔业务命令才输出活动链接。
+
+### 阶段 4 命令契约
+
+- `storage overview` 只读列出目录分类、容量和已登记数据集。`storage activate ID --yes` 显式切换已登记数据集。
+- `backup create --output FILE` 保存活动数据集的完整归档，遇缺图默认失败；显式传 `--allow-incomplete` 才交付不完整归档。目标必须位于受管理根以外且不能覆盖已有文件。`--encrypt` 启用 age，口令从隐藏提示或 `--passphrase-stdin` 单独读取，与设备凭据分开。
+- `backup verify FILE` 与 `backup restore FILE --target DIR` 都独立验证归档；后者默认只预检。报告包括来源、完整性及已验证 ZIP 字节的 SHA-256。独立 verify 的摘要可通过 `--expect-sha256` 固定。预检返回十分钟有效的 confirmation，绑定目标父目录的规范路径与文件系统身份、归档摘要、激活及不完整选项、安装位置和当前登记版本。执行时显式传入预检的 `--confirm CONFIRMATION` 及相同选项；CLI 重新验证并匹配后，使用同一份私有快照创建新数据集。默认激活，`--no-activate` 只登记；不完整归档的执行另需 `--allow-incomplete`。错误口令、损坏或摘要不符均在打开目标数据集前失败。
+- 从归档恢复空间执行 `copy --from SPACE ID...` 只复制列出的笔记，需先重新登录并同步目标账号。core 比对实例和用户，在线核验目标 epoch。归档 epoch 缺失或变化时默认拒绝，用户核对后可显式传 `--accept-epoch-change CURRENT_EPOCH`（拒绝回执列出原 epoch 与当前 epoch）接受来源差异。普通回收站需显式 `--from-trash` 才能复制为新笔记；待彻底删除和永久标记不可回传。复制默认保存在本机，`--sync` 等待新操作的回执。
 
 ## 4. 备份、恢复及更新边界
 

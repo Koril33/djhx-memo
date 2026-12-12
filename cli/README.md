@@ -100,3 +100,28 @@ mxm share revoke "$id" --expected-version "$version" --yes
 ```
 
 每次操作前用 `share show` 读取最新的 `note_rev` 和 `version`，填入上例的变量。创建、轮换时的 `--yes` 确认持链接者可以读取当前内容和后续同步的修改。有效期可选 `1d`、`7d` 或 `30d`。需要取回现有链接时用 `share show "$id" --url`。若版本过期或写入回执丢失，命令退出 1；`current` 是随后读到的权威状态，重读也失败时会返回 `readback_error`。按当前状态核对意图后再操作。
+
+## 存储、备份与恢复
+
+`mxm storage overview --json` 查看各类存储的占用、活动数据集和其他已登记的数据集。备份覆盖整个活动数据集，包括本机和账号空间。设备凭据单独保存。下面的 Bash 示例使用已有的外部备份目录与恢复父目录；请先将两个路径换成本机目录。示例用 jq 读取 JSON，交互式口令由 mxm 隐藏输入。
+
+```bash
+set -e
+archive="/mnt/backup/memo.zip.age"
+target="/mnt/restored"
+mxm backup create --output "$archive" --encrypt
+sha=$(mxm backup verify "$archive" --json | jq -er .archive_sha256)
+plan=$(mxm backup restore "$archive" --target "$target" --expect-sha256 "$sha" --json)
+printf '%s\n' "$plan" | jq '{target_parent, activate, completeness, archive_sha256}'
+```
+
+核对目标、激活选项和完整性后，在同一 shell 中执行下一条命令。确认有效期为十分钟。若需要保留当前活动数据集，在预检与执行时都加 `--no-activate`，之后用 `mxm storage activate 数据集UUID --yes` 切换。
+
+```bash
+mxm backup restore "$archive" --target "$target" --expect-sha256 "$sha" \
+  --confirm "$(printf '%s' "$plan" | jq -er .confirmation)" --json
+```
+
+无人值守可为每次调用单独提供 `--passphrase-stdin`，从受保护的输入读取一行备份口令。错误口令返回 `STORAGE_AUTH_FAILED`，附件摘要不符返回 `STORAGE_CORRUPT_ARCHIVE`，换成另一份有效归档会在核对预期摘要时返回 `BACKUP_SNAPSHOT_CHANGED`。预检后目标目录或活动数据集变化须重新预检。缺少引用图片时默认创建失败；接受缺图要在创建时指定 `--allow-incomplete`，恢复预检和执行也需分别带上该选项。
+
+恢复后用 `mxm space list --json` 找到只读账号恢复空间，断网也能用 `mxm --space 恢复空间UUID show 笔记UUID` 阅读。回传前先重新登录同一实例的同一账号并执行 `mxm sync`，再运行 `mxm copy --from 恢复空间UUID 笔记UUID --sync --json`。只复制点名的条目，创建新的账号笔记。复制普通回收站条目需加 `--from-trash`。如果归档与当前服务端 epoch 不一致，应先核对服务实例，再按回执提供的当前 UUID 加上 `--accept-epoch-change UUID`。

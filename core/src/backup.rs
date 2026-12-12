@@ -256,6 +256,13 @@ pub struct BackupManifest {
     missing_attachments: Vec<MissingAttachment>,
 }
 
+impl BackupManifest {
+    /// Number of attachment omissions explicitly recorded in this archive.
+    pub fn missing_count(&self) -> usize {
+        self.missing_attachments.len()
+    }
+}
+
 /// Native backup options. The secret is borrowed only for the operation.
 #[derive(Default)]
 pub struct BackupOptions<'a> {

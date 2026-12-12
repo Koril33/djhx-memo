@@ -79,9 +79,9 @@ pub(crate) struct RecoveryOrigin {
     pub(crate) profile_id: String,
     kind: String,
     #[serde(deserialize_with = "nullable")]
-    epoch: Option<String>,
+    pub(crate) epoch: Option<String>,
     preserved_at: String,
-    reason: String,
+    pub(crate) reason: String,
 }
 
 impl RecoveryOrigin {
