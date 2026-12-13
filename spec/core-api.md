@@ -79,6 +79,23 @@ NoteView 同时带 generation、正文、删除/冲突元数据、本地保存�
 
 更新传输偏好损坏时可恢复默认来源，但不得清除防回放序号或摘要。偏好和安全状态的存放位置见[存储规则](client-storage.md)。
 
+### Linux 更新快照
+
+**0.3.6 目标，尚未编码或验证。** [Linux DEB](linux-deb-updates.md) 的能力由原生端探测。core 合成内容核验结论和探测结果后再计算自身 `revision`。Tauri 用同一 `instance_id` 作为 `service_id`，把原生互斥状态与操作结果合入最新快照后分配桌面单调 `revision`。原生层可收紧动作，不可放宽 core 授权。即使只有窗口或操作锁变化，命令回执、事件和主动读取也须使用同一桌面序列，旧实例或旧修订不得覆盖新状态。字段为进程内快照，不进入偏好、目录信封或缓存回执。Windows、Android 与非 DEB 渠道原有动作不变。
+
+| 正式 DEB 快照 | 约束 |
+|---|---|
+| `target`、`can_download` | 按渠道和架构选定目标。下载依据有效候选、传输状态、来源及互斥条件决定，独立于安装工具。自动任务另受[调度策略](automatic-updates.md#u1-能力与默认策略)限制 |
+| `package_verified`、`can_export` | 前者表示当前目录下完整缓存已复核，后者还要求候选有效、来源可复核、无互斥操作。已验包的 `phase=ready` 不单独授权安装。仅有字节或重开待复验时两者均为假 |
+| `install_method` | `checking` 正在探测，`system` 可申请系统授权，`manual` 仅可人工处理，`blocked` 安装结果待确认。后者按恢复规则暂停冲突操作。初始为 `checking` |
+| `install_block_reason` | 可申请授权或探测中为 `null`。其他情况按优先级返回 `transaction`、`ownership`、`version`、`held`、`tools`、`authorization`、`apt_plan` 或 `unknown`。固定原因只用于诊断，不能覆盖现有签名、存储与交接错误 |
+| `can_install` | 仅当已验包、方法为 `system`、候选仍有效且可取得安装意向时为真。用户点击后仍要重新核验。方法未识别、过期或缺字段一律不允许安装 |
+
+桌面另提供 `can_reveal_export`，仅在[本次导出引用](core-bridge.md#原生更新意图)有效时为真。所有 `can_*` 均为布尔值。安装意向、互斥操作和恢复阻塞期间拒绝新的冲突动作。普通能力探测不占传输操作锁，已核验包仍可另存。只有进入内容复核、导出或交接时才申请对应互斥。
+
+- 存储错误优先。冷启动无缓存或清空缓存后重开时 `cache_pending=false`，没有其他任务时为 `idle`。仅在有完整受管包与对应回执或完整待验对、尚未在线复核时，显示 `cache_pending=true`、`catalog_verified=false`，按策略等待目录检查。工具缺失且已有有效目录和完整待验包时，`phase=pending_verification`、`cache_pending=true`、`catalog_verified=true`、`wait_reason=package_identity`，主操作为「重新检测」。两种状态下下载、另存与安装均不可用，允许按策略检查目录，`automatic_action` 不能为 `download`。
+- 已验包只因安装能力变化时不丢弃。恢复能力不会自动发起安装。探测按实例、目标和探测代次丢弃旧结果，涉及候选的判断另核对版本及摘要。用户取消认证保留原能力，认证不可用或计划不受支持时展示对应原因与重试入口。
+
 ## 批量彻底删除
 
 `batch_purge` 对冻结的空间、笔记 ID 和预期代次逐项处理，返回精简回执。参数、错误、幂等及部分成功规则见[批量删除接口](permanent-deletion.md)。

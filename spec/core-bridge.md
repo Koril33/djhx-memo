@@ -130,7 +130,7 @@ Android 离线多账号联调仅使用一次性测试数据和隔离的回环服
 
 更新独立于笔记 JSON action 和账号 HTTP 协议。`UpdateService(paths: StoragePaths, target, version, version_code, application_id)` 使用编译时公钥及本机引导信息。平台通过 `snapshot/check/download/cancel/preferences/defer` 查看状态或发起固定操作。`prepare_install` 返回的包路径和身份仅供可信原生安装适配器使用，不作为 WebView 可调用动作。[自动更新](automatic-updates.md)规定检查、下载和安装条件。
 
-`MemoApp.pause_for_update()` 在 UI 最终保存后阻止新调用、等待已有工作并对可写空间执行 checkpoint，失败自动恢复并返回 Storage。确认可安全恢复后，`resume_after_update()` 释放取消或失败的屏障。暂停期间普通 JSON action 返回 `UPDATE_BUSY`，不删除未发送操作。该接口由原生安装协调器使用，不能由 Markdown 触发。
+`MemoApp.pause_for_update()` 在 UI 最终保存后阻止新调用、等待已有工作并对可写空间执行 checkpoint，失败解除本次 core 暂停并返回 Storage。Linux 有并发替换迹象时，原生层仍须先完成[安装恢复检查](linux-deb-updates.md#4-失败与回退)。确认可安全恢复后，`resume_after_update()` 释放取消或失败的屏障。暂停期间普通 JSON action 返回 `UPDATE_BUSY`，不删除未发送操作。该接口由原生安装协调器使用，不能由 Markdown 触发。
 
 ## 原生更新意图
 
@@ -139,7 +139,14 @@ Android 在后台线程调用 UniFFI，离开设置页后仍跟踪在途的偏�
 - `source` 通过 `downloadSource` 选择 `memo` 或 `github`，也可提供 `customBaseUrl` 调用 `set_custom_download_base`。用户可配置镜像基础地址，不能指定待安装的资产 URL、文件路径、命令或公钥。
 - `download_page` 使用 `manual_download_url()` 提供的 Linux 浏览器入口，`release_page` 打开固定 GitHub 发行页。无可用地址返回 `UPDATE_SOURCE`，浏览器打开失败返回 `UPDATE_BROWSER`。浏览器操作不进入安装屏障。
 - `clear_cache` 只清理更新器拥有的安装包缓存。另存已验证包使用独立的 `export_verified_update` 命令，由原生端取得用户选择的目标。
-- Windows 和受支持的 Linux DEB 通过独立的 `install_update(version, sha256)` 交接。原生端重新核验候选并比对用户确认的版本和摘要，匹配后才进入保存后的安装屏障。Linux 系统授权及安装结果不明时的处理见[DEB 更新](linux-deb-updates.md)。
+- Windows 与正式 Linux DEB 仅由主窗口通过 [Tauri 安装交接](../desktop/src-tauri/src/update/handoff.rs)发起。先以 `begin_update_install(version, sha256)` 申请绑定候选的意向 UUID，保存失败用 `abandon_update_install(attempt_id)` 释放。准备期间有效期 120 秒。只有匹配的意向可被放弃或使用，不得越过其他窗口生命周期操作。
+- 保存成功后调用 `install_update(version, sha256, attempt_id, profile_id?, note_id?)`。后两项仅用于受限的原笔记返回。核对同一未过期意向，消费一次，在线刷新并复核目标、摘要、缓存和本机条件后才可进入安装屏障。`can_install` 表示能否申请新意向，已持有者按自己的意向复核，不能被自己持有的互斥状态拒绝。实际交接后不因准备时限结束而解锁。Linux 的系统授权和恢复按[DEB 契约](linux-deb-updates.md)。
+
+**0.3.6 Linux DEB 目标，待实施与验证。** [更新快照](core-api.md#linux-更新快照)中的 `can_export` 控制另存，`can_install` 控制设置页和底部的安装。原生端执行命令时独立复核。另存开始时由原生端固定服务实例、渠道、版本、摘要、实际来源与选择代次。选择器返回时和发布文件前再次复核，变化时停止，不得以旧名导出新候选。仅向受管缓存外的用户目标无覆盖写入。新增三个仅主窗口可用的 `update_invoke` 固定动作，均不接受路径、命令或授权状态。
+
+- `recheck_install` 在普通权限下重新检测安装条件，合并并发探测，不触发取包、联网检查、申请授权或重启。包身份待验时仅在当前有效目录下复核本地内容，否则引导用户先检查更新。内容复核使用独立的本地操作，与取消、切源、清包和候选发布串行。发布前复核代次，禁止冒充下载任务或恢复已被清理的内容。
+- `release_export` 在更新页离开或设置关闭时通知原生端，按本页会话标识注销引用和挂起选择。重复注销无副作用，不得影响新会话。原生端在窗口销毁时兜底注销。发布和注销串行裁决，离页后返回的选择结果不得发布文件或重新建立引用，之前已发布的用户文件保留。
+- `reveal_export` 只允许打开本进程最近一次成功另存的 DEB 所在目录。原生端以当前主窗口和导出结果创建进程内引用，限定在本次更新页会话中。离页、重选、候选变化、窗口销毁、目录或文件身份改变后失效。不可用时提示用户按另存位置查找，不打开缓存、不执行文件、不接受 WebView 提供的任意目录。
 
 ## 已吊销设备记录移除
 
