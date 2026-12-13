@@ -32,7 +32,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: memo-server serve|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-index|attachments-backup|attachments-verify|attachments-restore|attachments-auto-gc|share-count|share-revoke|share-clean [flags]")
+		return errors.New("usage: memo-server serve|admin-setup|admin-reset|admin-report|invite-create|invite-revoke|password-reset|backup|check|epoch-rotate|attachments-index|attachments-backup|attachments-verify|attachments-restore|attachments-auto-gc|share-count|share-revoke|share-clean [flags]")
 	}
 	command := args[0]
 	if command == "version" {
@@ -46,6 +46,10 @@ func run(args []string) error {
 	devHTTP := flags.Bool("dev-http", false, "explicitly permit development HTTP")
 	webOrigin := flags.String("web-origin", "", "same-origin HTTPS browser address (empty disables Web)")
 	webDir := flags.String("web-dir", "", "built Web assets directory for /app/")
+	adminOrigin := flags.String("admin-origin", "", "management HTTPS origin or explicit HTTP IP origin (trusted networks only)")
+	metricsFile := flags.String("metrics-token-file", "", "private read-only metrics token file")
+	job := flags.String("job", "", "backup, offsite, restore or gc for admin-report")
+	outcome := flags.String("outcome", "", "ok or failed for admin-report")
 	proxies := flags.String("trusted-proxies", "127.0.0.1/32,::1/128", "comma-separated trusted proxy CIDRs (empty disables forwarding)")
 	registrationDisabled := flags.Bool("registration-disabled", false, "disable invitation registration")
 	loginFailures := flags.Int("login-failures", 5, "failed login threshold per IP/account per 15 minutes")
@@ -71,6 +75,9 @@ func run(args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if command != "serve" && (*adminOrigin != "" || *metricsFile != "") || command != "admin-report" && (*job != "" || *outcome != "") {
+		return errors.New("unexpected administration flags")
 	}
 	if command != "serve" && (*webOrigin != "" || *webDir != "") {
 		return errors.New("web options are only accepted by serve")
@@ -179,25 +186,36 @@ func run(args []string) error {
 			}
 		}
 	}
+	fresh := false
 	if command != "serve" {
 		switch command {
-		case "invite-create", "invite-revoke", "password-reset", "backup", "check", "share-count", "share-revoke", "share-clean":
+		case "invite-create", "invite-revoke", "password-reset", "backup", "check", "share-count", "share-revoke", "share-clean", "admin-setup", "admin-reset", "admin-report":
 		default:
 			return errors.New("unknown command")
 		}
 		// Fresh administrative initialization also establishes independent metadata,
 		// so generating the first invitation before serve is safe.
 		if _, statErr := os.Stat(*database); errors.Is(statErr, os.ErrNotExist) {
-			if command != "invite-create" {
+			if command != "invite-create" && command != "admin-setup" {
 				return errors.New("database does not exist")
 			}
 			initialLock, err := memo.LockEpoch(*epochFile)
 			if err != nil {
 				return err
 			}
+			defer func() { _ = initialLock.Close() }()
+			if _, err = os.Stat(*database); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("database changed during setup")
+			}
+			fresh = true
 			_, err = memo.LoadEpoch(*epochFile, false)
-			_ = initialLock.Close()
 			if err != nil {
+				return err
+			}
+		} else if statErr != nil {
+			return errors.New("database is inaccessible")
+		} else if strings.HasPrefix(command, "admin-") {
+			if _, err := memo.LoadEpoch(*epochFile, true); err != nil {
 				return err
 			}
 		}
@@ -208,7 +226,7 @@ func run(args []string) error {
 	openStore := memo.Open
 	if attachmentServing {
 		openStore = memo.OpenAttachmentStore
-	} else if command == "backup" || command == "check" {
+	} else if command == "backup" || command == "check" || strings.HasPrefix(command, "admin-") && !fresh {
 		openStore = memo.OpenForMaintenance
 	}
 	store, e := openStore(*database)
@@ -241,6 +259,7 @@ func run(args []string) error {
 			AttachmentsDir: *attachmentRoot, AttachmentsUsers: attachmentPilot,
 			AttachmentsUploadsEnabled: *attachmentUploads,
 			WebOrigin:                 *webOrigin, WebDir: *webDir,
+			AdminOrigin: *adminOrigin, MetricsFile: *metricsFile, Build: version + " (" + commit + ")",
 		})
 		if e != nil {
 			return e
@@ -269,6 +288,32 @@ func run(args []string) error {
 			_ = api.Shutdown(shutdownCtx)
 			return server.Shutdown(shutdownCtx)
 		}
+	case "admin-setup", "admin-report":
+		epoch, err := memo.LoadEpoch(*epochFile, true)
+		if err != nil {
+			return err
+		}
+		if command == "admin-report" {
+			if err = store.ReportAdminJob(ctx, epoch, *job, *outcome); err != nil {
+				return errors.New("could not record maintenance outcome")
+			}
+			return nil
+		}
+		code, err := store.ClaimAdmin(ctx, epoch)
+		if err != nil {
+			return errors.New("cannot issue setup code; check administrator and database")
+		}
+		fmt.Println(code)
+		return nil
+	case "admin-reset":
+		password, err := readPassword()
+		if err != nil {
+			return err
+		}
+		if err = store.ResetAdminPassword(ctx, password); err != nil {
+			return errors.New("administrator password reset failed")
+		}
+		return nil
 	case "invite-create":
 		invite, code, e := store.CreateInvitation(ctx, *ttl)
 		if e == nil {

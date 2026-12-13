@@ -161,7 +161,7 @@ func shareAPIRoute(path string) bool {
 }
 
 func (s *Server) shareHTTP(w http.ResponseWriter, r *http.Request, a identity) error {
-	if !s.shares.enabled(a.UserID) {
+	if !s.shares.enabled(a.UserID) || s.policy.Load().SharesPaused {
 		return apiError("NOT_FOUND")
 	}
 	if r.Header.Get("X-Memo-Protocol") != "2" {
@@ -247,7 +247,7 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(publicErrorPage(lang, code))
 		}
 	}
-	if !s.secure(r) || s.shares == nil {
+	if !s.secure(r) || s.shares == nil || s.policy.Load().SharesPaused {
 		fail(http.StatusNotFound)
 		return
 	}
@@ -307,7 +307,7 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 			<-a.render
 		}()
 		paths := map[string]string{}
-		if !s.cfg.ShareTextOnly && s.attachments != nil && s.attachments.enabled(identity{UserID: user}) && !shareComplexityExceeded(source) {
+		if !s.cfg.ShareTextOnly && !s.policy.Load().TextOnly && s.attachments != nil && s.attachments.enabled(identity{UserID: user}) && !shareComplexityExceeded(source) {
 			images, e := s.publishedShareImages(ctx, match[1], user, source)
 			if e != nil {
 				finished <- nil

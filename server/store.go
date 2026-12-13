@@ -31,6 +31,7 @@ var migrationNames = [...]string{
 	"migrations/006_attachment_gc.sql",
 	"migrations/007_share_images.sql",
 	"migrations/008_device_records.sql",
+	"migrations/009_instance_admin.sql",
 }
 
 const attachmentSchemaVersion = 3

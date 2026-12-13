@@ -83,7 +83,7 @@ func (s *Server) routeAttachment(w http.ResponseWriter, r *http.Request, owner i
 	}
 	switch r.Method {
 	case http.MethodPut:
-		if a.paused {
+		if a.paused || s.policy.Load().UploadsPaused {
 			return apiError("ATTACHMENTS_DISABLED")
 		}
 		if limited, retry := s.limited("attachment-put:"+owner.UserID, 30, time.Minute, true); limited {
@@ -108,6 +108,10 @@ func (s *Server) routeAttachment(w http.ResponseWriter, r *http.Request, owner i
 
 func (s *Server) attachmentLimits(w http.ResponseWriter, r *http.Request, owner identity) error {
 	ctx := r.Context()
+	quota, paused, err := s.uploadPolicy(ctx, s.store.db, owner.UserID)
+	if err != nil {
+		return err
+	}
 	var used int64
 	if err := s.store.db.QueryRowContext(ctx, "SELECT COALESCE(sum(size),0) FROM attachment_objects WHERE user_id=? AND invalid=0", owner.UserID).Scan(&used); err != nil {
 		return err
@@ -117,8 +121,8 @@ func (s *Server) attachmentLimits(w http.ResponseWriter, r *http.Request, owner 
 	}
 	w.Header().Set(attachmentEpochHeader, s.cfg.Epoch)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"uploads_enabled": !s.attachments.paused, "gc_enabled": false, "max_file_bytes": attachmentMaxBytes,
-		"quota_bytes": s.attachments.quota, "stored_bytes": used, "max_long_edge": attachmentMaxEdge,
+		"uploads_enabled": !paused, "gc_enabled": false, "max_file_bytes": attachmentMaxBytes,
+		"quota_bytes": quota, "stored_bytes": used, "max_long_edge": attachmentMaxEdge,
 		"max_pixels": attachmentMaxEdge * attachmentMaxEdge, "allowed_mime": []string{"image/jpeg", "image/png"}, "grace_seconds": 604800,
 	})
 	return nil
@@ -449,7 +453,11 @@ func (s *Server) commitAttachment(ctx context.Context, owner identity, m, observ
 	if err = validIdentity(ctx, tx, owner, stamp(s.store.now())); err != nil {
 		return 0, false, false, err
 	}
-	if !s.attachments.enabled(owner) || s.attachments.paused {
+	quota, paused, err := s.uploadPolicy(ctx, tx, owner.UserID)
+	if err != nil {
+		return 0, false, false, err
+	}
+	if !s.attachments.enabled(owner) || paused {
 		return 0, false, false, apiError("ATTACHMENTS_DISABLED")
 	}
 	current, err := attachmentMetadata(ctx, tx, owner.UserID, m.Digest)
@@ -473,7 +481,7 @@ func (s *Server) commitAttachment(ctx context.Context, owner identity, m, observ
 	if current.gen != "" && !current.bad {
 		delta -= current.Size
 	}
-	if userBytes+delta > s.attachments.quota || totalBytes+delta > attachmentGlobalQuota {
+	if userBytes+delta > quota || totalBytes+delta > attachmentGlobalQuota {
 		return 0, false, false, apiError("ATTACHMENT_QUOTA_EXCEEDED")
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO attachment_objects(user_id,digest,generation,mime,size,width,height,published_at)
