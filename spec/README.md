@@ -24,4 +24,4 @@
 ## 软件怎样交付
 
 - [统一版本](release-versioning.md) · [正式发行与部署](automated-release-deployment.md)
-- [客户端更新](automatic-updates.md) · [Linux DEB 更新](linux-deb-updates.md)（[跨发行版候选实现与验收](../docs/client-0.3.6-development.md)） · [Android 安装诊断](android-install-compatibility.md) · [官网下载入口](website-home.md)
+- [客户端更新](automatic-updates.md) · [Linux DEB 更新](linux-deb-updates.md)（[跨发行版实现与验收](../docs/client-0.3.6-development.md)） · [Android 安装诊断](android-install-compatibility.md) · [官网下载入口](website-home.md)

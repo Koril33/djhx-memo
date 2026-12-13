@@ -12,7 +12,7 @@
 
 0.3.5 的 Windows、受支持的 Ubuntu 正式 DEB 和 Android 均从“设置 → 软件更新”查看版本、下载、稍后和安装。默认自动检查、仅非计费网络自动下载；Windows 无法确认计费网络时只提醒，手动下载或“允许计费网络”仍可用。Android 退后台取消未完成下载，已完成的私有缓存保留。
 
-0.3.6 候选按[渠道和实际能力](../spec/linux-deb-updates.md)分别判断正式 amd64 DEB 的取包与安装。签名目标仍为 `linux-x86_64-deb`。本版的 Linux 实装要求与未验环境见[本版验收范围](client-0.3.6-development.md#本版验收范围)。
+0.3.6 按[渠道和实际能力](../spec/linux-deb-updates.md)分别判断正式 amd64 DEB 的取包与安装。签名目标仍为 `linux-x86_64-deb`。本版的 Linux 实装要求与未验环境见[本版验收范围](client-0.3.6-development.md#本版验收范围)。
 
 - 构建核对 [Linux 发布配置](../desktop/src-tauri/tauri.linux.conf.json)的 `official-deb` 标记及制品的包名、架构、版本、运行依赖与推荐包。检查助手、计划检查器和 PolicyKit 策略是否包含在同一包中。隔离升级的测试密钥、目录和包不能用作正式制品。
 - 发布说明提供[仅有浏览器入口的旧版如何手动覆盖](quick-start.md#linux-软件更新)，说明由旧助手发起的升级仍可能留下待处理任务。按[跨版本验证](client-0.3.6-development.md#三条升级路径)分别核对隔离双版本、旧正式版发起升级和新版作为来源的后续升级。

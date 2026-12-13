@@ -1,6 +1,6 @@
 # Linux DEB 应用内更新契约
 
-> **0.3.6 候选实现。** 跨发行版取包、安装能力探测与 #89 的触发器修正已纳入候选代码。[0.3.5 正式包](../docs/releases/0.3.5-validation.md)仅对通过 Ubuntu 24.04 amd64 安装检查的实例开放应用内更新。新版的渠道判断与[实装验收范围](../docs/client-0.3.6-development.md#本版验收范围)分别记录。见[决策依据](../docs/adr/0037-deb-update-capabilities.md)与[验收记录](../docs/releases/0.3.6-validation.md)。
+> **0.3.6 已发布。** 本版引入跨发行版取包、安装能力探测与 #89 的触发器修正。[0.3.5 正式包](../docs/releases/0.3.5-validation.md)仅对通过 Ubuntu 24.04 amd64 安装检查的实例开放应用内更新。新版的渠道判断与[实装验收范围](../docs/client-0.3.6-development.md#本版验收范围)分别记录。见[决策依据](../docs/adr/0037-deb-update-capabilities.md)与[验收记录](../docs/releases/0.3.6-validation.md)。
 
 ## 1. 适用范围与用户操作
 

@@ -34,4 +34,4 @@ PackageInstaller会话继续为默认。为已下载的正式候选增加“通�
 
 分别验证 PackageInstaller 会话路径和“通过系统安装器安装”兼容入口。覆盖状态分类及重启后保留、取消后继续编辑、私有 URI 只读授权与路径范围、复制后篡改拒绝、安装来源授权、系统确认和新进程的真实版本及原 ID 正文。AOSP 模拟器与 Civi 真机分别记录，浏览器下载后手动覆盖不能代替应用内兼容入口的验收。早期测试与未测项保留在[专项记录](../docs/verification/android-install-compatibility-validation.md)。
 
-0.3.6 候选纳入 #89 的 Android 仪器测试和验收修正，正式 APK 的安装机制保持不变。按[本版验收范围](../docs/client-0.3.6-development.md#本版验收范围)记录模拟器和真机覆盖情况。公开升级另用[覆盖安装用例](../android/app/src/androidTest/java/app/djhx/memo/PublishedUpgradeTest.kt)确认实际来源、签名、目标版本及重开后的本机数据。隔离验证包的渠道提示无法证明正式 APK 更新通过。
+0.3.6 纳入 #89 的 Android 仪器测试和验收修正，正式 APK 的安装机制保持不变。按[本版验收范围](../docs/client-0.3.6-development.md#本版验收范围)记录模拟器和真机覆盖情况。公开升级另用[覆盖安装用例](../android/app/src/androidTest/java/app/djhx/memo/PublishedUpgradeTest.kt)确认实际来源、签名、目标版本及重开后的本机数据。隔离验证包的渠道提示无法证明正式 APK 更新通过。
