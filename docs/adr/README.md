@@ -40,3 +40,4 @@
 - [ADR-0035：mxm 的设备凭据与一次性同步](0035-cli-account-credentials.md)
 - [ADR-0036：原生更新协调与桌面重开](0036-update-coordination.md)
 - [ADR-0037：Linux DEB 取包与安装分别判断](0037-deb-update-capabilities.md)（0.3.6 已实施）
+- [ADR-0038：实例管理与数据服务的边界](0038-instance-admin.md)
