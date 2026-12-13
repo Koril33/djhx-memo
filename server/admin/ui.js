@@ -227,4 +227,4 @@ export const toggle = (label, key, on, editable = true, note = '') =>
 export const title = (label, act = '') =>
   h`<div class="line"><h2>${label}</h2>${act}</div>`;
 export const jump = (key, label = labels()[key]) =>
-  h`<a class="jump" href="#${key}">${label}${icon('right')}</a>`;
+  h`<a class="jump" href="#${key}"><span>${label}</span>${icon('right')}</a>`;
