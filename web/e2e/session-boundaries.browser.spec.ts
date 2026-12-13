@@ -406,6 +406,327 @@ test('rejects malformed and oversized imports and starts a fresh operation after
   expect((await readNote(context.request, session, result.note_id)).content === corrected).toBe(true);
 });
 
+for (const ime of [false, true]) {
+  test('saves an edit made before an older rejection' + (ime ? ' during composition' : ''), async ({
+    context, page, isMobile,
+  }) => {
+    const session = await authenticate(context);
+    await page.goto('/app/');
+    await page.getByTestId('new-note').click();
+    const editor = page.getByTestId('editor-source').locator('.cm-content');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**' + push, async (route) => {
+      const { epoch, ops } = route.request().postDataJSON();
+      await held;
+      await route.fulfill({ json: {
+        epoch,
+        results: [{
+          op_id: ops[0].op_id,
+          status: 'error',
+          error: { code: 'NOTE_TOO_LARGE', retryable: false },
+        }],
+      } });
+    }, { times: 1 });
+    const sent = page.waitForRequest('**' + push);
+    await editor.fill('rejected text');
+    const frozen = (await sent).postDataJSON().ops[0];
+    const corrected = '修正';
+    const saved = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === push &&
+      response.request().postDataJSON().ops[0].op_id !== frozen.op_id,
+    );
+    try {
+      if (ime) {
+        // Playwright fill can commit a composition while replacing the
+        // selection in Firefox. Keep the replacement inside the IME session.
+        // Mobile WebKit has no desktop Ctrl+A binding. In Firefox use
+        // CodeMirror's select-all command so its model sees the selection.
+        if (isMobile) await editor.evaluate((node) => window.getSelection()?.selectAllChildren(node));
+        else await editor.press('Control+a');
+        await editor.evaluate((node, text) => {
+          node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+          document.execCommand('insertText', false, text);
+        }, corrected);
+      } else {
+        await editor.fill(corrected);
+      }
+      await expect(editor).toHaveText(corrected);
+      if (!ime) await editor.press('Control+s');
+    } finally {
+      release();
+    }
+    if (ime) {
+      await expect(page.locator('.save-feedback')).toContainText(/exceeds the size limit|超出允许/);
+      await editor.evaluate((node) =>
+        node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })),
+      );
+    }
+    const result = (await (await saved).json()).results[0];
+    expect(result).toMatchObject({ status: 'accepted', note_id: frozen.note_id, rev: '1' });
+    await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+    expect((await readNote(context.request, session, result.note_id)).content).toBe(corrected);
+  });
+}
+
+// A previous client can update the record without a per-write ID, even within
+// the same timestamp. Both fixture strings are five bytes.
+async function legacyDraft(page: Page, content: string) {
+  await page.evaluate((text) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('djhx-memo.web.unconfirmed');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('drafts', 'readwrite');
+      const store = tx.objectStore('drafts');
+      const read = store.getAll();
+      read.onsuccess = () => {
+        const [row] = read.result;
+        delete row.writeId;
+        store.put({ ...row, content: text });
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      db.close();
+    };
+  }), content);
+}
+
+for (const action of ['save', 'discard']) {
+  test('keeps a newer same-key draft when another tab requests ' + action, async ({
+    page, context,
+  }) => {
+    await authenticate(context);
+    await page.goto('/app/');
+    await page.getByTestId('new-note').click();
+    await page.route('**' + push, (route) => route.abort());
+    const editor = page.getByTestId('editor-source').locator('.cm-content');
+    await editor.fill('first');
+    await expect(page.getByTestId('save-status')).toHaveText(/Save failed|保存失败/i);
+    const other = await context.newPage();
+    if (action === 'discard') await legacyDraft(page, 'first');
+    await other.goto('/app/');
+    await other.getByTestId('view-drafts').click();
+    await expect(other.locator('.recovery-list')).toContainText('first');
+    if (action === 'discard') {
+      await legacyDraft(page, 'later');
+      await other.getByRole('button', { name: /Discard|丢弃/ }).click();
+    } else {
+      await editor.fill('later');
+      await expect.poll(() => draftState(page)).toMatchObject({ current: [{ content: 'later' }] });
+      await other.getByRole('button', { name: /Open draft|打开恢复稿/ }).click();
+      await other.getByTestId('editor-source').locator('.cm-content').press('Control+s');
+      await expect(other.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+      await other.getByTestId('view-drafts').click();
+    }
+    await expect(other.locator('.recovery-list')).toContainText('later');
+    expect(await draftState(page)).toMatchObject({ count: 1, current: [{ content: 'later' }] });
+    if (action === 'discard') {
+      await other.getByRole('button', { name: /Discard|丢弃/ }).click();
+      await expect(other.getByTestId('view-drafts')).toHaveCount(0);
+    }
+  });
+}
+
+test('does not replace the current editor when a draft lookup returns after another edit', async ({
+  page, context,
+}) => {
+  const session = await authenticate(context);
+  const { id } = await openSeeded(page, context, session);
+  await page.route('**' + push, (route) => route.abort());
+  await page.getByTestId('editor-source').locator('.cm-content').fill('recoverable');
+  await expect(page.getByTestId('save-status')).toHaveText(/Save failed|保存失败/i);
+  const other = await context.newPage();
+  await other.goto('/app/');
+  await other.getByTestId('new-note').click();
+  await other.getByTestId('view-drafts').click();
+  const path = '**/web-api/notes/' + id;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await other.route(path, async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  const started = other.waitForRequest(path);
+  const delayed = other.waitForResponse(path);
+  const editor = other.getByTestId('editor-source').locator('.cm-content');
+  try {
+    await other.getByRole('button', { name: /Open draft|打开恢复稿/ }).click();
+    await started;
+    await editor.fill('current text');
+    await expect(other.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+  } finally {
+    release();
+  }
+  await (await delayed).finished();
+  await other.evaluate(() => new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  ));
+  await expect(editor).toHaveText('current text');
+  await expect(other.getByTestId('view-drafts')).toBeVisible();
+});
+
+// Use a real transaction so an aborted migration cannot pass on in-memory state.
+async function draftState(page: Page, fill?: 'count' | 'bytes') {
+  return page.evaluate((limit) => new Promise<{
+    count: number;
+    current: { id: string; content: string; frozenContent?: string }[];
+  }>((resolve, reject) => {
+    const open = indexedDB.open('djhx-memo.web.unconfirmed');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('drafts', limit ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('drafts');
+      const read = store.getAll();
+      tx.onabort = () => reject(tx.error);
+      read.onsuccess = () => {
+        if (!limit) return;
+        const [source] = read.result;
+        // Keep the same note ID, including another session of this tab and
+        // another tab of this session. Neither key belongs to the move.
+        const others = limit === 'count' ? 31 : 8;
+        for (let i = 0; i < others; i++) {
+          const bytes = limit === 'count' ? 1 : 1024 * 1024 - (i === 0 ? source.bytes : 0);
+          store.put({
+            ...source,
+            tabId: i === 0 ? source.tabId : 'fixture-tab-' + i,
+            session: i === 1 ? source.session : 'fixture-session-' + i,
+            opId: undefined,
+            frozenContent: undefined,
+            content: 'x'.repeat(bytes),
+            bytes,
+          });
+        }
+      };
+      tx.oncomplete = () => resolve({
+        count: read.result.length,
+        current: read.result
+          .filter((row) => !row.tabId.startsWith('fixture-') && !row.session.startsWith('fixture-'))
+          .map(({ id, content, frozenContent }) => ({ id, content, frozenContent })),
+      });
+      db.close();
+    };
+  }), fill);
+}
+
+for (const limit of ['count', 'bytes'] as const) {
+  test('keeps committed text through a conflict during composition at the draft ' + limit + ' limit', async ({
+    context, page,
+  }) => {
+    const session = await authenticate(context);
+    const { id } = await openSeeded(page, context, session);
+    const editor = page.getByTestId('editor-source').locator('.cm-content');
+    const first = 'first';
+    const continued = 'committed after send';
+    const reserved = limit === 'count' ? 31 : 8;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**' + push, async (route) => {
+      await held;
+      await route.continue();
+    }, { times: 1 });
+    const sent = page.waitForRequest('**' + push);
+    const conflict = page.waitForResponse('**' + push);
+    await editor.fill(first);
+    await sent;
+    try {
+      const [remote] = await send(context.request, session, [operation(id, '1', 'remote')]);
+      expect(remote.status).toBe('accepted');
+      await draftState(page, limit);
+      await editor.fill(continued);
+      if (limit === 'bytes') {
+        await expect(page.locator('.save-feedback')).toContainText(/recovery draft|恢复草稿/);
+      } else {
+        await expect.poll(() => draftState(page)).toMatchObject({
+          count: 32, current: [{ id, content: continued, frozenContent: first }],
+        });
+      }
+      await editor.evaluate((node) => {
+        node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        document.execCommand('insertText', false, 'pinyin');
+      });
+      await expect(editor).toContainText('pinyin');
+    } finally {
+      release();
+    }
+    const result = (await (await conflict).json()).results[0];
+    expect(result.status).toBe('conflict');
+    expect(result).not.toHaveProperty('seq');
+    const copy = result.conflict_note_id;
+    await expect(page.getByTestId('save-status')).toHaveText(/Editing|编辑中/);
+    const drafts = await draftState(page);
+    expect(drafts.count).toBe(reserved + 1);
+    if (limit === 'bytes') {
+      // The longer continuation cannot fit. The aborted move retains the
+      // original frozen request and a smaller final edit will retry the move.
+      expect(drafts.current).toEqual([{ id, content: first, frozenContent: first }]);
+      await expect(page.locator('.save-feedback')).toContainText(/recovery draft|恢复草稿/);
+    } else {
+      expect(drafts.current).toEqual([{ id: copy, content: continued, frozenContent: undefined }]);
+      await expect(page.locator('.save-feedback')).toHaveCount(0);
+    }
+    const saved = page.waitForResponse('**' + push);
+    await editor.fill('中');
+    await editor.evaluate((node) =>
+      node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })),
+    );
+    expect((await (await saved).json()).results[0]).toMatchObject({
+      status: 'accepted', note_id: copy, rev: '2',
+    });
+    await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+    await expect(page.locator('.save-feedback')).toHaveCount(0);
+    expect(await draftState(page)).toEqual({ count: reserved, current: [] });
+    expect((await readNote(context.request, session, id)).content).toBe('remote');
+    expect((await readNote(context.request, session, copy)).content).toBe('中');
+  });
+}
+
+for (const reply of ['snapshot', 'NOT_FOUND']) {
+  test('ignores a delayed refresh ' + reply + ' after the same document is saved', async ({
+    context, page,
+  }) => {
+    const session = await authenticate(context);
+    const { id } = await openSeeded(page, context, session);
+    const previous = await readNote(context.request, session, id);
+    const path = '**/web-api/notes/' + id;
+    let release!: () => void;
+    let started = false;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(path, async (route) => {
+      started = true;
+      await held;
+      await route.fulfill(reply === 'snapshot' ? { json: previous } : {
+        status: 404, json: { error: { code: 'NOT_FOUND', retryable: false } },
+      });
+    }, { times: 1 });
+    const editor = page.getByTestId('editor-source').locator('.cm-content');
+    const delayed = page.waitForResponse(path);
+    try {
+      // The initial status call can still be pending on a slow browser.
+      await expect.poll(async () => {
+        if (!started) await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        return started;
+      }).toBe(true);
+      const saved = page.waitForResponse('**' + push);
+      await editor.fill('newer local text');
+      expect((await (await saved).json()).results[0]).toMatchObject({ status: 'accepted', rev: '2' });
+      await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+    } finally {
+      release();
+    }
+    await (await delayed).finished();
+    await page.evaluate(() => new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    ));
+    await expect(editor).toHaveText('newer local text');
+    const next = page.waitForRequest('**' + push);
+    await editor.fill('subsequent edit');
+    expect((await next).postDataJSON().ops[0]).toMatchObject({ note_id: id, base_rev: '2' });
+    await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+  });
+}
+
 test('keeps a second composition active when the first composition ends in the same turn', async ({
   context, page,
 }) => {

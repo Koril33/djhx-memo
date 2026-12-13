@@ -299,6 +299,8 @@ export function status(signal?: AbortSignal) {
 }
 
 const maxCounter = 9223372036854775807n;
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function decimal(value: unknown): value is string {
   // Committed revisions, sequences and share write versions are positive int64s.
@@ -309,20 +311,42 @@ function decimal(value: unknown): value is string {
   );
 }
 
+/** Compare protocol counters exactly, allowing a new note's zero base. */
+export function newerRevision(candidate: unknown, base: string): boolean {
+  return (
+    decimal(candidate) &&
+    (base === "0" || decimal(base)) &&
+    BigInt(candidate) > BigInt(base)
+  );
+}
+
 function validWriteResult(input: NoteWrite, first: WriteResult): boolean {
   switch (first?.status) {
     case "accepted":
-    case "already_deleted":
-      return (
-        first.note_id === input.id && decimal(first.rev) && decimal(first.seq)
-      );
-    case "conflict":
       return (
         first.note_id === input.id &&
         decimal(first.rev) &&
-        decimal(first.seq) &&
+        (input.baseRev === "0" || decimal(input.baseRev)) &&
+        BigInt(first.rev) === BigInt(input.baseRev) + 1n &&
+        decimal(first.seq)
+      );
+    case "already_deleted":
+      return (
+        input.deleted === true &&
+        first.note_id === input.id &&
+        newerRevision(first.rev, input.baseRev) &&
+        decimal(first.seq)
+      );
+    case "conflict":
+      // Only the copy advances the account sequence. The unchanged original
+      // carries its current revision but no seq in the server response.
+      return (
+        first.note_id === input.id &&
+        newerRevision(first.rev, input.baseRev) &&
+        typeof first.conflict_note_id === "string" &&
+        uuidV4.test(first.conflict_note_id) &&
         first.conflict_note_id !== input.id &&
-        decimal(first.conflict_rev) &&
+        first.conflict_rev === "1" &&
         decimal(first.conflict_seq)
       );
     case "error":

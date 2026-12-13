@@ -24,6 +24,7 @@
     listNotes,
     login,
     logout,
+    newerRevision,
     purgeNote,
     putImage,
     register,
@@ -54,7 +55,10 @@
     confirmed: string;
     note: Note | null;
     frozen?: Frozen;
-    recovery?: { id: string; storageKey?: string };
+    compositionBase?: string;
+    moveDraftFrom?: string;
+    recovery?: { id: string; original?: Draft };
+    rejected?: { content: string; message: string };
     conflict?: boolean;
   };
 
@@ -127,6 +131,7 @@
   }
 
   let composing = false;
+  let editSerial = 0;
   let saving = false;
   let saveError = '';
   let storageError = '';
@@ -156,7 +161,6 @@
   let recoveryDrafts: Draft[] = [];
   let showDrafts = false;
   let syncDetails = false;
-  let saveBlocked = false;
   let shareAnchor: { id: string; rev: string } | null = null;
   const pendingChanges = new Map<string, PendingOp>();
   let deletingIds = new Set<string>();
@@ -341,7 +345,6 @@
     actionError = '';
     notice = '';
     storageError = '';
-    saveBlocked = false;
     shareAnchor = null;
     deletingIds = new Set();
     pendingChanges.clear();
@@ -478,6 +481,20 @@
     }
   }
 
+  function pendingChange(id: string): boolean {
+    return deletingIds.has(id) || Array.from(pendingChanges.values()).some((op) => op.id === id);
+  }
+
+  function canRefresh(target: Document): boolean {
+    return !needsRecovery && !noteOpening && !composing && !saving &&
+      !pendingChange(target.id) && !target.frozen && target.content === target.confirmed;
+  }
+
+  function sessionFailure(error: unknown): boolean {
+    return error instanceof ApiError &&
+      (error.code === 'AUTH_REQUIRED' || error.code === 'WEB_SESSION_CHANGED');
+  }
+
   async function refreshStatus(manual = false): Promise<void> {
     const active = profile;
     if (!active || statusBusy) return;
@@ -504,25 +521,21 @@
       if (changed || manual) {
         void refreshList();
         const opened = doc;
-        if (
-          opened &&
-          opened.rev !== '0' &&
-          !composing &&
-          !saving &&
-          opened.content === opened.confirmed &&
-          !opened.frozen
-        ) {
+        if (opened && opened.rev !== '0' && canRefresh(opened)) {
+          // A save (including a conflict) can mutate this same object in
+          // place and leave it clean again before the old read completes.
+          const { id, rev } = opened;
+          const serial = editSerial;
+          const stillCurrent = () =>
+            profile === active &&
+            doc === opened &&
+            opened.id === id &&
+            opened.rev === rev &&
+            editSerial === serial &&
+            canRefresh(opened);
           try {
-            const next = await getNote(opened.id);
-            if (
-              profile === active &&
-              doc === opened &&
-              !composing &&
-              !saving &&
-              !opened.frozen &&
-              opened.content === opened.confirmed &&
-              next.rev !== opened.rev
-            ) {
+            const next = await getNote(id);
+            if (stillCurrent() && next.id === id && newerRevision(next.rev, rev)) {
               doc = {
                 ...opened,
                 rev: next.rev,
@@ -532,16 +545,8 @@
               };
             }
           } catch (error) {
-            if (
-              profile === active &&
-              doc === opened &&
-              error instanceof ApiError &&
-              error.code === 'NOT_FOUND' &&
-              !composing &&
-              !saving &&
-              !opened.frozen &&
-              opened.content === opened.confirmed
-            ) {
+            if (sessionFailure(error)) throw error;
+            if (stillCurrent() && error instanceof ApiError && error.code === 'NOT_FOUND') {
               doc = null;
               mobileEditor = false;
               notice = t('notePurged');
@@ -615,6 +620,8 @@
   let resultList: HTMLUListElement;
   async function changeSection(next: typeof section): Promise<void> {
     if (section === next || !(await flush())) return;
+    noteAbort?.abort();
+    noteOpening = false;
     rememberPosition();
     section = next;
     doc = null;
@@ -639,7 +646,6 @@
     noteOpening = true;
     actionError = '';
     saveError = '';
-    saveBlocked = false;
     mobileEditor = true;
     try {
       const next = await getNote(note.id, controller.signal);
@@ -671,7 +677,6 @@
     noteOpening = false;
     actionError = '';
     saveError = '';
-    saveBlocked = false;
     doc = {
       key: ++docKey,
       id: crypto.randomUUID(),
@@ -715,42 +720,55 @@
 
   function edit(content: string): void {
     if (!doc || doc.note?.deleted || needsRecovery || deletingIds.has(doc.id)) return;
+    editSerial++;
     doc.content = content.replace(/\r\n?/g, '\n');
     doc = doc;
-    saveError = '';
-    saveBlocked = false;
-    if (!composing) void storeDraft(doc);
-    scheduleSave();
+    if (!composing) commitInput(doc);
+  }
+
+  function commitInput(target: Document): void {
+    saveError = target.rejected?.content === target.content ? target.rejected.message : '';
+    void storeDraft(target);
+    if (saveError) stopTimers();
+    else scheduleSave();
   }
 
   function composition(active: boolean): void {
     composing = active;
-    if (active) stopTimers();
-    else if (doc) {
-      void storeDraft(doc);
-      scheduleSave();
+    if (active) {
+      editSerial++;
+      if (doc) doc.compositionBase ??= doc.content;
+      stopTimers();
+    } else if (doc) {
+      doc.compositionBase = undefined;
+      commitInput(doc);
     }
   }
 
   async function storeDraft(target: Document, account = profile): Promise<void> {
     if (!account) return;
+    // An older save can settle mid-composition. Only the text preceding
+    // composition is eligible for recovery until the final input event.
+    const content = target.compositionBase ?? target.content;
+    const fromId = target.moveDraftFrom;
+    const clear =
+      !target.frozen &&
+      (content === target.confirmed || (target.rev === '0' && !content.trim()));
     try {
-      if (
-        !target.frozen &&
-        (target.content === target.confirmed || (target.rev === '0' && !target.content.trim()))
-      ) {
-        await drafts.remove(account.user_id, target.id, { sessionTag: account.session_tag });
-      } else {
-        await drafts.write(account.user_id, {
+      await drafts.update(
+        account.user_id,
+        {
           id: target.id,
           baseRev: target.rev,
-          content: target.content,
+          content,
           epoch: account.epoch,
           opId: target.frozen?.opId,
           frozenContent: target.frozen?.content,
           sessionTag: account.session_tag,
-        });
-      }
+        },
+        { fromId, clear },
+      );
+      if (target.moveDraftFrom === fromId) target.moveDraftFrom = undefined;
       if (profile === account && doc === target) storageError = '';
     } catch {
       if (profile === account && doc === target)
@@ -770,6 +788,9 @@
       (target.content !== target.confirmed || target.frozen)
     ) {
       if (target.rev === '0' && !target.content.trim() && !target.frozen) return true;
+      // A later operation can be awaiting confirmation even after undo
+      // brings the editor back to the text rejected by the previous one.
+      target.rejected = undefined;
       target.frozen ??= { opId: crypto.randomUUID(), content: target.content };
       const frozen = target.frozen;
       const sourceId = target.id;
@@ -801,49 +822,41 @@
         target.rev = rev;
         target.confirmed = frozen.content;
         target.frozen = undefined;
+        target.rejected = undefined;
         target.conflict = target.conflict || conflict;
         if (target.note && !conflict)
           target.note = { ...target.note, rev, content: frozen.content };
         if (conflict) {
+          target.moveDraftFrom ??= sourceId;
           target.note = null;
           notice = t('conflictOpened');
         }
         saveError = '';
         doc = target;
-        if (id !== sourceId) {
-          // Persist under the new id and clear the superseded old draft in one
-          // transaction so continued text cannot be lost between the two writes.
-          await drafts.replace(active.user_id, sourceId, {
-            id: target.id,
-            baseRev: target.rev,
-            content: target.content,
-            epoch: active.epoch,
-            sessionTag: active.session_tag,
-          }).catch(() => {});
-        }
-        if (target.recovery) {
+        await storeDraft(target, active);
+        if (profile !== active || doc !== target) return false;
+        if (target.recovery && !target.moveDraftFrom) {
           const recovered = target.recovery;
-          await drafts.remove(active.user_id, recovered.id, {
-            storageKey: recovered.storageKey,
-            sessionTag: active.session_tag,
-          }).catch(() => {});
+          await removeRecovery(active, recovered.id, recovered.original);
           if (profile !== active || doc !== target) return false;
           target.recovery = undefined;
-          recoveryDrafts = recoveryDrafts.filter(
-            (item) => item.id !== recovered.id || item.storageKey !== recovered.storageKey,
-          );
         }
-        await storeDraft(target, active);
         void refreshList();
       } catch (error) {
         if (profile === active && doc === target) {
-          saveError = handleError(error);
+          const message = handleError(error);
+          if (profile !== active || doc !== target) return false;
+          saveError = message;
           if (error instanceof ApiError && !error.retryable) {
-            // A definitive rejection must not be replayed unchanged. Keep the
-            // text recoverable and let a corrected edit produce a new op_id.
+            // Only the frozen text was refused. A later edit may already
+            // have consumed its debounce timer while this request was pending.
             target.frozen = undefined;
-            saveBlocked = true;
+            target.rejected = { content: frozen.content, message };
             void storeDraft(target, active);
+            if (!composing && !needsRecovery && target.content !== frozen.content) {
+              saveError = '';
+              continue;
+            }
           }
         }
         return false;
@@ -859,7 +872,7 @@
     // its editor mounted until the deferred composition end has run.
     if (composing) return Promise.resolve(false);
     if (doc.content === doc.confirmed && !doc.frozen) return Promise.resolve(true);
-    if (saveBlocked || needsRecovery) return Promise.resolve(false);
+    if (doc.rejected?.content === doc.content || needsRecovery) return Promise.resolve(false);
     if (savingDocument === doc && saveInFlight) return saveInFlight;
     const target = doc;
     saving = true;
@@ -881,6 +894,25 @@
       if (profile === account) recoveryDrafts = result;
     } catch {
       /* Storage failures surface when a draft is written. */
+    }
+  }
+
+  async function removeRecovery(active: Session, id: string, original?: Draft): Promise<void> {
+    try {
+      const removed = await drafts.remove(active.user_id, id, active.session_tag, original);
+      if (profile !== active) return;
+      if (!removed) {
+        notice = words(
+          '其他标签页已修改这条草稿，已保留最新内容。',
+          'Another tab changed this draft. Its latest text has been kept.',
+        );
+        await readDrafts(active);
+      } else if (original) {
+        recoveryDrafts = recoveryDrafts.filter((item) => item !== original);
+      }
+    } catch {
+      if (profile === active)
+        actionError = words('草稿清理失败，请重新核对。', 'Could not remove this draft. Check it again.');
     }
   }
 
@@ -950,21 +982,35 @@
 
   async function recover(draft: Draft): Promise<void> {
     const active = profile;
-    if (!active || !(await flush()) || profile !== active) return;
+    const opened = doc;
+    const serial = editSerial;
+    const current = () =>
+      profile === active && doc === opened && editSerial === serial &&
+      !needsRecovery && !composing && !saving && !noteOpening && !pendingChange(draft.id);
+    const navigation = noteAbort;
+    if (!active || !(await flush()) || noteAbort !== navigation || !current()) return;
     showDrafts = false;
     if (draft.sessionTag !== active.session_tag || draft.epoch !== active.epoch) {
-      await newNote(draft.content, draft);
+      await newNote(draft.content, { id: draft.id, original: draft });
       return;
     }
+    noteAbort?.abort();
+    const controller = new AbortController();
+    noteAbort = controller;
     let previous: Note | null = null;
     if (draft.baseRev !== '0') {
       try {
-        previous = await getNote(draft.id);
-      } catch {
+        previous = await getNote(draft.id, controller.signal);
+      } catch (error) {
+        if (profile === active && sessionFailure(error)) {
+          handleError(error);
+          return;
+        }
         /* The frozen revision is the original authority. */
       }
     }
-    if (profile !== active) return;
+    if (controller.signal.aborted || noteAbort !== controller || !current()) return;
+    saveError = '';
     doc = {
       key: ++docKey,
       id: draft.id,
@@ -976,7 +1022,7 @@
         draft.opId && draft.frozenContent !== undefined
           ? { opId: draft.opId, content: draft.frozenContent }
           : undefined,
-      recovery: { id: draft.id, storageKey: draft.storageKey },
+      recovery: { id: draft.id, original: draft },
     };
     recoveryDrafts = recoveryDrafts.filter((item) => item !== draft);
     mobileEditor = true;
@@ -998,7 +1044,6 @@
       recovery: { id: current.id },
     };
     saveError = '';
-    saveBlocked = false;
     void flush();
   }
 
@@ -1581,7 +1626,7 @@
                   on:click={() => {
                     const active = profile;
                     if (!active) return;
-                    void drafts.discard(active.user_id, entry).then(() => void readDrafts(active));
+                    void removeRecovery(active, entry.id, entry);
                   }}>{words('丢弃', 'Discard')}</button
                 >
               </div>
