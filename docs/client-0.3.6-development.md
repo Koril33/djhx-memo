@@ -1,6 +1,6 @@
 # 0.3.6 实施计划与验收标准
 
-**候选实现，正在验收。** [设计评审](reviews/client-0.3.6-scope-review.md)与计划已随 `c5dcc56` 提交。当前候选已包含 [Gitea #89](https://git.djhx.site/koril/djhx-memo/pulls/89) 在 `d276b52..12e0683` 的 11 个提交、跨发行版 DEB 更新及本轮交叉评审修正。源码版本由[统一来源](../config/release.json)管理。实际检查、制品、尚未覆盖的环境及发布进度分别查[验收记录](releases/0.3.6-validation.md)和[代码评审](reviews/client-0.3.6-code-review.md)。
+**0.3.6 已发布。** [设计评审](reviews/client-0.3.6-scope-review.md)与计划已随 `c5dcc56` 提交。本次发行包含 [Gitea #89](https://git.djhx.site/koril/djhx-memo/pulls/89) 在 `d276b52..12e0683` 的 11 个提交、跨发行版 DEB 更新及本轮交叉评审修正。源码版本由[统一来源](../config/release.json)管理。实际检查、制品、尚未覆盖的环境及发布进度分别查[验收记录](releases/0.3.6-validation.md)和[代码评审](reviews/client-0.3.6-code-review.md)。
 
 ## 目标与边界
 
@@ -19,7 +19,7 @@
 
 ## 实施顺序
 
-以下保留阶段顺序和设计目标。P0 已完成文档评审。P1～P4 已有候选实现，P5 已整合 #89 并通过统一脚本准备源码版本。验收结果以[对应提交与制品](releases/0.3.6-validation.md)为准。
+以下保留阶段顺序和设计目标。P0 已完成文档评审。P1～P4 已实施，P5 已整合 #89、统一版本并完成发行。验收结果以[对应提交与制品](releases/0.3.6-validation.md)为准。
 
 | 阶段 | 实施位置和内容 | 完成条件 |
 |---|---|---|

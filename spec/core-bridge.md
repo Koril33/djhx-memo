@@ -142,7 +142,7 @@ Android 在后台线程调用 UniFFI，离开设置页后仍跟踪在途的偏�
 - Windows 与正式 Linux DEB 仅由主窗口通过 [Tauri 安装交接](../desktop/src-tauri/src/update/handoff.rs)发起。先以 `begin_update_install(version, sha256)` 申请绑定候选的意向 UUID，保存失败用 `abandon_update_install(attempt_id)` 释放。准备期间有效期 120 秒。只有匹配的意向可被放弃或使用，不得越过其他窗口生命周期操作。
 - 保存成功后调用 `install_update(version, sha256, attempt_id, profile_id?, note_id?)`。后两项仅用于受限的原笔记返回。核对同一未过期意向，消费一次，在线刷新并复核目标、摘要、缓存和本机条件后才可进入安装屏障。`can_install` 表示能否申请新意向，已持有者按自己的意向复核，不能被自己持有的互斥状态拒绝。实际交接后不因准备时限结束而解锁。Linux 的系统授权和恢复按[DEB 契约](linux-deb-updates.md)。
 
-**0.3.6 Linux DEB 候选实现。** [更新快照](core-api.md#linux-更新快照)中的 `can_export` 控制另存，`can_install` 控制设置页和底部的安装。原生端执行命令时独立复核。另存开始时由原生端固定服务实例、渠道、版本、摘要、实际来源与选择代次。选择器返回时和发布文件前再次复核，变化时停止，不得以旧名导出新候选。仅向受管缓存外的用户目标无覆盖写入。
+**Linux DEB（自 0.3.6 起）。** [更新快照](core-api.md#linux-更新快照)中的 `can_export` 控制另存，`can_install` 控制设置页和底部的安装。原生端执行命令时独立复核。另存开始时由原生端固定服务实例、渠道、版本、摘要、实际来源与选择代次。选择器返回时和发布文件前再次复核，变化时停止，不得以旧名导出新候选。仅向受管缓存外的用户目标无覆盖写入。
 
 Linux 主窗口的更新页每次挂载生成一个临时 UUID，作为 `pageId` 传给 `export_verified_update`、`release_export` 和 `reveal_export`。原生端独立绑定候选与目标文件，页面标识仅用于限定本次引用。另存成功返回 `true`，取消选择返回 `false`，候选变化或文件错误则失败。以下三个 `update_invoke` 固定动作仅主窗口可用，均不接受路径、命令或授权状态。
 

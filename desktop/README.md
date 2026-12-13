@@ -81,7 +81,7 @@ Windows 安装器使用 `src-tauri/windows/installer.nsi`，基于已锁定版�
 
 ## Linux DEB 更新渠道
 
-候选实现按[DEB 更新契约](../spec/linux-deb-updates.md)选择签名目标。正式构建通过 [Linux 配置](src-tauri/tauri.linux.conf.json)启用 `official-deb` 特性。普通开发构建默认关闭。正式版还需匹配应用 ID、架构与实际执行路径。发行版名称和版本不参与渠道判断。开发包、无标记包和外部托管渠道不自动接管。
+桌面按[DEB 更新契约](../spec/linux-deb-updates.md)选择签名目标。正式构建通过 [Linux 配置](src-tauri/tauri.linux.conf.json)启用 `official-deb` 特性。普通开发构建默认关闭。正式版还需匹配应用 ID、架构与实际执行路径。发行版名称和版本不参与渠道判断。开发包、无标记包和外部托管渠道不自动接管。
 
 无需安装工具即可按偏好检查和取包。包身份验证使用系统 `dpkg-deb`。核验通过后可以另存。只有系统具备安装条件且用户明确选择「重启并更新」才申请系统授权。[打包配置](src-tauri/tauri.linux.conf.json)把 `apt`、`pkexec` 和 `acl` 列为推荐包。检查制品时同时核对自动追加的运行依赖、助手、计划检查器与 PolicyKit 策略。
 

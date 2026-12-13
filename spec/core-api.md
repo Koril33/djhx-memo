@@ -81,7 +81,7 @@ NoteView 同时带 generation、正文、删除/冲突元数据、本地保存�
 
 ### Linux 更新快照
 
-**0.3.6 候选实现。** [Linux DEB](linux-deb-updates.md) 的能力由原生端探测。core 合成内容核验结论和探测结果后再计算自身 `revision`。Tauri 用同一 `instance_id` 作为 `service_id`，把原生互斥状态与操作结果合入最新快照后分配桌面单调 `revision`。原生层可收紧动作，不可放宽 core 授权。即使只有窗口或操作锁变化，命令回执、事件和主动读取也须使用同一桌面序列，旧实例或旧修订不得覆盖新状态。字段为进程内快照，不进入偏好、目录信封或缓存回执。Windows、Android 与非 DEB 渠道原有动作不变。
+[Linux DEB](linux-deb-updates.md) 的能力由原生端探测。core 合成内容核验结论和探测结果后再计算自身 `revision`。Tauri 用同一 `instance_id` 作为 `service_id`，把原生互斥状态与操作结果合入最新快照后分配桌面单调 `revision`。原生层可收紧动作，不可放宽 core 授权。即使只有窗口或操作锁变化，命令回执、事件和主动读取也须使用同一桌面序列，旧实例或旧修订不得覆盖新状态。字段为进程内快照，不进入偏好、目录信封或缓存回执。Windows、Android 与非 DEB 渠道原有动作不变。
 
 | 正式 DEB 快照 | 约束 |
 |---|---|
