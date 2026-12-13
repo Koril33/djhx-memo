@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 实例管理中心
+
+独立分支实现了站长初始化、日常配置、账号及服务管理、应用监测和运维回执。详见[产品计划](docs/instance-admin-plan.md)、[行为规范](spec/instance-admin.md)与[自托管指南](docs/instance-admin-guide.md)。尚未指定发行版本，未部署。
+
 ## 0.3.6 设计与实施准备
 
 本次范围为 [Linux DEB 跨发行版更新](spec/linux-deb-updates.md)和 [#89 的发布后修正与测试](docs/reviews/0.3.5-boundaries.md)。前者尚未编码或验证，后者已有独立分支实现和部分实测。两者均待整合验收。见[实施计划与验收标准](docs/client-0.3.6-development.md)、[决策依据](docs/adr/0037-deb-update-capabilities.md)和[独立交叉评审](docs/reviews/client-0.3.6-scope-review.md)。

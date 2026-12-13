@@ -29,6 +29,12 @@ python3 scripts/smoke.py ../dist/memo-server-linux-amd64
 
 首条命令只在终端显示一次邀请码；不要把输出加入版本库、日志或截图。客户端服务器根 URL 为 `http://127.0.0.1:8080`，模拟器使用宿主机映射或 `adb reverse tcp:8080 tcp:8080`；注册接口见 [OpenAPI](../spec/openapi.yaml)。生产必须使用 HTTPS 反向代理，去掉 `--dev-http`。
 
+### 实例管理中心（默认关闭）
+
+管理静态文件随服务端嵌入，无需启用笔记 Web、安装 Node 或连接官方站点。新实例可在空目录运行 `memo-server admin-setup`，再运行 `memo-server serve --admin-origin http://127.0.0.1:8080`，20 分钟内从同机浏览器访问 [管理页](http://127.0.0.1:8080/admin)完成认领。请保护终端输出。管理用 HTTP IP 入口仅供受信网络或本机隧道使用，笔记业务的 HTTPS 要求不变。
+
+启动服务会升级到 schema 9，已有实例先做迁移准备。部署样例及账号、会话、限额、只读采集和恢复说明见[自托管指南](../docs/instance-admin-guide.md)、[Nginx 片段](deploy/nginx-admin.locations.conf)和[契约](../spec/instance-admin.md)。
+
 ### 首次同步快照（默认关闭）
 
 在隔离实例中，为 `serve` 同时提供 `--bootstrap-dir "$RUN_DIR/bootstrap" --bootstrap-users "$USER_UUIDS"`。`RUN_DIR` 是私有绝对运行目录，`bootstrap` 子目录由该实例独占，权限 `0700`。该目录不得进入备份或导出，代理不得缓存快照。`USER_UUIDS` 填入逗号分隔的合成账号 `user_id`，不能填写用户名或 token。服务端仅向获准账号声明快照能力。`all` 会扩大到全部账号，应先核对[首次同步规范](../spec/sync-bootstrap.md)和[性能与发布闸门](../docs/verification/sync-snapshot-bootstrap-validation.md#3-性能与发布闸门)。
