@@ -203,6 +203,8 @@ $avdManager = Join-Path $sdk 'cmdline-tools\latest\bin\avdmanager.bat'
 
 VM-07 的安装渠道单独记。Windows 用发布 EXE 覆盖，Ubuntu 用 DEB 包管理原包升级，Android 用同证书 APK `adb install -r` 验证更新身份，并另走原生安装器确认流程。只有在测试签名目录及策略能安全指向隔离目标时，才增加 Windows/Android 应用内更新验收，验证安装确认、取消和编辑保存屏障。若本版影响更新器而该路径未验证，报告标记阻塞。保持正式更新目录和公开 Release 的原有发布授权流程。[更新发布说明](update-publishing.md) · [自动更新契约](../spec/automatic-updates.md)
 
+0.3.6 的 VM-07 还要按[隔离双版本升级](client-0.3.6-development.md#三条升级路径)验证 Ubuntu 24.04 amd64 应用内更新。记录源版本执行的助手、系统认证、APT 与 dpkg 审计、目标版本、重开次数和数据核对结果。手动安装成功不能替代这条路径。其他实装和真机缺项按[本版验收范围](client-0.3.6-development.md#本版验收范围)明确列为未验。
+
 风险增量按改动补验。同步/鉴权补 SSE 丢失与兜底、服务端提交后丢响应、同步中继续输入、设备吊销与重登；迁移/数据补保存失败、迁移失败保护、崩溃恢复与旧库；平台补 X11、输入法不同组合、Android API 29、ARM64 真机和系统后台策略。压测按[产品规范](../spec/product-v1.md)的规模、前台/后台条件和样本要求独立测量，账本记录设备及资源情况。
 
 ## 7. 脚本、AI 观察与分工

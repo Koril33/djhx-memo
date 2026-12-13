@@ -2,6 +2,10 @@
 
 **状态：阶段 0–4 已实施，阶段 5 已编码并进入候选验收。** 产品范围由[CLI 首版规范](../spec/cli-client.md)定义。阶段 0 已完成接口核对、四项风险探针与渠道调研，维护者已确定 Windows 10 22H2、Ubuntu 24.04 底线及 Win11 25H2/Debian 13 实测；桌面用系统密钥环，无桌面用加密文件、FD/systemd；首发 ZIP/tar.gz 和 mxm update，WinGet/APT 暂缓，见[阶段 0 调研与实测](research/mxm-phase-0.md)。阶段 1–5 的实施与实测记录见下文，候选验收按实际覆盖的平台登记。原型冒烟只作为可行性背景；阶段编号不对应发行版本。
 
+## 独立包帮助回归
+
+0.3.6 候选包含 #89 的启动器用法修正。按[安装契约](../spec/cli-client.md#阶段-5-命令与安装契约)在 Windows 和 Linux 上运行[独立包测试](../cli/tests/installer_workflow.py)，分别检查顶层帮助、更新子命令帮助和参数错误的命令名及退出码。另跑[输入与写入边界](../cli/tests/boundary_workflow.rs)，核对机器输出、陈旧代次和彻底删除保护。直接运行构建目录内的程序无法覆盖稳定启动器这一步。各平台执行情况看[候选验收记录](releases/0.3.6-validation.md)。
+
 ## 阶段与出口
 
 | 阶段 | 交付内容 | 通过条件 |
