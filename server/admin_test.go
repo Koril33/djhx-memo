@@ -165,6 +165,8 @@ func TestAdminClaimAndTransport(t *testing.T) {
 
 func TestAdminSessionBindingAndRecovery(t *testing.T) {
 	f := adminEnv(t, "https://admin.example.test")
+	now := time.Now()
+	f.store.now = func() time.Time { return now }
 	data := f.claim(t)
 	owner := f.send(f.requestAdmin("setup", data))
 	read := func(w *httptest.ResponseRecorder) (*http.Cookie, string) {
@@ -193,7 +195,14 @@ func TestAdminSessionBindingAndRecovery(t *testing.T) {
 			t.Fatalf("TLS session mismatch for %s", command)
 		}
 	}
-	send("bind", adminData{}, c2, "", 200)
+	now = now.Add(7 * time.Hour)
+	bind := f.requestAdmin("bind", adminData{})
+	bind.AddCookie(c2)
+	w := f.send(bind)
+	var out adminData
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["remainingMs"] != float64(time.Hour.Milliseconds()) || out["binding"] != b2 {
+		t.Fatal("reloading must not extend a session")
+	}
 	send("overview", adminData{}, c2, b1, 401)
 	send("logout", adminData{}, c2, b1, 401)
 	send("overview", adminData{}, c2, b2, 200)
@@ -206,6 +215,7 @@ func TestAdminSessionBindingAndRecovery(t *testing.T) {
 	if err := f.store.ResetAdminPassword(t.Context(), randomToken()); err != nil {
 		t.Fatal(err)
 	}
+	send("bind", adminData{}, c3, "", 401)
 	send("overview", adminData{}, c3, b3, 401)
 	f.call(t, "login", credentials, 403)
 }

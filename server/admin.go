@@ -261,10 +261,7 @@ func (s *Server) adminCall(w http.ResponseWriter, r *http.Request, cmd string, i
 	}
 	if a.origin.Scheme == "https" {
 		tag := hash("admin-binding:" + s.cfg.Epoch + ":" + token)
-		if cmd == "bind" {
-			return adminData{"binding": tag}, nil
-		}
-		if r.Header.Get("X-Memo-Admin-Binding") != tag {
+		if cmd != "bind" && r.Header.Get("X-Memo-Admin-Binding") != tag {
 			return nil, errSession
 		}
 	}
@@ -303,6 +300,15 @@ func (s *Server) adminCall(w http.ResponseWriter, r *http.Request, cmd string, i
 		return nil, err
 	}
 	switch cmd {
+	case "bind":
+		if a.origin.Scheme != "https" {
+			return nil, errSession
+		}
+		remaining := session.until.Sub(s.store.now())
+		if remaining <= 0 {
+			return nil, errSession
+		}
+		return adminData{"binding": hash("admin-binding:" + s.cfg.Epoch + ":" + token), "remainingMs": remaining.Milliseconds()}, nil
 	case "overview":
 		return s.adminOverview(ctx, tx, name, email)
 	case "users", "devices", "invites", "shares", "audit":
@@ -396,6 +402,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, ctx context.Context, cmd stri
 		out["session"] = token
 	}
 	a.sessions[hash(token)] = adminSession{generation, now.Add(duration)}
+	out["remainingMs"] = duration.Milliseconds()
 	return out, nil
 }
 

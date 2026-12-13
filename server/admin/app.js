@@ -107,7 +107,7 @@ function enter(out) {
   clearTimeout(timer);
   timer = setTimeout(
     () => signIn(message({ code: 'expired' })),
-    http ? 1800000 : 28800000,
+    out.remainingMs,
   );
 }
 function route() {
