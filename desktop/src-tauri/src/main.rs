@@ -926,6 +926,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(target_os="linux")]
+            if window.label()=="main" && matches!(event,tauri::WindowEvent::Destroyed)
+                && let Some(updates)=window.try_state::<Arc<update::Updates>>() {
+                updates.release_export(None);
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 PENDING_TRAY_DRAFT.store(0, Ordering::Release);
             }

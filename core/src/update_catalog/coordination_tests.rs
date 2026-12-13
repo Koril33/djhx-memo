@@ -176,6 +176,205 @@ fn begin_transfer(service: &UpdateService, manual: bool) -> Release {
     release
 }
 
+fn pending_deb(service: &UpdateService, bytes: &[u8]) -> Release {
+    let mut release = offer(service);
+    release.version = "0.3.6".into();
+    release.tag = "v0.3.6".into();
+    release.url="https://github.com/Koril33/djhx-memo/releases/download/v0.3.6/djhx-memo-0.3.6-linux-amd64.deb".into();
+    release.size = bytes.len() as u64;
+    release.sha256 = format!("{:x}", Sha256::digest(bytes));
+    let receipt = PackageReceipt {
+        application_id: APPLICATION_ID.into(),
+        target: LINUX_DEB.into(),
+        version: release.version.clone(),
+        sha256: release.sha256.clone(),
+        source: DownloadSource::Memo,
+        selected_url: download_url(&release, LINUX_DEB, DownloadSource::Memo).unwrap(),
+        redirect_url: None,
+    };
+    service.state.lock().unwrap().candidate = Some(release.clone());
+    service.start(Some((Action::Download, true))).unwrap();
+    let partial = service.root.join("part-deb");
+    fs::write(&partial, bytes).unwrap();
+    service
+        .commit_received(&partial, &release, receipt, true)
+        .unwrap();
+    // Cancellation after publication cannot convert the cached bytes into
+    // a network retry, even when package identity is not yet available.
+    service.cancel();
+    service.end(Action::Download, Ok(()));
+    release
+}
+
+#[test]
+fn pending_identity_is_neither_installable_nor_a_new_download() {
+    let root = tempfile::tempdir().unwrap();
+    let service = open(root.path(), LINUX_DEB);
+    let release = pending_deb(&service, b"deferred");
+    service.linux_install_limit(Some("tools"));
+    let snapshot = observe(&service, "unmetered", 1);
+    assert_eq!(snapshot["phase"], "pending_verification");
+    assert_eq!(snapshot["wait_reason"], "package_identity");
+    for key in [
+        "can_install",
+        "can_download",
+        "can_export",
+        "package_verified",
+    ] {
+        assert_eq!(snapshot[key], false);
+    }
+    assert!(service.start(Some((Action::Download, true))).is_err());
+    assert!(service.pending_paths().0.is_file());
+    assert!(!service.package_path().exists());
+    assert!(!service.root.join("package-receipt.json").exists());
+    fs::write(service.package_path(), b"obsolete").unwrap();
+    service.set_download_source("github".into());
+    assert!(!service.pending_paths().0.exists());
+    let current = value(service.snapshot());
+    assert_eq!(current["phase"], "available");
+    assert_eq!(current["candidate"]["version"], release.version);
+    assert_eq!(current["downloaded"], 0);
+    assert_eq!(current["can_download"], true);
+}
+
+#[test]
+fn probe_and_chooser_results_are_bound_to_the_candidate_and_source_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let service = open(root.path(), LINUX_DEB);
+    let stale = service.begin_linux_probe().unwrap();
+    let before = service.begin_linux_probe().unwrap();
+    assert!(!service.finish_linux_probe(&stale, None));
+    offer(&service);
+    assert!(!service.finish_linux_probe(&before, None));
+    let available = service.begin_linux_probe().unwrap();
+    service.state.lock().unwrap().phase = "ready";
+    assert!(!service.finish_linux_probe(&available, None));
+    assert_eq!(value(service.snapshot())["can_install"], false);
+    for (block, method, install, export) in [
+        (Some("held"), "manual", false, true),
+        (Some("tools"), "manual", false, true),
+        (Some("transaction"), "blocked", false, false),
+        (None, "system", true, true),
+    ] {
+        let probe = service.begin_linux_probe().unwrap();
+        assert!(service.finish_linux_probe(&probe, block));
+        assert!(!service.finish_linux_probe(&probe, None));
+        let s = value(service.snapshot());
+        assert_eq!(s["install_method"], method);
+        assert_eq!(s["can_install"], install);
+        assert_eq!(s["can_export"], export);
+        assert_eq!(s["package_verified"], true);
+    }
+    for reason in ["authorization", "apt_plan"] {
+        let late = service.begin_linux_probe().unwrap();
+        service.state.lock().unwrap().phase = "preparing";
+        service.linux_install_limit(Some(reason));
+        service.state.lock().unwrap().phase = "ready";
+        assert!(!service.finish_linux_probe(&late, None));
+        let restored = value(service.snapshot());
+        assert_eq!(restored["install_method"], "manual");
+        assert_eq!(restored["install_block_reason"], reason);
+        assert_eq!(restored["can_export"], true);
+    }
+    let stamp = service.state.lock().unwrap().export_stamp().unwrap();
+    {
+        let mut state = service.state.lock().unwrap();
+        state.set_transport(DownloadSource::Github, None);
+        state.set_transport(DownloadSource::Memo, None);
+    }
+    assert_eq!(
+        service.check_export(&service.state.lock().unwrap(), Some(&stamp)),
+        Err("UPDATE_CHANGED")
+    );
+}
+
+#[test]
+fn corrupt_pending_bytes_never_become_verified_or_bypass_clear() {
+    let root = tempfile::tempdir().unwrap();
+    let service = open(root.path(), LINUX_DEB);
+    pending_deb(&service, b"unverified");
+    let (bytes, meta) = service.pending_paths();
+    fs::write(&bytes, b"unexpected").unwrap();
+    assert_eq!(service.recheck_deb(), "UPDATE_PACKAGE");
+    assert!(!bytes.exists() && !meta.exists());
+    assert_eq!(value(service.snapshot())["can_export"], false);
+    pending_deb(&service, b"another");
+    service.clear_package_cache();
+    assert!(!bytes.exists() && !meta.exists());
+    assert_eq!(service.recheck_deb(), "OK");
+    assert_eq!(value(service.snapshot())["package_verified"], false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn local_deb_recheck_and_manual_export_require_no_installed_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let service = open(tmp.path(), LINUX_DEB);
+    let src = tmp.path().join("package");
+    fs::create_dir_all(src.join("DEBIAN")).unwrap();
+    fs::write(src.join("DEBIAN/control"),"Package: djhx-memo\nVersion: 0.3.6\nArchitecture: amd64\nMaintainer: QA <test@example.invalid>\nDescription: test\n").unwrap();
+    let fixture = tmp.path().join("fixture.deb");
+    assert!(
+        std::process::Command::new("/usr/bin/dpkg-deb")
+            .arg("--build")
+            .arg(src)
+            .arg(&fixture)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bytes = fs::read(fixture).unwrap();
+    pending_deb(&service, &bytes);
+    fs::write(service.package_path(), b"damaged").unwrap();
+    fs::copy(
+        service.pending_paths().1,
+        service.root.join("package-receipt.json"),
+    )
+    .unwrap();
+    assert_eq!(service.recheck_deb(), "OK");
+    assert!(!service.pending_paths().0.exists());
+    service.linux_install_limit(Some("held"));
+    let snapshot = value(service.snapshot());
+    assert_eq!(snapshot["phase"], "ready");
+    assert_eq!(snapshot["can_install"], false);
+    assert_eq!(snapshot["can_export"], true);
+    let stamp = snapshot["export_stamp"].as_str().unwrap();
+    let output = tmp.path().join("new.deb");
+    assert_eq!(
+        service.export_verified_deb(&output, stamp, |_| Err::<(), _>("UPDATE_CHANGED")),
+        Err("UPDATE_CHANGED")
+    );
+    assert!(!output.exists());
+    assert_eq!(
+        service.export_verified_deb(&service.root.join("forbidden.deb"), stamp, |_| Ok(())),
+        Err("UPDATE_STORAGE")
+    );
+    service
+        .export_verified_deb(&output, stamp, |_| Ok(()))
+        .unwrap();
+    assert_eq!(fs::read(&output).unwrap(), bytes);
+    assert!(
+        service
+            .export_verified_deb(&output, stamp, |_| Ok(()))
+            .is_err()
+    );
+    service.set_download_source("github".into());
+    service.set_download_source("memo".into());
+    assert_eq!(value(service.snapshot())["can_export"], true);
+    assert_eq!(
+        service.export_verified_deb(&tmp.path().join("stale.deb"), stamp, |_| Ok(())),
+        Err("UPDATE_CHANGED")
+    );
+    let latest = value(service.snapshot());
+    let stamp = latest["export_stamp"].as_str().unwrap();
+    service.linux_install_limit(Some("transaction"));
+    assert!(
+        service
+            .export_verified_deb(&tmp.path().join("blocked.deb"), stamp, |_| Ok(()))
+            .is_err()
+    );
+}
+
 #[test]
 fn each_process_starts_once_and_sleep_or_repeated_observation_coalesces() {
     let root = tempfile::tempdir().unwrap();

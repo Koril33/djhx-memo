@@ -15,18 +15,23 @@ pub(super) struct Intent {
 }
 
 impl Updates {
-    fn unlock_install(&self) {
+    fn unlock_install(&self, _app: &tauri::AppHandle) {
+        #[cfg(target_os = "linux")]
+        if !super::linux::guard_recovery(_app) {
+            self.service.linux_install_limit(Some("transaction"));
+            return;
+        }
         self.installing.store(false, Ordering::Release);
         self.operation.release_install();
     }
-    pub(super) fn expire_intent(&self) {
+    pub(super) fn expire_intent(&self, app: &tauri::AppHandle) {
         if let Ok(mut current) = self.intent.lock()
             && current
                 .as_ref()
                 .is_some_and(|intent| intent.expires <= network::elapsed_ms())
         {
             current.take();
-            self.unlock_install();
+            self.unlock_install(app);
         }
     }
 }
@@ -126,7 +131,7 @@ pub(crate) fn abandon_update_install(
             .is_some_and(|i| i.id.to_string() == attempt_id)
     {
         current.take();
-        state.unlock_install();
+        state.unlock_install(window.app_handle());
     }
 }
 
@@ -157,6 +162,7 @@ pub(crate) async fn install_update(
         }
         current.take().ok_or("UPDATE_BUSY")?
     };
+    let handle = app.clone();
     let updates = state.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let service = &updates.service;
@@ -196,6 +202,10 @@ pub(crate) async fn install_update(
             .and_then(|_| super::install(&app, prepared, intent.id));
             if outcome.is_err() {
                 desktop_handoff::discard(&paths.0);
+                #[cfg(target_os = "linux")]
+                if !super::linux::guard_recovery(&app) {
+                    return Ok(());
+                }
                 core.resume_after_update();
             }
             outcome
@@ -212,7 +222,7 @@ pub(crate) async fn install_update(
     .unwrap_or_else(|_| Err("UPDATE_INSTALL".into()));
     // An uncertain Linux transaction also retains the gate until exit.
     if result.is_err() {
-        state.unlock_install();
+        state.unlock_install(&handle);
     }
     result
 }

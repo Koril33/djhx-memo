@@ -7,6 +7,9 @@ authors = ["djhx-memo contributors"]
 edition = "2024"
 rust-version = "1.99"
 
+[features]
+official-deb = []
+
 [[bin]]
 name = "djhx-memo"
 path = "src/main.rs"

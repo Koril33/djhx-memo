@@ -96,7 +96,7 @@ const options = [
     'update',
     '检查更新',
     'Check for updates',
-    '重启 安装 新版 下载 软件版本 restart install version',
+    '重启 安装 新版 下载 软件版本 手动安装 重新检测 授权 DEB restart install version manual installation recheck authorization',
   ),
   item(
     'updates',
@@ -110,7 +110,7 @@ const options = [
     'metered',
     '允许计费网络',
     'Allow metered networks',
-    '热点 流量 hotspot network data',
+    '热点 流量 未知网络 hotspot network data unknown network',
   ),
   item('updates', 'source', '下载源', 'Download source', '镜像 官网 mirror GitHub HTTPS'),
   item(

@@ -127,12 +127,21 @@ pub fn recover(
     let dir = paths.bootstrap();
     let path = dir.join(ATTEMPT);
     let optional = dir.join(RETURN);
-    let attempt = read::<Attempt>(&path);
+    // Windows permits multiple delete requests while an old open handle
+    // retains the file. Only one caller can move the directory entry away.
+    if !file_exists(&path).ok()? {
+        return None;
+    }
+    // Serialize the actual rename too. Concurrent Windows renames can
+    // operate on already opened handles to the same directory entry.
+    let claim = fs::File::open(&path).ok()?;
+    claim.try_lock().ok()?;
+    let claimed = dir.join(format!(".desktop-update-{}.claim", Uuid::new_v4()));
+    fs::rename(&path, &claimed).ok()?;
+    drop(claim);
+    let attempt = read::<Attempt>(&claimed);
     let nav = read::<Navigation>(&optional);
-    // "Already absent" is fine for cleanup, but cannot win a one-shot claim.
-    let consumed = file_exists(&path).unwrap_or(false)
-        && fs::remove_file(&path).is_ok()
-        && remove(&optional).is_ok();
+    let consumed = remove(&claimed).is_ok() && remove(&optional).is_ok();
     let attempt = attempt?;
     let context = paths.read_context(app).ok()?;
     if attempt.format_version != 1
@@ -224,10 +233,16 @@ mod tests {
         );
         assert!(recover(&paths, APPLICATION_ID, "0.3.5", Some(id)).is_none());
         arm();
+        // Hold old handles across a simultaneous claim. On Windows a
+        // delete-pending entry can otherwise appear to have several winners.
+        let _attempt = fs::File::open(paths.bootstrap().join(ATTEMPT)).unwrap();
+        let _navigation = fs::File::open(paths.bootstrap().join(RETURN)).unwrap();
+        let barrier = std::sync::Barrier::new(6);
         let winners = std::thread::scope(|scope| {
             let readers: Vec<_> = (0..6)
                 .map(|_| {
                     scope.spawn(|| {
+                        barrier.wait();
                         recover(&paths, APPLICATION_ID, "0.3.5", Some(id))
                             .and_then(|result| result.navigation)
                             .is_some()

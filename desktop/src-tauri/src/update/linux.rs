@@ -27,33 +27,66 @@ fn fixed_command(path: &str) -> Command {
 }
 
 fn system_output(path: &str, args: &[&str]) -> Option<String> {
-    let out = fixed_command(path)
+    let mut child = fixed_command(path)
         .args(args)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !out.status.success() || out.stdout.len() > 4096 {
+    // Never hang on a session name service or an unexpected package tool.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(8))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()?
+        .take(4097)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 4096 {
         return None;
     }
-    Some(String::from_utf8(out.stdout).ok()?.trim_end().to_owned())
+    Some(String::from_utf8(bytes).ok()?.trim_end().to_owned())
 }
 
-fn configured_version() -> Option<String> {
-    let state = system_output(
+fn installed_status() -> Option<String> {
+    system_output(
         "/usr/bin/dpkg-query",
         &[
             "-W",
             "-f=${Status}\t${Architecture}\t${Version}",
             "djhx-memo",
         ],
-    )?;
+    )
+}
+
+fn configured_version() -> Option<String> {
+    let state = installed_status()?;
+    parse_version(&state)
+}
+
+fn parse_version(state: &str) -> Option<String> {
     let (status, version) = state.rsplit_once('\t')?;
     (status == "install ok installed\tamd64" || status == "hold ok installed\tamd64")
         .then(|| version.to_owned())
 }
 
 fn official_program(id: &str) -> bool {
-    !cfg!(debug_assertions)
+    cfg!(feature = "official-deb")
+        && !cfg!(debug_assertions)
         && cfg!(target_arch = "x86_64")
         && id == djhx_memo_core::APPLICATION_ID
         && std::env::current_exe().ok().as_deref() == Some(Path::new(PROGRAM))
@@ -69,37 +102,117 @@ fn protected_file(path: &str) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0)
 }
 
-fn supported_os() -> bool {
-    fs::read_to_string("/etc/os-release").is_ok_and(|release| {
-        let key = |name: &str| {
-            release.lines().find_map(|line| {
-                let (key, value) = line.split_once('=')?;
-                (key == name).then(|| value.trim_matches('"'))
-            })
-        };
-        key("ID") == Some("ubuntu") && key("VERSION_ID") == Some("24.04")
-    })
+fn matches_channel(official: bool, owner: Option<&str>) -> bool {
+    official
+        && matches!(
+            owner,
+            None | Some("djhx-memo: /usr/bin/djhx-memo" | "djhx-memo:amd64: /usr/bin/djhx-memo")
+        )
 }
 
-pub(super) fn supported(id: &str) -> bool {
-    official_program(id)
-        && supported_os()
+fn channel(official: bool, owner: Option<&str>) -> &'static str {
+    if matches_channel(official, owner) {
+        "linux-x86_64-deb"
+    } else if !official && cfg!(target_arch = "x86_64") {
+        "linux-browser-deb"
+    } else {
+        "system-managed"
+    }
+}
+
+pub(super) fn target(id: &str) -> &'static str {
+    let marked = official_program(id);
+    let owner = if marked {
+        system_output("/usr/bin/dpkg-query", &["-S", PROGRAM])
+    } else {
+        None
+    };
+    channel(marked, owner.as_deref())
+}
+
+pub(super) fn installation_limit() -> Option<&'static str> {
+    let checker = "/usr/libexec/djhx-memo/check-apt-plan";
+    let helper = protected_file(HELPER) && package_owns(HELPER);
+    let status = if helper && executable(HELPER) {
+        system_output(HELPER, &["--status"])
+    } else {
+        None
+    };
+    if transaction_in_progress(status.as_deref(), submitted()) {
+        return Some("transaction");
+    }
+    if !helper
+        || [PROGRAM, POLICY, checker]
+            .iter()
+            .any(|p| !protected_file(p) || !package_owns(p))
+    {
+        return Some("ownership");
+    }
+    let Some(raw) = installed_status() else {
+        return Some("tools");
+    };
+    if parse_version(&raw).as_deref() != Some(OLD) {
+        return Some("version");
+    }
+    if raw.starts_with("hold ") {
+        return Some("held");
+    }
+    if [PROGRAM, HELPER, checker].iter().any(|p| !executable(p)) {
+        return Some("tools");
+    }
+    if [
+        PKEXEC,
+        "/usr/bin/apt-get",
+        "/usr/bin/dpkg",
+        "/usr/bin/dpkg-query",
+        "/usr/bin/dpkg-deb",
+        "/usr/bin/setfacl",
+    ]
+    .into_iter()
+    .any(|p| !protected_file(p) || !executable(p))
+        || system_output("/usr/bin/getent", &["passwd", "_apt"]).is_none()
+    {
+        return Some("tools");
+    }
+    if !matches!(
+        system_output("/usr/bin/dpkg-query", &["-S", "/usr/bin/apt-get"]).as_deref(),
+        Some("apt: /usr/bin/apt-get" | "apt:amd64: /usr/bin/apt-get")
+    ) {
+        return Some("apt_plan");
+    }
+    (status.as_deref() != Some("IDLE")).then_some("unknown")
+}
+
+fn submitted() -> bool {
+    Path::new("/var/lib/djhx-memo-updater/submitted")
+        .try_exists()
+        .unwrap_or(true)
+}
+
+fn transaction_in_progress(status: Option<&str>, submitted: bool) -> bool {
+    status == Some("BUSY") || (submitted && status != Some("IDLE"))
+}
+
+fn executable(path: &str) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.mode() & 0o111 != 0)
+}
+
+fn current_install_safe() -> bool {
+    protected_file(HELPER)
+        && package_owns(HELPER)
+        && system_output(HELPER, &["--status"]).as_deref() == Some("IDLE")
         && configured_version().as_deref() == Some(OLD)
-        && system_output(
-            "/usr/bin/dpkg-query",
-            &["-W", "-f=${db:Status-Want}", "djhx-memo"],
-        )
-        .as_deref()
-            == Some("install")
-        && [
-            PROGRAM,
-            HELPER,
-            POLICY,
-            "/usr/libexec/djhx-memo/check-apt-plan",
-        ]
-        .iter()
-        .all(|p| protected_file(p) && package_owns(p))
-        && protected_file(PKEXEC)
+}
+
+pub(super) fn guard_recovery(app: &tauri::AppHandle) -> bool {
+    // Only a DEB service can hold an installation intent on Linux.
+    // A replaced executable can acquire the "(deleted)" suffix mid-flight.
+    if current_install_safe() {
+        return true;
+    }
+    app.state::<crate::Backend>().core.suspend_for_recovery();
+    stop(app, false);
+    false
 }
 
 #[derive(Serialize, Deserialize)]
@@ -199,13 +312,19 @@ pub(crate) fn may_open(
     let result = match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // Another desktop user may own the transaction and its private receipt.
-            if supported_os()
-                && package_owns(PROGRAM)
-                && protected_file(HELPER)
-                && (!matches!(
-                    system_output(HELPER, &["--status"]).as_deref(),
-                    Some("IDLE")
-                ) || configured_version().as_deref() != Some(OLD))
+            // A missing optional installer cannot block ordinary launches. A
+            // submitted transaction, version change or active helper must.
+            let status = if protected_file(HELPER) && executable(HELPER) && package_owns(HELPER) {
+                system_output(HELPER, &["--status"])
+            } else {
+                None
+            };
+            let changed = package_owns(PROGRAM)
+                && installed_status().is_some_and(|s| parse_version(&s).as_deref() != Some(OLD));
+            let marker = submitted();
+            if transaction_in_progress(status.as_deref(), marker)
+                || changed
+                || (marker && !current_install_safe())
             {
                 Outcome::Uncertain
             } else {
@@ -255,6 +374,14 @@ fn helper_error(line: &str) -> &str {
     }
 }
 
+fn authorization_error(status: Option<i32>) -> Option<&'static str> {
+    match status {
+        Some(126) => Some("UPDATE_CANCELED"),
+        Some(127) => Some("UPDATE_LINUX_AUTH"),
+        _ => None,
+    }
+}
+
 fn handoff(service: &UpdateService, release: &Release, path: &Path) -> Result<(), String> {
     // pkexec identifies the requesting session itself. Passwords never pass through app pipes.
     let mut child = Command::new(PKEXEC)
@@ -266,10 +393,15 @@ fn handoff(service: &UpdateService, release: &Release, path: &Path) -> Result<()
         .map_err(|_| "UPDATE_LINUX_AUTH")?;
     let mut input = child.stdin.take().ok_or(STATE)?;
     let mut output = BufReader::new(child.stdout.take().ok_or(STATE)?);
+    let mut authorized = false;
     let transfer = (|| -> Result<(), String> {
         let ready = response(&mut output)?;
         if ready != "READY" {
             return Err(helper_error(&ready).to_owned());
+        }
+        authorized = true;
+        if configured_version().as_deref() != Some(OLD) {
+            return Err(STATE.into());
         }
         let envelope = service.refresh_linux_install(release)?;
         let mut deb = File::open(path).map_err(|_| "UPDATE_PACKAGE")?;
@@ -295,8 +427,8 @@ fn handoff(service: &UpdateService, release: &Release, path: &Path) -> Result<()
         None
     };
     let status = child.wait().map_err(|_| STATE)?;
-    if matches!(status.code(), Some(126 | 127)) {
-        return Err("UPDATE_LINUX_AUTH".into());
+    if !authorized && let Some(code) = authorization_error(status.code()) {
+        return Err(code.into());
     }
     transfer?;
     if status.success() && verdict.as_deref() == Some("INSTALLED") {
@@ -392,7 +524,9 @@ pub(super) fn install(
         target: release.version.clone(),
         sha256: release.sha256.clone(),
     };
-    if !supported(app.config().identifier.as_str()) {
+    let limit = installation_limit();
+    if target(app.config().identifier.as_str()) != "linux-x86_64-deb" || limit.is_some() {
+        service.linux_install_limit(limit.or(Some("unknown")));
         if classify(&attempt) == Outcome::Old {
             return Err("UPDATE_UNSUPPORTED".into());
         }
@@ -410,6 +544,11 @@ pub(super) fn install(
         return Err(code.into());
     }
     let result = handoff(service, &release, cached);
+    match result.as_ref().map_err(String::as_str) {
+        Err("UPDATE_LINUX_AUTH") => service.linux_install_limit(Some("authorization")),
+        Err("UPDATE_LINUX_APT") => service.linux_install_limit(Some("apt_plan")),
+        _ => {}
+    }
     match classify(&attempt) {
         Outcome::Old if forget(&receipt).is_ok() => {
             // Another user may already have installed it. Only allow editing on the intact old version.
@@ -437,6 +576,44 @@ pub(super) fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_optional_tools_only_block_startup_with_an_active_transaction() {
+        assert!(!transaction_in_progress(None, false));
+        assert!(transaction_in_progress(Some("BUSY"), false));
+        assert!(transaction_in_progress(None, true));
+        assert!(!transaction_in_progress(Some("IDLE"), true));
+        assert_eq!(
+            parse_version("hold ok installed\tamd64\t0.3.6").as_deref(),
+            Some("0.3.6")
+        );
+        assert_eq!(parse_version("install ok unpacked\tamd64\t0.3.6"), None);
+    }
+
+    #[test]
+    fn channel_is_independent_of_installation_tools_and_policy() {
+        assert_eq!(channel(true, None), "linux-x86_64-deb");
+        assert_eq!(
+            channel(true, Some("downstream: /usr/bin/djhx-memo")),
+            "system-managed"
+        );
+        assert!(matches_channel(true, None));
+        assert!(matches_channel(
+            true,
+            Some("djhx-memo:amd64: /usr/bin/djhx-memo")
+        ));
+        assert!(!matches_channel(
+            false,
+            Some("djhx-memo: /usr/bin/djhx-memo")
+        ));
+        assert!(!matches_channel(
+            true,
+            Some("downstream: /usr/bin/djhx-memo")
+        ));
+        assert_eq!(authorization_error(Some(126)), Some("UPDATE_CANCELED"));
+        assert_eq!(authorization_error(Some(127)), Some("UPDATE_LINUX_AUTH"));
+        assert_eq!(authorization_error(Some(1)), None);
+    }
+
     #[test]
     fn handoff_requires_matching_token_commit_and_eof() {
         use std::os::unix::net::UnixStream;

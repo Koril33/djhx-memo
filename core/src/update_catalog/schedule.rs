@@ -242,6 +242,8 @@ impl Runtime {
             result.action = Some(Action::Check);
         } else if plan.retry == Some(Action::Check) {
             result.wait = Some("retry");
+        } else if self.phase == "pending_verification" && self.catalog_verified {
+            result.wait = Some("package_identity");
         } else if self.phase != "ready" && self.candidate.is_some() && self.catalog_verified {
             if let Some(reason) = self.transfer_wait() {
                 result.wait = Some(reason);

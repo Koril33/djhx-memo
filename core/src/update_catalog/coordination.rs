@@ -99,6 +99,14 @@ impl UpdateService {
             && s.candidate.is_some()
             && s.source_error.is_none()
             && task.is_none();
+        let pending = s.phase == "pending_verification" && s.catalog_verified;
+        let deb = self.target == LINUX_DEB;
+        let method = match s.install_limit() {
+            Some("checking") => "checking",
+            Some("transaction") => "blocked",
+            Some(_) => "manual",
+            None => "system",
+        };
         // manual_download_supported belongs to the browser-only DEB entry.
         // Native APK and NSIS clients consume can_download instead.
         let mut snapshot = json!({
@@ -107,7 +115,7 @@ impl UpdateService {
             "custom_base_url":s.custom_base_url,"selected_package_url":selected_package_url,
             "observed_package_url":s.observed_package_url,"cache_location":self.root,
             "package_verified":ready,"catalog_expires_at":s.catalog_expires_at,
-            "cache_pending":s.cached && !s.catalog_verified,
+            "cache_pending":s.cached && (!s.catalog_verified || pending),
             "download_source":s.source,"source_error":s.source_error,"downloaded_from":s.downloaded_from,
             "source_changing":changing_source,
             "manual_download_supported":cfg!(target_arch = "x86_64"),
@@ -120,14 +128,21 @@ impl UpdateService {
         let detail = json!({
             "instance_id":s.schedule.instance,"operation_id":s.schedule.task_id,
             "operation":task,"operation_finished":task.is_none(),"operation_pending":task.is_some(),
-            "manual":s.schedule.manual,"wait_reason":decision.wait,"network":s.schedule.network,
-            "automatic_action":decision.action,"can_install":ready,
-            "can_download":task.is_none() && s.candidate.is_some() && !ready && s.catalog_verified &&
+            "manual":s.schedule.manual,"wait_reason":if pending { Some("package_identity") } else {decision.wait},"network":s.schedule.network,
+            "automatic_action":decision.action,"can_install":ready && (!deb || method=="system"),
+            "can_export":ready && (!deb || method!="blocked"),
+            "can_download":task.is_none() && s.candidate.is_some() && !ready && !pending && s.catalog_verified &&
                 s.phase!="preparing" && s.source_error.is_none() && self.automatic_target(),
         });
         if let (Some(object), serde_json::Value::Object(extra)) = (snapshot.as_object_mut(), detail)
         {
             object.extend(extra);
+        }
+        if deb {
+            snapshot["export_stamp"] = json!(s.export_stamp());
+            snapshot["install_method"] = json!(method);
+            snapshot["install_block_reason"] =
+                json!(s.install_limit().filter(|r| *r != "checking"));
         }
         // Time remaining and individual command receipts are not UI revisions.
         let digest: [u8; 32] = Sha256::digest(snapshot.to_string()).into();
@@ -213,7 +228,7 @@ impl UpdateService {
             task
         };
         if task == Action::Download {
-            if state.phase == "ready" {
+            if matches!(state.phase, "ready" | "pending_verification") {
                 return Err("merged");
             }
             if state.candidate.is_none()
@@ -244,7 +259,8 @@ impl UpdateService {
             return "failed";
         };
         let interrupted = self.canceled.load(Ordering::Acquire)
-            && (action == Action::Check || state.phase != "ready");
+            && (action == Action::Check
+                || !matches!(state.phase, "ready" | "pending_verification"));
         let error = if interrupted && result != Err("UPDATE_STORAGE") {
             Some("UPDATE_CANCELED")
         } else {
@@ -353,6 +369,9 @@ impl UpdateService {
                 state.expire();
                 state.ensure_live()?;
                 let prior = state.candidate.clone().ok_or("UPDATE_UNAVAILABLE")?;
+                if self.target == LINUX_DEB && state.install_limit().is_some() {
+                    return Err("UPDATE_UNSUPPORTED");
+                }
                 if state.phase != "ready"
                     || state.source_error.is_some()
                     || expected.is_some_and(|(v, hash)| v != prior.version || hash != prior.sha256)
@@ -368,7 +387,11 @@ impl UpdateService {
             let result = self.authorize(&prior);
             let mut state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
             state.schedule.finish(result.as_ref().err().copied());
-            if let Err(code) = result {
+            if let Err(code) = result
+                && !(code == "UPDATE_UNSUPPORTED"
+                    && self.target == LINUX_DEB
+                    && matches!(state.phase, "ready" | "pending_verification"))
+            {
                 state.invalidate();
                 state.fail(code);
             }
@@ -386,9 +409,23 @@ impl UpdateService {
         if s.candidate.as_ref() != Some(prior) {
             return Err("UPDATE_CHANGED");
         }
-        // accept_catalog has just verified this exact package and receipt.
+        // Package identity and local upgrade eligibility are independent.
+        if self.target == LINUX_DEB && s.phase == "pending_verification" {
+            return Err("UPDATE_UNSUPPORTED");
+        }
         if s.phase != "ready" {
             return Err("UPDATE_PACKAGE");
+        }
+        if self.target == LINUX_DEB {
+            drop(s);
+            let result = linux_deb::check_upgrade(&self.version, &prior.version);
+            s = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+            if let Err(reason) = result {
+                s.deb_block = Some(reason);
+            }
+            if s.deb_block.is_some() {
+                return Err("UPDATE_UNSUPPORTED");
+            }
         }
         s.ensure_live()?;
         let mut saved = s.saved.clone();

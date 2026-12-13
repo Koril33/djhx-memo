@@ -39,4 +39,4 @@
 - [ADR-0034：mxm 独立包、补全及自更新](0034-cli-standalone-updates.md)
 - [ADR-0035：mxm 的设备凭据与一次性同步](0035-cli-account-credentials.md)
 - [ADR-0036：原生更新协调与桌面重开](0036-update-coordination.md)
-- [ADR-0037：Linux DEB 取包与安装分别判断](0037-deb-update-capabilities.md)（0.3.6 设计）
+- [ADR-0037：Linux DEB 取包与安装分别判断](0037-deb-update-capabilities.md)（0.3.6 候选实现）

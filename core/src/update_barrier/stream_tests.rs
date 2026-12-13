@@ -110,6 +110,9 @@ impl Stream {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
+                // Windows can inherit nonblocking mode from the listener. The
+                // request may arrive after accept, so use bounded blocking I/O.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(1)))
                     .unwrap();

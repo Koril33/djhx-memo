@@ -65,6 +65,17 @@ impl ActivityGate {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl MemoApp {
+    /// Refuse new operations until exit when another installer may have
+    /// replaced the running client. Do not open databases to checkpoint here.
+    pub fn suspend_for_recovery(&self) {
+        if let Ok(mut gate) = self.inner.activity.state.lock() {
+            gate.0 = true;
+        }
+    }
+}
+
 #[uniffi::export]
 impl MemoApp {
     /// Waits for active transactions/network applications, then checkpoints every space.

@@ -36,6 +36,10 @@ export type UpdateStatus = {
   package_verified?: boolean;
   can_install?: boolean;
   can_download?: boolean;
+  can_export?: boolean;
+  can_reveal_export?: boolean;
+  install_method?: 'checking' | 'system' | 'manual' | 'blocked';
+  install_block_reason?: string | null;
 };
 export const phaseNames: Record<string, [string, string]> = {
   pending_verification: ['安装包待核验', 'Package awaiting verification'],
@@ -74,7 +78,11 @@ export const updateErrors: Record<string, [string, string]> = {
     '此版本涉及不兼容变更，请查看发布说明。',
     'This update requires a compatibility change. Review release notes.',
   ],
-  UPDATE_UNSUPPORTED: ['此安装渠道由系统管理。', 'This installation is managed externally.'],
+  UPDATE_UNSUPPORTED: [
+    '此操作不可用，请检查更新方式。',
+    'This action is unavailable. Check your update options.',
+  ],
+  UPDATE_CANCELED: ['已取消安装，可稍后重试。', 'Installation canceled. You can try again later.'],
   UPDATE_CHANGED: [
     '更新已变化或撤回，请重新检查。',
     'Update changed or was withdrawn. Check again.',
@@ -119,24 +127,52 @@ export const updateErrors: Record<string, [string, string]> = {
 export const updateStatus = writable<UpdateStatus | null>(null);
 export const updateFeedback = writable('');
 export const installingUpdate = writable(false);
-export const savedPackage = writable(false);
-
-export function readyForInstall(s: UpdateStatus | null) {
+function verifiedPackage(s: UpdateStatus | null): s is UpdateStatus {
   return !!(
     s &&
     s.phase === 'ready' &&
     s.candidate &&
-    s.can_install &&
-    s.package_verified &&
-    s.catalog_verified &&
+    s.package_verified === true &&
+    s.catalog_verified === true &&
+    !s.cache_pending &&
+    !s.source_error &&
     !s.operation_pending &&
     !s.source_changing &&
     ['linux-x86_64-deb', 'windows-x86_64-nsis'].includes(s.target)
   );
 }
+export function readyForInstall(s: UpdateStatus | null) {
+  return (
+    verifiedPackage(s) &&
+    s.can_install === true &&
+    (s.target !== 'linux-x86_64-deb' ||
+      (s.install_method === 'system' && s.install_block_reason === null))
+  );
+}
+export function readyForExport(s: UpdateStatus | null) {
+  return verifiedPackage(s) && s.can_export === true && s.install_method !== 'blocked';
+}
+export function pendingDebIdentity(s: UpdateStatus | null) {
+  return (
+    s?.target === 'linux-x86_64-deb' &&
+    s.phase === 'pending_verification' &&
+    s.cache_pending === true &&
+    s.catalog_verified === true &&
+    s.wait_reason === 'package_identity'
+  );
+}
 export function updatePrompt(s: UpdateStatus | null) {
-  if (!s?.candidate || s.deferred === s.candidate.version || !s.catalog_verified) return 'none';
+  if (
+    !s?.candidate ||
+    s.deferred === s.candidate.version ||
+    !s.catalog_verified ||
+    !['linux-x86_64-deb', 'windows-x86_64-nsis'].includes(s.target)
+  )
+    return 'none';
   if (readyForInstall(s)) return 'restart';
+  if (s.target === 'linux-x86_64-deb' && s.install_method === 'manual' && readyForExport(s))
+    return 'view';
+  if (s.install_method === 'blocked' || s.cache_pending || s.source_changing) return 'none';
   if (
     s.phase === 'available' &&
     s.auto_check &&
@@ -206,7 +242,6 @@ export async function watchUpdates() {
 
 export async function action(name: string, fields: Record<string, unknown> = {}) {
   updateFeedback.set('');
-  savedPackage.set(false);
   try {
     const invoke = () => native<string>('update_invoke', { action: name, ...fields });
     const result =
@@ -240,17 +275,6 @@ export async function action(name: string, fields: Record<string, unknown> = {})
       typeof error === 'string' ? error : name === 'source' ? 'UPDATE_SOURCE' : 'UPDATE_STORAGE',
     );
     return false;
-  } finally {
-    await refreshUpdates();
-  }
-}
-export async function exportPackage() {
-  savedPackage.set(false);
-  updateFeedback.set('');
-  try {
-    savedPackage.set(!!(await runUpdateCommand(() => native<boolean>('export_verified_update'))));
-  } catch (error) {
-    updateFeedback.set(typeof error === 'string' ? error : 'UPDATE_STORAGE');
   } finally {
     await refreshUpdates();
   }
