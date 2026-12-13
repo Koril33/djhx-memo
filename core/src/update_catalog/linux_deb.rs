@@ -118,20 +118,38 @@ fn fields(command: &mut std::process::Command) -> Result<String> {
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "UPDATE_UNSUPPORTED")?;
+    // A stalled package utility must not pin the update operation lock.
+    // Non-blocking reads also handle a descendant keeping the pipe open.
+    use rustix::fs::{OFlags, fcntl_setfl};
     let mut bytes = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .ok_or("UPDATE_PACKAGE")?
-        .take(1025)
-        .read_to_end(&mut bytes);
-    if read.is_err() || bytes.len() > 1024 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let read = (|| {
+        let mut pipe = child.stdout.take().ok_or("UPDATE_UNSUPPORTED")?;
+        fcntl_setfl(&pipe, OFlags::NONBLOCK).map_err(|_| "UPDATE_UNSUPPORTED")?;
+        while std::time::Instant::now() < deadline {
+            let mut buf = [0u8; 1025];
+            match pipe.read(&mut buf) {
+                Ok(0) => match child.try_wait().map_err(|_| "UPDATE_UNSUPPORTED")? {
+                    Some(status) if status.success() => return Ok(()),
+                    Some(_) => return Err("UPDATE_PACKAGE"),
+                    None => {}
+                },
+                Ok(n) if bytes.len() + n <= 1024 => {
+                    bytes.extend_from_slice(&buf[..n]);
+                    continue;
+                }
+                Ok(_) => return Err("UPDATE_PACKAGE"),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => return Err("UPDATE_UNSUPPORTED"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        Err("UPDATE_UNSUPPORTED")
+    })();
+    if let Err(code) = read {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("UPDATE_PACKAGE");
-    }
-    if !child.wait().is_ok_and(|status| status.success()) {
-        return Err("UPDATE_PACKAGE");
+        return Err(code);
     }
     String::from_utf8(bytes).map_err(|_| "UPDATE_PACKAGE")
 }
@@ -171,14 +189,20 @@ pub(super) fn check_upgrade(running: &str, candidate: &str) -> Result<()> {
         "-f=${Status}\n${Architecture}\n${Version}\n",
         "djhx-memo",
     ]))
-    .map_err(|_| "UPDATE_INCOMPATIBLE")?;
+    .map_err(|_| "tools")?;
+    if installed == format!("hold ok installed\namd64\n{running}\n") {
+        return Err("held");
+    }
     if installed != format!("install ok installed\namd64\n{running}\n")
-        || !dpkg_command("/usr/bin/dpkg")
-            .args(["--compare-versions", candidate, "gt", running])
-            .status()
-            .is_ok_and(|status| status.success())
+        || fields(dpkg_command("/usr/bin/dpkg").args([
+            "--compare-versions",
+            candidate,
+            "gt",
+            running,
+        ]))
+        .is_err()
     {
-        return Err("UPDATE_INCOMPATIBLE");
+        return Err("version");
     }
     Ok(())
 }

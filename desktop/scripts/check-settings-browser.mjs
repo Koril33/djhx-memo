@@ -28,9 +28,16 @@ const profile={id:'fixture',kind:'account',label:'Synthetic account',server_url:
 const devices=Array.from({length:18},(_,i)=>({id:String(i),name:'Synthetic device '+i,created_at:'2026-11-24T00:00:00Z',last_seen_at:null,expires_at:'2027-01-01T00:00:00Z',revoked_at:null,current:i===0}));
 let deviceReads=0,shareReads=0,installRequests=0,starts=0,importRequests=0,returnReads=0,noteReads=0,installerCalls=0,released=0,lifecycleRejected=false;
 const memo={id:'test-note',title:'Synthetic update return',content:'Synthetic update return',created_at:'2026-11-24T00:00:00Z',updated_at:'2026-11-24T00:00:00Z',save_state:'saved',generation:'1',sync_state:'synced',deleted:innerWidth===829,conflict:null};
+Object.assign(devices.at(-1),{revoked_at:'2026-11-25T00:00:00Z',can_remove:true});
+const jobs=[{task_id:'one',dataset_id:'a',target:{kind:'native',path:'/tmp/backups'},enabled:true}];
+let finishConfirmation,confirmations=0,forgotten=0,removed=0;
+window.confirm=()=>{throw new Error('must await host confirmation');};
 let finishInstall;
+let pendingExport,exportedPage,revealedPage,rechecks=0,failReveal=false;
+const releasedPages=[];
 let finishBackup;
-let status={service_id:'service',revision:1,network:'metered',phase:'idle',target:'linux-x86_64-deb',current_version:'1.0.0',auto_check:true,download_policy:'unmetered',download_source:'memo'};
+let verifications=0,failBackup=false;
+let status={service_id:'service',revision:1,network:'metered',phase:'idle',target:'linux-x86_64-deb',current_version:'1.0.0',auto_check:true,download_policy:'unmetered',download_source:'memo',install_method:'system',install_block_reason:null,manual_download_supported:true};
 let presentation={theme:'system',language:'en',time_zone:'Asia/Shanghai',markdown_lint_enabled:true,split_scroll_sync:true,editor_mode:'source',outline_visible:false,note_list_visible:true};
 let writeFailure=false;
 mockIPC((cmd,args)=>{
@@ -49,8 +56,27 @@ mockIPC((cmd,args)=>{
  if(cmd==='abandon_update_install'){if(args.attemptId==='attempt')released++;return;}
  if(cmd==='write_presentation'){if(writeFailure)throw 'PREFERENCES_STORAGE';presentation=args.display;return;}
  if(cmd==='storage_overview')return {registered:true,locations_revision:'1',categories:[{category:'config',path:'/tmp/'+('long-path-'.repeat(80)),source:'saved',readable:true,writable:true,bytes:17,backup_scope:'excluded'}]};
- if(cmd==='backup_schedule_status')return JSON.stringify({dataset_id:'a',jobs:[]});
- if(cmd==='write_dataset_backup'){starts++;return new Promise(resolve=>{finishBackup=resolve;});}
+ if(cmd==='backup_schedule_status')return JSON.stringify({dataset_id:'a',jobs});
+ if(cmd==='confirm_settings_removal'){
+  confirmations++;
+  return new Promise((resolve,reject)=>{finishConfirmation={action:args.action,resolve,reject};});
+ }
+ if(cmd==='delete_backup_schedule'){removed++;if(args.taskId==='one')jobs.pop();return;}
+ if(cmd==='write_dataset_backup'){
+  if(failBackup)throw 'STORAGE_FORMAT_INVALID';
+  starts++;return new Promise(resolve=>{finishBackup=resolve;});
+ }
+ if(cmd==='check_dataset_backup'){
+  verifications++;
+  if(verifications===3)return JSON.stringify({completeness:'complete',missing_count:'0',
+   profiles:[{profile_id:'only',kind:'local',schema_version:3}],missing_attachments:[],truncated:false});
+  if(verifications===4)throw 'STORAGE_FORMAT_INVALID';
+  if(verifications===5)throw 'STORAGE_CORRUPT_ARCHIVE';
+  const single=verifications===1;
+  return JSON.stringify({completeness:single?'incomplete':'complete',missing_count:single?'1':'0',
+   profiles:Array.from({length:single?1:2},(_,i)=>({profile_id:'space-'+i,kind:'local',schema_version:3})),
+   missing_attachments:single?[{profile_id:'space-0',digest:'fixture',reason:'missing'}]:[],truncated:false});
+ }
  if(cmd==='import_preferences')importRequests++;
  if(cmd==='begin_update_install'){installRequests++;return 'attempt';}
  if(cmd==='runtime_info')return {version:'1.0.0',linux:true,tray_available:true,debug_http:false};
@@ -58,10 +84,21 @@ mockIPC((cmd,args)=>{
  if(cmd==='core_invoke'){
   const r=JSON.parse(args.requestJson);if(r.action==='devices')deviceReads++;if(r.action.includes('share'))shareReads++;
   if(r.action==='get')noteReads++;
+  if(r.action==='forget_device'){forgotten++;if(r.profile_id===profile.id&&r.id==='17')devices.pop();}
   const data=r.action==='get'?memo:r.action==='state'?{profile,profiles:[profile],share_session:profile.kind==='account'?'fixture-session':null,sync:{state:'synced',pending:0,error:null,last_success:'2026-11-24T00:00:00Z'},event_seq:'0',credential_persistent:true,local_import_count:0}:r.action==='devices'?devices:r.action==='list'?[]:r.action==='local_image_usage'?{local_bytes:0}:null;
   return JSON.stringify({ok:true,data});
  }
+ if(cmd==='export_verified_update')return new Promise(resolve=>{pendingExport={pageId:args.pageId,resolve};});
  if(cmd==='update_invoke'){
+  if(args.action==='recheck_install')rechecks++;
+  if(args.action==='release_export'){
+   releasedPages.push(args.pageId);
+   if(exportedPage===args.pageId){exportedPage=undefined;status={...status,revision:status.revision+1,can_reveal_export:false};}
+  }
+  if(args.action==='reveal_export'){
+   if(failReveal){status={...status,revision:status.revision+1,can_reveal_export:false};throw 'UPDATE_CHANGED';}
+   revealedPage=args.pageId;
+  }
   if(args.action==='preferences'){status={...status,revision:status.revision+1,auto_check:args.autoCheck,download_policy:args.downloadPolicy};}
   return JSON.stringify(status);
  }
@@ -109,8 +146,10 @@ try{
  assert(body.dataset.page==='sync'&&deviceReads===0&&shareReads===0,'search loaded shares');
  await search('invalid_search');assert(!dialog.querySelector('[role=option]'),'unexpected search result');
  key(filter,'Escape');await settle();assert(!filter.value&&document.querySelector('.settings-dialog'),'search Escape closed dialog');
+ const beforeSearch=rechecks;
  await search('热点');key(filter,'Enter');await settle();
  assert(document.activeElement.closest('[data-option="metered"]'),'hotspot search target');
+ assert(rechecks===beforeSearch,'search started an installation probe');
  await search(' zIp ');key(filter,'Enter');await settle();assert(document.activeElement.closest('[data-option="zip"]'),'ZIP search target');
  for(const id of ['appearance','accounts','sync','preferences','storage','backup','updates','accounts','appearance']){
   await go(id);
@@ -120,6 +159,46 @@ try{
  }
  assert(deviceReads===1,'device list refetched on navigation');
  assert(importRequests===0,'unexpected preferences import');
+ const exerciseRemoval=async(page,label,action,count)=>{
+  await go(page);
+  const findRemoval=()=>[...body.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  for(const result of ['cancel','failure','unexpected','navigate','accept']){
+   const button=findRemoval(),before=confirmations;
+   assert(button&&!button.disabled,'cannot retry '+label+' '+result);
+   button.click();button.click();await settle();
+   assert(button.disabled&&confirmations===before+1&&finishConfirmation.action===action&&count()===0,'early or duplicate '+action);
+   if(result==='navigate')await go('appearance');
+   if(result==='failure')finishConfirmation.reject('DIALOG_FAILED');
+   else finishConfirmation.resolve(result==='unexpected'?'true':result!=='cancel');
+   await settle();
+   if(result==='navigate')await go(page);
+   assert(count()===(result==='accept'?1:0),'unexpected '+action+' after '+result);
+  }
+  assert(!findRemoval(),'wrong target '+action);
+ };
+ await exerciseRemoval('accounts','Remove record','revoked_device',()=>forgotten);
+ await exerciseRemoval('backup','Remove schedule','backup_schedule',()=>removed);
+ await go('backup');
+ const archive=dialog.querySelector('[data-option=archive]');
+ const verify=[...archive.querySelectorAll('button')].find(button=>button.textContent.trim()==='Verify backup…');
+ const receipt=()=>archive.querySelector('[role=status]')?.textContent.replace(/\\s+/g,' ').trim();
+ verify.click();await settle();
+ assert(receipt()==='Archive incomplete · 1 space · 1 missing or corrupt attachment','single backup counts: '+receipt());
+ verify.click();await settle();
+ assert(receipt()==='Archive complete · 2 spaces · 0 missing or corrupt attachments','plural backup counts: '+receipt());
+ verify.click();await settle();
+ assert(receipt()==='Archive complete · 1 space · 0 missing or corrupt attachments','independent counts: '+receipt());
+ verify.click();await settle();
+ const alertText=archive.querySelector('[role=alert]')?.textContent;
+ assert(!receipt()&&alertText?.includes('file format')&&alertText.includes('STORAGE_FORMAT_INVALID'),'invalid backup replaced prior report');
+ verify.click();await settle();
+ assert(archive.querySelector('[role=alert]')?.textContent.includes('file format'),'corrupt archive has no guidance');
+ failBackup=true;
+ archive.querySelector('button').click();await settle();
+ const createError=archive.querySelector('[role=alert]')?.textContent;
+ assert(createError?.includes('STORAGE_FORMAT_INVALID')&&!createError.includes('file format'),'creation reported unreadable archive');
+ failBackup=false;
+ await go('appearance');
  const themes=dialog.querySelectorAll('[name=theme]');
  themes[2].click();await settle();assert(document.documentElement.dataset.theme==='dark'&&themes[2].checked,'dark preference not applied');
  writeFailure=true; themes[1].click();await settle();
@@ -206,22 +285,81 @@ try{
  devicesTrigger.focus();key(devicesTrigger,'Tab');await settle();
  assert(document.activeElement===filter,'help trigger did not wrap focus');
  key(filter,'Tab',{shiftKey:true});await settle();assert(document.activeElement===devicesTrigger,'reverse wrap');
+ const zh=innerWidth===829||innerWidth===1220;
+ if(!zh){
+  await go('appearance');
+  const language=dialog.querySelector('[data-option=language]');
+  language.value='en';language.dispatchEvent(new Event('change',{bubbles:true}));await settle();
+ }
+ const hasText=(en,cn)=>body.textContent.includes(zh?cn:en);
+ const savedPackage=()=>hasText('Package saved.','已另存安装包。');
  await go('updates');
  const policy=dialog.querySelector('[data-option=policy]');
  policy.value='notify';policy.dispatchEvent(new Event('change',{bubbles:true}));await settle();assert(status.download_policy==='notify','notify policy');
  policy.value='manual';policy.dispatchEvent(new Event('change',{bubbles:true}));await settle();assert(!status.auto_check&&status.download_policy==='notify','manual policy');
  policy.value='auto';policy.dispatchEvent(new Event('change',{bubbles:true}));await settle();assert(status.auto_check&&status.download_policy==='unmetered','auto policy');
+ const snapshot=async(patch)=>{status={...status,...patch,revision:status.revision+1};await emit('memo-update',JSON.stringify(status));await settle();};
+ const updateAction=name=>body.querySelector('[data-action="'+name+'"]');
+ const view=()=>document.querySelector('[data-action=view-update]');
+ const restart=()=>document.querySelector('[data-action=restart-update]');
+ const candidate={version:'1.1.0',size:5000,notes:'Synthetic update',sha256:'a'.repeat(64)};
+ await snapshot({target:'system-managed',install_method:undefined});
+ assert(body.querySelector('[data-channel=system-managed]')&&!body.querySelector('select')&&!hasText('No DEB','此架构')&&!hasText('Download latest DEB','下载最新 DEB'),'managed build offered an updater or misreported architecture');
+ await snapshot({manual_download_supported:false});
+ assert(hasText('No DEB is available','此架构没有可用的 DEB')&&!body.querySelector('select'),'wrong architecture offered an updater');
+ await snapshot({target:'linux-browser-deb',manual_download_supported:true,selected_package_url:'https://example.invalid/download'});
+ assert(hasText('Download latest DEB','下载最新 DEB')&&!updateAction('check-update')&&!body.querySelector('select[data-option=policy]'),'browser-only build offered automation');
+ await snapshot({target:'linux-x86_64-deb',phase:'available',catalog_verified:true,candidate,network:'unknown',wait_reason:'unknown',can_download:true,install_method:'manual',install_block_reason:'held'});
+ assert(body.querySelector('select[data-option=policy]').value==='auto'&&hasText('Manual installation','手动安装')&&!hasText('Manual updates','手动更新')&&hasText('package is on hold','系统已锁定此软件包'),'install capability replaced download policy');
+ assert(hasText('Automatic download paused','已暂停自动下载')&&hasText('Allow metered or unknown','允许计费或费用未知')&&updateAction('download-update'),'missing unknown-cost download control');
+ await snapshot({deferred:candidate.version});
+ assert(!hasText('Automatic download paused','已暂停自动下载'),'network hint overrode a deferred update');
+ await snapshot({deferred:null,phase:'pending_verification',catalog_verified:false,cache_pending:true,can_download:false,wait_reason:null});
+ assert(hasText('Check when online','请联网检查')&&updateAction('check-update')&&!updateAction('recheck-install')&&!updateAction('download-update'),'cache without current catalog offered a local recheck');
+ await snapshot({catalog_verified:true,wait_reason:'package_identity'});
+ assert(body.textContent.includes('dpkg-deb')&&!hasText('Check when online','请联网检查')&&!updateAction('install-update')&&!updateAction('export-update')&&!updateAction('download-update'),'pending package accepted or misdiagnosed');
+ const beforeRecheck=rechecks;updateAction('recheck-install').click();await settle();
+ assert(rechecks===beforeRecheck+1&&!installRequests,'recheck did not use the local command');
+ await snapshot({phase:'ready',cache_pending:false,package_verified:true,can_export:true,can_install:false,wait_reason:null,install_method:'checking',install_block_reason:null});
+ assert(updateAction('export-update')&&!updateAction('install-update')&&!restart()&&!view(),'capability probe blocked export or allowed installation');
+ await snapshot({install_method:'blocked',install_block_reason:'transaction',can_export:false});
+ assert(updateAction('recheck-install')&&!updateAction('export-update')&&!updateAction('check-update')&&!restart()&&!view(),'pending transaction allowed conflicting actions');
+ await snapshot({install_method:'manual',install_block_reason:'tools',can_export:true});
+ assert(view()&&!restart()&&!updateAction('install-update')&&updateAction('export-update')&&updateAction('recheck-install'),'missing manual-install actions');
+ updateAction('export-update').click();await settle();
+ const stale=pendingExport;
+ await go('appearance');
+ assert(stale.pageId&&releasedPages.includes(stale.pageId),'pending picker was not released on navigation');
+ await go('updates');
+ stale.resolve(true);await settle();
+ assert(!savedPackage()&&!updateAction('reveal-export'),'late picker result leaked into a new page');
+ updateAction('export-update').click();await settle();
+ assert(pendingExport.pageId&&pendingExport.pageId!==stale.pageId,'page id was reused');
+ pendingExport.resolve(false);await settle();
+ assert(!savedPackage()&&!updateAction('reveal-export'),'canceled picker reported success');
+ updateAction('export-update').click();await settle();
+ exportedPage=pendingExport.pageId;
+ pendingExport.resolve(true);await settle();
+ assert(savedPackage()&&!updateAction('reveal-export'),'assumed a reveal grant');
+ await snapshot({can_reveal_export:true});
+ updateAction('reveal-export').click();await settle();
+ assert(revealedPage===exportedPage,'reveal targeted a different page');
+ failReveal=true;updateAction('reveal-export').click();await settle();
+ assert(!updateAction('reveal-export')&&hasText('Unable to open the folder','无法打开目录'),'stale export retained its reveal action');
+ assert(body.scrollWidth<=body.clientWidth+1,'manual installation actions overflow');
  dialog.querySelector('.settings-close').click();await settle();
  assert(!document.querySelector('.settings-dialog'),'close failed');
  assert(document.activeElement===settings,'focus not restored '+document.activeElement?.className);
- const snapshot=async(patch)=>{status={...status,...patch,revision:status.revision+1};await emit('memo-update',JSON.stringify(status));await settle();};
- await snapshot({phase:'available',wait_reason:'metered',catalog_verified:true,candidate:{version:'1.1.0',size:5000,notes:'Synthetic update',sha256:'a'.repeat(64)}});
+ assert(releasedPages.includes(revealedPage),'export was not released on settings close');
+ view().click();await settle();
+ assert(document.querySelector('[data-page=updates]')&&!document.querySelector('[data-action=reveal-export]')&&!installRequests,'view did not safely open a fresh update page');
+ document.querySelector('.settings-close').click();await settle();
+ await snapshot({phase:'available',wait_reason:'metered',network:'metered',install_method:'system',install_block_reason:null,can_export:false,can_download:true,package_verified:false,catalog_verified:true,candidate});
  assert(settings.classList.contains('update-badge'),'missing badge');
  settings.click();await settle();
  assert(document.querySelector('[data-page=updates]'),'badge did not route to updates');
  document.querySelector('.settings-close').click();await settle();
- await snapshot({phase:'ready',can_install:true,package_verified:true,operation_pending:true});
- const restart=()=>document.querySelector('[data-action=restart-update]');
+ await snapshot({phase:'ready',can_install:true,can_export:true,can_download:false,package_verified:true,operation_pending:true});
  assert(!restart(),'offered installation before command finished');
  await snapshot({operation_pending:false});
  assert(restart()?.textContent.includes('1.1.0'),'missing verified update');
@@ -349,7 +487,7 @@ try {
       console.log(
         'PASS real settings components: ' +
           size +
-          '; long devices, stable height, repeated info/Escape, preference isolation, focus, accessibility',
+          '; long devices, stable height, repeated info/Escape, preference isolation, focus, accessibility, DEB actions and export lifetime',
       );
     } finally {
       await cleanupProfile(directory);

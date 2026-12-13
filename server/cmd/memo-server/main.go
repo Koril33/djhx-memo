@@ -73,7 +73,7 @@ func run(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if command != "serve" && (*webOrigin != "" || *webDir != "") {
-		return errors.New("Web options are only accepted by serve")
+		return errors.New("web options are only accepted by serve")
 	}
 	ctx := context.Background()
 	attachmentServing := command == "serve" && *attachmentRoot != ""
@@ -111,7 +111,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		defer lock.Close()
+		defer func() {
+			if lock.Close() != nil {
+				log.Print("could not close attachment index lock")
+			}
+		}()
 		if _, err = os.Stat(*database); err != nil {
 			return err
 		}
@@ -122,7 +126,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		defer store.Close()
+		defer func() {
+			if store.Close() != nil {
+				log.Print("could not close attachment index store")
+			}
+		}()
 		adminCtx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
 		indexed, incomplete, err := store.RebuildAttachmentReferences(adminCtx)

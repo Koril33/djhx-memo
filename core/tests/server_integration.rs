@@ -1393,6 +1393,8 @@ impl Drop for LossProxy {
     }
 }
 fn proxy_request(mut stream: TcpStream, upstream: &str, control: &ProxyControl) {
+    // The listener polls for shutdown. Accepted sockets on Windows may inherit its nonblocking mode.
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

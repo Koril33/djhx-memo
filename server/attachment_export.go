@@ -76,7 +76,10 @@ func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	defer func() {
+		reportCleanupError(f.Close())
+		reportCleanupError(os.Remove(f.Name()))
+	}()
 	if err = a.packAttachments(ctx, f, snapshot, textOnly, stamp(s.store.now())); err != nil {
 		return err
 	}
@@ -93,20 +96,20 @@ func (s *Server) exportAttachments(w http.ResponseWriter, r *http.Request, owner
 	return writeExport(w, f)
 }
 
-func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, selection exportSelection) (attachmentExportSnapshot, error) {
-	out := attachmentExportSnapshot{files: map[string][]string{}, meta: map[string]attachmentObject{}}
+func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, selection exportSelection) (out attachmentExportSnapshot, err error) {
+	out = attachmentExportSnapshot{files: map[string][]string{}, meta: map[string]attachmentObject{}}
 	// Keep the bounded export snapshot on a separate WAL reader so Markdown
 	// processing cannot hold the service connection used by sync and auth.
 	reader, err := sql.Open("sqlite", s.store.readDSN)
 	if err != nil {
 		return out, err
 	}
-	defer reader.Close()
+	defer finishRead(reader, &err)
 	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback()
+	defer rollbackIfOpen(tx)
 	if err = validIdentity(ctx, tx, owner, stamp(s.store.now())); err != nil {
 		return out, err
 	}
@@ -114,7 +117,7 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, s
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
+	defer finishRead(rows, &err)
 	textBytes := 0
 	for rows.Next() {
 		if err := ctx.Err(); err != nil {
@@ -157,17 +160,17 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, s
 		for digest := range out.files {
 			digests = append(digests, digest)
 		}
-		wanted, err := json.Marshal(digests)
-		if err != nil {
-			return out, err
+		wanted, marshalErr := json.Marshal(digests)
+		if marshalErr != nil {
+			return out, marshalErr
 		}
-		objects, err := tx.QueryContext(ctx, `SELECT a.digest,a.generation,a.mime,a.size,a.width,a.height
+		objects, queryErr := tx.QueryContext(ctx, `SELECT a.digest,a.generation,a.mime,a.size,a.width,a.height
 			FROM json_each(?) wanted JOIN attachment_objects a ON a.user_id=? AND a.digest=wanted.value
 			WHERE a.invalid=0`, string(wanted), owner.UserID)
-		if err != nil {
-			return out, err
+		if queryErr != nil {
+			return out, queryErr
 		}
-		defer objects.Close()
+		defer finishRead(objects, &err)
 		for objects.Next() {
 			var meta attachmentObject
 			if err := objects.Scan(&meta.Digest, &meta.gen, &meta.MIME, &meta.Size, &meta.Width, &meta.Height); err != nil {
@@ -176,6 +179,9 @@ func (s *Server) attachmentExportSnapshot(ctx context.Context, owner identity, s
 			out.meta[meta.Digest] = meta
 		}
 		if err := objects.Err(); err != nil {
+			return out, err
+		}
+		if err := objects.Close(); err != nil {
 			return out, err
 		}
 	}

@@ -189,12 +189,12 @@ func (s *Server) webListNotes(w http.ResponseWriter, r *http.Request, a identity
 	}{page, next})
 }
 
-func (s *Server) webNotePage(ctx context.Context, a identity, deleted, limit int, query string, boundary webPageKey) ([]webNoteSummary, error) {
+func (s *Server) webNotePage(ctx context.Context, a identity, deleted, limit int, query string, boundary webPageKey) (page []webNoteSummary, err error) {
 	reader, err := sql.Open("sqlite", s.store.readDSN)
 	if err != nil {
 		return nil, err
 	}
-	defer reader.Close()
+	defer finishRead(reader, &err)
 	statement := "SELECT " + noteColumns + " FROM notes WHERE user_id=? AND purged=0 AND (?=-1 OR deleted=?)"
 	args := []any{a.UserID, deleted, deleted}
 	if query == "" {
@@ -209,8 +209,8 @@ func (s *Server) webNotePage(ctx context.Context, a identity, deleted, limit int
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	page := make([]webNoteSummary, 0, limit+1)
+	defer finishRead(rows, &err)
+	page = make([]webNoteSummary, 0, limit+1)
 	query = webFold(query)
 	count, size := 0, 0
 	for rows.Next() {

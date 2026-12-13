@@ -1,5 +1,7 @@
 # ADR-0033：Linux 应用内使用 APT 安装已验证的 DEB
 
+> 本文保留首次引入时的依赖与验收范围。0.3.6 候选实现已调整渠道判断和安装依赖，见 [ADR-0037](0037-deb-update-capabilities.md)。
+
 状态：0.3.2 采用 PolicyKit 和 APT。依据为 [Linux DEB 更新契约](../../spec/linux-deb-updates.md)和[实施计划](../linux-deb-updates-implementation.md)。正式制品的验收与推广分别记入[发行记录](../releases/)。
 
 0.3.1 的 Linux 适配仅打开浏览器下载，当时的签名目录只给 Windows/Android 提供安装目标。[ADR-0016](0016-automatic-updates.md)保留共享更新信任链，[ADR-0022](0022-primary-download-source.md)保留现有传输和浏览器手动入口。Linux 新增独立 DEB 目标，沿用现有发布物、签名目录和安装身份。

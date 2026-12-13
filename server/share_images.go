@@ -46,8 +46,8 @@ func rewriteShareImages(source string, paths map[string]string) (string, map[str
 // Join the *same* authorized note revision, complete index and account's
 // publications. A separate Markdown walk below also verifies an actual image
 // occurrence: conservative orphan-GC evidence alone never grants public access.
-func (s *Server) publishedShareImages(ctx context.Context, token, user, source string) (map[string]attachmentObject, error) {
-	out := map[string]attachmentObject{}
+func (s *Server) publishedShareImages(ctx context.Context, token, user, source string) (out map[string]attachmentObject, err error) {
+	out = map[string]attachmentObject{}
 	if !strings.Contains(source, "![") {
 		return out, nil
 	}
@@ -55,7 +55,7 @@ func (s *Server) publishedShareImages(ctx context.Context, token, user, source s
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer finishRead(rows, &err)
 	for rows.Next() {
 		var m attachmentObject
 		if err = rows.Scan(&m.Digest, &m.gen, &m.MIME, &m.Size); err != nil {
@@ -123,6 +123,11 @@ func (s *Server) publicImage(ctx context.Context, w http.ResponseWriter, r *http
 		fail(429)
 		return
 	}
+	if !s.attachments.beginPublicRead() {
+		fail(503)
+		return
+	}
+	defer s.attachments.endPublicRead()
 	data, err := s.attachments.check(m)
 	if errors.Is(err, errAttachmentUnavailable) {
 		fail(404)
@@ -149,7 +154,8 @@ func (s *Server) publicImage(ctx context.Context, w http.ResponseWriter, r *http
 		return
 	}
 	controller := http.NewResponseController(w)
-	_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	defer controller.SetWriteDeadline(time.Time{})
+	if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err == nil {
+		defer func() { reportCleanupError(controller.SetWriteDeadline(time.Time{})) }()
+	}
 	_, _ = w.Write(data)
 }

@@ -26,13 +26,14 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { native } from './lib/bridge';
+  import { confirmSettingsRemoval, native } from './lib/bridge';
 
   export let language: string;
 
   const MiB = 1024 * 1024;
 
   let editing = false;
+  let mounted = false;
   let selected: Job | null = null;
   let enabled = false;
   let encrypted = false;
@@ -100,19 +101,14 @@
   }
 
   async function remove(job: Job): Promise<void> {
-    if (
-      $working ||
-      !window.confirm(
-        zh
-          ? '停止这个备份计划？现有归档会保留。'
-          : 'Remove this schedule and keep its existing archives?',
-      )
-    )
-      return;
+    if ($working || !$status) return;
+    const snapshot = $status;
     statusRequest++;
     $working = true;
     $failure = '';
     try {
+      if (!(await confirmSettingsRemoval('backup_schedule'))) return;
+      if (!mounted || $status !== snapshot || !snapshot.jobs.includes(job)) return;
       await native('delete_backup_schedule', { taskId: job.task_id });
       editing = false;
       await refresh();
@@ -143,11 +139,15 @@
   }
 
   onMount(() => {
+    mounted = true;
     if (!$working) void refresh();
     const timer = setInterval(() => {
       if (!$working && !editing) void refresh();
     }, 5_000);
-    return () => clearInterval(timer);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
   });
 </script>
 

@@ -68,9 +68,23 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 | PROFILE_CHANGED | 操作关联的空间已切换 | 禁止把原任务应用到当前空间 |
 | LOCAL_GENERATION_CONFLICT | UI 使用的本地代次已过期 | 保留缓冲并重读，禁止旧内容覆盖新代次 |
 | EXPORT_FAILED | 导出未全部完成 | 不显示全部成功，允许重新导出 |
-| UPDATE_BUSY | 原生安装屏障正等待/交接 | 暂停普通 UI 操作，取消安装后恢复；不是账号/同步协议错误 |
+| UPDATE_BUSY | 原生安装屏障正等待/交接 | 暂停冲突操作，确认可安全写入后恢复。与账号和同步协议错误区分 |
 
-发行更新的 `UPDATE_NETWORK / UPDATE_SIGNATURE / UPDATE_PACKAGE / UPDATE_CATALOG / UPDATE_EXPIRED / UPDATE_REPLAY / UPDATE_INCOMPATIBLE / UPDATE_UNSUPPORTED / UPDATE_CHANGED / UPDATE_STORAGE / UPDATE_SAVE / UPDATE_INSTALL / UPDATE_CANCELED / UPDATE_NOT_CONFIGURED / UPDATE_UNAVAILABLE` 只属于更新模块，使用固定本地化提示，不显示网络响应正文或安装器原始错误。失败不禁止本机记笔记；安装前校验失败不能切换到不验签的路径。
+发行更新的 `UPDATE_NETWORK / UPDATE_SIGNATURE / UPDATE_PACKAGE / UPDATE_CATALOG / UPDATE_EXPIRED / UPDATE_REPLAY / UPDATE_INCOMPATIBLE / UPDATE_UNSUPPORTED / UPDATE_CHANGED / UPDATE_STORAGE / UPDATE_SAVE / UPDATE_INSTALL / UPDATE_CANCELED / UPDATE_NOT_CONFIGURED / UPDATE_UNAVAILABLE` 只属于更新模块，使用固定本地化提示，不显示网络响应正文或安装器原始错误。常规检查、取包或系统能力不足不阻止记笔记。安装前校验失败不能切换到不验签的路径。系统安装已交接、并发替换或状态不明时优先按[安装恢复规则](linux-deb-updates.md#4-失败与回退)决定能否写入。
+
+### Linux 安装结果
+
+0.3.6 候选实现区分授权取消与授权失败，沿用既有安装错误。错误描述本次动作结果，[安装限制原因](core-api.md#linux-更新快照)描述当前可用操作。二者不能覆盖安全状态损坏的 `UPDATE_STORAGE`。以下提示均不得包含底层命令输出。
+
+| 结果 | 显示与恢复 |
+|---|---|
+| `UPDATE_CANCELED` | 授权阶段 [pkexec](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html) 返回 126 表示用户关闭认证框。可主动重试，不改变下载策略或永久禁用授权 |
+| `UPDATE_LINUX_AUTH` | 授权阶段 127 表示未获授权或发生错误，不能仅凭此断定缺少认证代理。提示核对桌面授权条件、重新检测或另存，不自动重试 |
+| `UPDATE_LINUX_BUSY` | 系统正在安装，等待结束后重新确认状态，不删除系统锁 |
+| `UPDATE_LINUX_APT` | 计划、依赖、审计或系统安装失败。核实旧版完整后才可重试。目标已配置但有后置错误时提示检查并手动重开 |
+| `UPDATE_LINUX_STATE` | 交接或系统状态无法确认。优先核对事务与包管理器，不能据此解锁或重新提交 |
+
+上述 126、127 仅用于确定来自认证阶段的结果。助手已经接手时须结合协议及真实事务状态判定，不能把子进程错误误判成用户取消。
 
 ## 设备记录移除
 

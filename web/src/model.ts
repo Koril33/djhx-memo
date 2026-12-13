@@ -10,6 +10,7 @@ export interface Draft {
   sessionTag?: string;
   savedAt?: number;
   storageKey?: string;
+  writeId?: string;
 }
 
 interface StoredDraft {
@@ -24,6 +25,7 @@ interface StoredDraft {
   frozenContent?: string;
   savedAt: number;
   bytes: number;
+  writeId?: string;
 }
 
 const storeName = 'drafts';
@@ -90,15 +92,30 @@ function decodeKey(storageKey: string): { tabId: string; session: string } {
   return { tabId: storageKey, session: '' };
 }
 
-async function currentKey(): Promise<{ tabId: string; session: string }> {
-  return { tabId: tab(), session: await fingerprint(boundSessionTag()) };
+// The queue can outlive the initiating account. Pin every key to the caller.
+async function draftKey(tag?: string): Promise<{ tabId: string; session: string }> {
+  if (!tag) throw new Error('Missing draft session');
+  return { tabId: tab(), session: await fingerprint(tag) };
 }
 
 function entry(accountId: string, draft: Draft, tabId: string, session: string): StoredDraft {
   const { sessionTag: _sessionTag, storageKey: _storageKey, ...fields } = draft;
   const bytes =
     encoder.encode(fields.content).length + encoder.encode(fields.frozenContent ?? '').length;
-  return { ...fields, accountId, tabId, session, bytes, savedAt: Date.now() };
+  return { ...fields, accountId, tabId, session, bytes, savedAt: Date.now(), writeId: crypto.randomUUID() };
+}
+
+function matchesSnapshot(row: StoredDraft, expected: Draft): boolean {
+  // Older records predate write IDs. Equal wall-clock timestamps alone do
+  // not distinguish two edits made by the same tab within one millisecond.
+  if (row.writeId !== undefined || expected.writeId !== undefined)
+    return row.writeId === expected.writeId;
+  return row.baseRev === expected.baseRev &&
+    row.epoch === expected.epoch &&
+    row.savedAt === expected.savedAt &&
+    row.content === expected.content &&
+    row.opId === expected.opId &&
+    row.frozenContent === expected.frozenContent;
 }
 
 async function editRecords<T>(
@@ -140,13 +157,27 @@ async function project(records: StoredDraft[]): Promise<Draft[]> {
 }
 
 export const drafts = {
-  write(accountId: string, draft: Draft): Promise<void> {
+  // Count only the final set. A conflict moves the current tab's entry without
+  // consuming another slot, and a failed write must leave its source intact.
+  update(
+    accountId: string,
+    draft: Draft & { sessionTag: string },
+    { fromId, clear }: { fromId?: string; clear: boolean },
+  ): Promise<void> {
     return queue(async () => {
-      const key = await currentKey();
-      const record = entry(accountId, draft, key.tabId, key.session);
+      const key = await draftKey(draft.sessionTag);
+      const record = clear ? null : entry(accountId, draft, key.tabId, key.session);
       await editRecords(accountId, (records, store) => {
+        if (fromId) store.delete([accountId, fromId, key.tabId, key.session]);
+        if (!record) {
+          store.delete([accountId, draft.id, key.tabId, key.session]);
+          return;
+        }
         const others = records.filter(
-          (row) => row.id !== draft.id || row.tabId !== key.tabId || row.session !== key.session,
+          (row) =>
+            (row.id !== draft.id && row.id !== fromId) ||
+            row.tabId !== key.tabId ||
+            row.session !== key.session,
         );
         if (
           others.length >= maxDrafts ||
@@ -159,33 +190,22 @@ export const drafts = {
     });
   },
 
-  remove(accountId: string, noteId: string, storageKey?: string): Promise<void> {
+  // The original tab can still edit this key after another tab opens its
+  // recovery list. Compare and delete under the same IndexedDB write lock.
+  remove(accountId: string, noteId: string, sessionTag: string, expected?: Draft): Promise<boolean> {
     return queue(async () => {
-      const key = storageKey ? decodeKey(storageKey) : await currentKey();
-      await editRecords(accountId, (_records, store) => {
+      if (expected && (!expected.storageKey || expected.id !== noteId)) return false;
+      const key = expected?.storageKey ? decodeKey(expected.storageKey) : await draftKey(sessionTag);
+      return editRecords(accountId, (records, store) => {
+        if (expected) {
+          const row = records.find(
+            (item) => item.id === noteId && item.tabId === key.tabId && item.session === key.session,
+          );
+          if (!row) return true;
+          if (!matchesSnapshot(row, expected)) return false;
+        }
         store.delete([accountId, noteId, key.tabId, key.session]);
-      });
-    });
-  },
-
-  discard(accountId: string, draft: Draft): Promise<void> {
-    if (!draft.storageKey) return Promise.resolve();
-    return this.remove(accountId, draft.id, draft.storageKey);
-  },
-
-  replace(accountId: string, fromNoteId: string, draft: Draft): Promise<void> {
-    return queue(async () => {
-      const key = await currentKey();
-      const record = entry(accountId, draft, key.tabId, key.session);
-      await editRecords(accountId, (records, store) => {
-        // The superseded and the migrated drafts move in one transaction so a
-        // page close between them cannot drop the continued text.
-        store.delete([accountId, fromNoteId, key.tabId, key.session]);
-        const others = records.filter(
-          (row) => row.id !== draft.id || row.tabId !== key.tabId || row.session !== key.session,
-        );
-        if (others.length >= maxDrafts) throw new Error('Account draft storage limit reached');
-        store.put(record);
+        return true;
       });
     });
   },

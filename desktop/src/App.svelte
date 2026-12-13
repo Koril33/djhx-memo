@@ -29,7 +29,15 @@
     readyForInstall,
   } from './lib/update-state';
   import { installAfterSave, runUpdateCommand, updateCommandPending } from './lib/update-commands';
-  import { call, native, errorText, coreErrorText, decodeCore, InvokeError } from './lib/bridge';
+  import {
+    call,
+    native,
+    confirmSettingsRemoval,
+    errorText,
+    coreErrorText,
+    decodeCore,
+    InvokeError,
+  } from './lib/bridge';
   import type { ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
   import { EditorSession } from './lib/editor-session';
@@ -1986,8 +1994,7 @@
       revoking ||
       !device.can_remove ||
       !device.revoked_at ||
-      !state ||
-      !window.confirm(t('forgetDeviceConfirm'))
+      state?.profile.kind !== 'account'
     )
       return;
     const profile = state.profile.id;
@@ -1995,7 +2002,20 @@
     const current = () => epoch === deviceActionEpoch && state?.profile.id === profile;
     forgetting = device.id;
     forgetError = null;
+    const navigation = settingsNavigation;
     try {
+      if (!(await confirmSettingsRemoval('revoked_device'))) return;
+      if (
+        !current() ||
+        !settings ||
+        settingsTab !== 'accounts' ||
+        settingsNavigation !== navigation ||
+        !devices.some(
+          (row) =>
+            row.id === device.id && row.revoked_at === device.revoked_at && row.can_remove === true,
+        )
+      )
+        return;
       await call({ action: 'forget_device', profile_id: profile, id: device.id });
       if (!current()) return;
       devicesSession++; // A pre-delete list response must not resurrect the row.
@@ -3185,7 +3205,7 @@
           </div>
         </div>
       </div>{/if}
-    {#if prompt === 'restart' || $installingUpdate || (failedRestart && $updateFeedback)}
+    {#if prompt === 'restart' || prompt === 'view' || $installingUpdate || (failedRestart && $updateFeedback)}
       <div class="restart-bar" use:updateFocus>
         {#if $installingUpdate}
           <span role="status"
@@ -3197,12 +3217,14 @@
               >{updateErrors[$updateFeedback]?.[zh ? 0 : 1] ??
                 (zh ? '更新未完成。' : 'Update incomplete.')}</span
             >
-            <button
-              on:click={() => {
-                failedRestart = false;
-                void openSettings('updates');
-              }}>{t('updatesTab')}</button
-            >
+            {#if prompt !== 'view'}
+              <button
+                on:click={() => {
+                  failedRestart = false;
+                  void openSettings('updates');
+                }}>{t('updatesTab')}</button
+              >
+            {/if}
           {/if}
           {#if prompt === 'restart'}
             {#if $updateStatus?.target === 'linux-x86_64-deb'}
@@ -3215,6 +3237,7 @@
             <button
               class="primary-button"
               data-action="restart-update"
+              use:updateFocus
               disabled={busy ||
                 booting ||
                 $updateCommandPending ||
@@ -3227,6 +3250,25 @@
             >
               <Icon name="rotate-ccw" size={16} />{updateTitle} · v{$updateStatus?.candidate
                 ?.version}
+            </button>
+          {:else if prompt === 'view'}
+            {#if !failedRestart || !$updateFeedback}
+              <span
+                >{zh
+                  ? '更新已下载并核验，需手动安装。'
+                  : 'Update verified. Manual installation required.'}</span
+              >
+            {/if}
+            <button
+              class="primary-button"
+              use:updateFocus
+              data-action="view-update"
+              on:click={() => {
+                failedRestart = false;
+                void openSettings('updates');
+              }}
+            >
+              {zh ? '查看更新' : 'View update'} · v{$updateStatus?.candidate?.version}
             </button>
           {/if}
         {/if}
@@ -3922,7 +3964,13 @@
               <div class="settings-separator"></div>
             </section>
           {:else if settingsTab === 'updates'}
-            <Updates {language} timeZone={preferences.timeZone} install={installUpdate} />
+            <Updates
+              {language}
+              linux={!!runtime?.linux}
+              {fromSettingsSearch}
+              timeZone={preferences.timeZone}
+              install={installUpdate}
+            />
             <section data-option="tray" tabindex="-1">
               <h3>{zh ? '系统托盘' : 'System tray'}</h3>
               <dl class="status-details">

@@ -9,8 +9,9 @@ use std::sync::{
 };
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
-#[cfg(not(target_os = "linux"))]
 use uuid::Uuid;
+#[cfg(target_os = "linux")]
+mod export;
 pub(crate) mod handoff;
 mod network;
 
@@ -22,12 +23,11 @@ pub(crate) fn target(id: &str) -> &'static str {
         return "windows-x86_64-nsis";
     }
     #[cfg(target_os = "linux")]
-    if linux::supported(id) {
-        return "linux-x86_64-deb";
+    {
+        linux::target(id)
     }
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        "linux-browser-deb"
-    } else {
+    #[cfg(not(target_os = "linux"))]
+    {
         "system-managed"
     }
 }
@@ -39,6 +39,10 @@ pub(crate) struct Updates {
     intent: Mutex<Option<handoff::Intent>>,
     navigation: Mutex<Option<(String, String)>>,
     revision: Mutex<u64>,
+    #[cfg(target_os = "linux")]
+    probing: AtomicBool,
+    #[cfg(target_os = "linux")]
+    export: Mutex<export::Export>,
 }
 
 const UPDATE_OPERATION: usize = 1;
@@ -129,6 +133,10 @@ impl Updates {
             intent: Mutex::default(),
             navigation: Mutex::new(navigation),
             revision: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            probing: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            export: Mutex::default(),
         }
     }
     fn status(&self, reply: Option<&str>) -> Value {
@@ -142,6 +150,22 @@ impl Updates {
         v["service_id"] = v["instance_id"].clone();
         v["operation_pending"] =
             (self.operation.is_busy() || self.installing.load(Ordering::Acquire)).into();
+        if v["operation_pending"] == true {
+            v["can_install"] = false.into();
+            v["can_export"] = false.into();
+            v["can_download"] = false.into();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let valid = self
+                .export
+                .lock()
+                .is_ok_and(|mut grant| grant.available(v["export_stamp"].as_str()));
+            v["can_reveal_export"] = (valid && v["can_export"] == true).into();
+            if let Some(fields) = v.as_object_mut() {
+                fields.remove("export_stamp");
+            }
+        }
         if let Some(reply) = reply {
             if reply.starts_with("UPDATE_") {
                 v["error"] = reply.into();
@@ -161,6 +185,20 @@ impl Updates {
     }
     pub fn snapshot(&self) -> String {
         self.status(None).to_string()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn probe_installer(&self) {
+        if self.probing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if let Some(key) = self.service.begin_linux_probe() {
+            let result = linux::installation_limit();
+            if !self.installing.load(Ordering::Acquire) {
+                self.service.finish_linux_probe(&key, result);
+            }
+        }
+        self.probing.store(false, Ordering::Release);
     }
 
     /// One process scheduler, independent of settings and webview lifetime.
@@ -183,7 +221,7 @@ impl Updates {
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                updates.expire_intent();
+                updates.expire_intent(&app);
                 let now = network::elapsed_ms();
                 if worker.as_ref().is_some_and(|w| w.is_finished()) {
                     let _ = worker.take().unwrap().join();
@@ -214,6 +252,16 @@ impl Updates {
                         .observe_environment(true, network.into(), now);
                 }
                 let snapshot = updates.status(None);
+                #[cfg(target_os = "linux")]
+                if supported
+                    && !updates.installing.load(Ordering::Acquire)
+                    && snapshot["target"] == "linux-x86_64-deb"
+                    && snapshot["install_method"] == "checking"
+                    && !updates.probing.load(Ordering::Acquire)
+                {
+                    let next = updates.clone();
+                    std::thread::spawn(move || next.probe_installer());
+                }
                 // A previous probe can complete in the same tick as a catalog
                 // read. Require a sample begun *after* a transfer becomes eligible.
                 let wants_download = snapshot["automatic_action"] == "download"
@@ -280,47 +328,77 @@ impl Updates {
 pub(crate) async fn export_verified_update(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<Updates>>,
+    page_id: Option<Uuid>,
 ) -> Result<bool, String> {
     if window.label() != "main" {
         return Err("UPDATE_UNSUPPORTED".into());
     }
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        if state.installing.load(Ordering::Acquire) {
-            return Err("UPDATE_BUSY".into());
+    if state.installing.load(Ordering::Acquire) {
+        return Err("UPDATE_BUSY".into());
+    }
+    let lease = state.operation.enter().ok_or("UPDATE_BUSY")?;
+    #[cfg(target_os = "linux")]
+    let (page, stamp, filename, extension) = {
+        let page = page_id.ok_or("UPDATE_UNSUPPORTED")?;
+        let snapshot: Value =
+            serde_json::from_str(&state.service.snapshot()).map_err(|_| "UPDATE_STORAGE")?;
+        if snapshot["can_export"] != true {
+            return Err("UPDATE_UNAVAILABLE".into());
         }
-        let _guard = state.operation.enter().ok_or("UPDATE_BUSY")?;
-        let (filename, extension) = if cfg!(target_os = "linux") {
-            let snapshot: Value =
-                serde_json::from_str(&state.service.snapshot()).map_err(|_| "UPDATE_STORAGE")?;
-            let version = snapshot["candidate"]["version"]
-                .as_str()
-                .ok_or("UPDATE_UNAVAILABLE")?;
-            (format!("djhx-memo-{version}-linux-amd64.deb"), "deb")
-        } else {
-            ("djhx-memo-update.exe".to_owned(), "exe")
-        };
+        let version = snapshot["candidate"]["version"]
+            .as_str()
+            .ok_or("UPDATE_UNAVAILABLE")?;
+        let stamp = snapshot["export_stamp"]
+            .as_str()
+            .ok_or("UPDATE_UNAVAILABLE")?
+            .to_owned();
+        state.select_export(page, &stamp)?;
+        (
+            page,
+            stamp,
+            format!("djhx-memo-{version}-linux-amd64.deb"),
+            "deb",
+        )
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (filename, extension) = {
+        let _ = page_id;
+        ("djhx-memo-update.exe".to_owned(), "exe")
+    };
+    let worker = state.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = super::choose_export_path(window.app_handle(), &filename, extension)
             .map_err(|_| "UPDATE_STORAGE".to_string())?
         else {
             return Ok(false);
         };
-        let outcome = state.service.save_verified_package(
-            path.into_os_string()
-                .into_string()
-                .map_err(|_| "UPDATE_STORAGE".to_string())?,
-        );
-        if outcome == "OK" {
-            Ok(true)
-        } else {
-            Err(outcome)
+        #[cfg(target_os = "linux")]
+        {
+            worker.save_deb(page, &stamp, &path)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let outcome = worker.service.save_verified_package(
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| "UPDATE_STORAGE".to_string())?,
+            );
+            if outcome == "OK" {
+                Ok(true)
+            } else {
+                Err(outcome)
+            }
         }
     })
     .await
-    .map_err(|_| "UPDATE_STORAGE".to_string())?
+    .map_err(|_| "UPDATE_STORAGE".to_string())?;
+    drop(lease);
+    result
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Explicit Tauri IPC arguments, never a caller-supplied path.
 pub(crate) async fn update_invoke(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<Updates>>,
@@ -329,14 +407,27 @@ pub(crate) async fn update_invoke(
     download_policy: Option<String>,
     download_source: Option<String>,
     custom_base_url: Option<String>,
+    page_id: Option<Uuid>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("UPDATE_UNSUPPORTED".into());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = page_id;
+    #[cfg(target_os = "linux")]
+    if action == "release_export" {
+        state.release_export(Some(page_id.ok_or("UPDATE_UNSUPPORTED")?));
+        return Ok(state.snapshot());
     }
     if state.installing.load(Ordering::Acquire) && action != "snapshot" {
         return Err("UPDATE_BUSY".into());
     }
     let state = state.inner().clone();
+    #[cfg(target_os = "linux")]
+    if action == "reveal_export" {
+        state.reveal_export(window.app_handle(), page_id.ok_or("UPDATE_UNSUPPORTED")?)?;
+        return Ok(state.snapshot());
+    }
     if action == "download_page" || action == "release_page" {
         let url = if action == "download_page" {
             state.service.manual_download_url()
@@ -358,6 +449,16 @@ pub(crate) async fn update_invoke(
             state.service.cancel();
             return state.snapshot();
         }
+        #[cfg(target_os = "linux")]
+        if action == "recheck_install" && state.status(None)["target"] == "linux-x86_64-deb" {
+            if state.installing.load(Ordering::Acquire) {
+                return state.status(Some("UPDATE_BUSY")).to_string();
+            }
+            state.probe_installer();
+            if state.status(None)["wait_reason"] != "package_identity" {
+                return state.snapshot();
+            }
+        }
         let access = match action.as_str() {
             "source" | "preferences" | "check" => state.operation.use_roots(),
             _ => state.operation.enter(),
@@ -367,6 +468,8 @@ pub(crate) async fn update_invoke(
         };
         let service = &state.service;
         let result = match action.as_str() {
+            #[cfg(target_os = "linux")]
+            "recheck_install" => service.recheck_deb(),
             "clear_cache" => service.clear_package_cache(),
             "source" => {
                 if let Some(base) = custom_base_url {

@@ -360,3 +360,31 @@ test('uploads a private image and exposes it only through its active public shar
     await visitor.close();
   }
 });
+
+test('separates the UTF-8 note limit from Unicode search and pagination limits', async ({
+  context,
+}) => {
+  const session = await authenticate(context);
+  const id = randomUUID();
+  const query = '界🙂'.repeat(64);
+  const limit = 1024 * 1024;
+  const content = query + '\n' + 'x'.repeat(limit - Buffer.byteLength(query) - 1);
+  const [accepted] = await send(context.request, session, [operation(id, '0', content)]);
+  expect(accepted.status).toBe('accepted');
+  const [rejected] = await send(context.request, session, [
+    operation(id, accepted.rev!, content + 'a'),
+  ]);
+  expect(rejected).toMatchObject({ status: 'error', error: { code: 'NOTE_TOO_LARGE' } });
+  expect((await readNote(context.request, session, id)).content === content).toBe(true);
+
+  const search = (term: string, count: number) => context.request.get('/web-api/notes', {
+    headers: sessionHeaders(session),
+    params: { query: term, limit: count },
+  });
+  const matching = await search(query, 100);
+  status(matching, 200);
+  expect((await matching.json()).notes.some((note: { id: string }) => note.id === id)).toBe(true);
+  status(await search(query + '字', 1), 400);
+  status(await search('', 0), 400);
+  status(await search('', 101), 400);
+});

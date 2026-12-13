@@ -34,6 +34,7 @@ use schedule::{Action, Schedule};
 pub const MAX_CATALOG_BYTES: u64 = 1_048_576;
 const MAX_PACKAGE: u64 = 512 * 1_048_576;
 const TRUST: &str = include_str!("../../config/update-trust.json");
+mod deb_cache;
 pub(crate) mod linux_deb;
 use linux_deb::LINUX_DEB;
 #[cfg(test)]
@@ -270,6 +271,10 @@ struct Runtime {
     catalog_verified: bool,
     catalog_expires_at: i64,
     linux_release_version: Option<String>,
+    deb_block: Option<&'static str>,
+    source_generation: u64,
+    deb_checked: Option<String>,
+    deb_probe: Option<uuid::Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -388,6 +393,8 @@ impl UpdateService {
             _ => None,
         };
         if let Some(source) = selected {
+            self.discard_changed_pending(&mut state, source, &prefs.custom_base_url)
+                .map_err(|_| crate::CoreError::Storage)?;
             state.set_transport(source, prefs.custom_base_url);
             state.source_error = None;
         } else {
@@ -483,7 +490,7 @@ impl UpdateService {
     pub fn cancel(&self) {
         if let Ok(mut state) = self.state.lock()
             && state.schedule.task == Some(Action::Download)
-            && state.phase != "ready"
+            && !matches!(state.phase, "ready" | "pending_verification")
         {
             state.block_download("canceled");
             self.canceled.store(true, Ordering::Release);
@@ -621,10 +628,14 @@ impl UpdateService {
                 return Err("UPDATE_BUSY");
             }
             self.remove_owned_package(true)?;
+            self.remove_pending()?;
             clean_staging(&self.root)?;
             state.block_download("canceled");
             state.cached = false;
-            if state.phase == "ready" {
+            state.source_generation = state.source_generation.wrapping_add(1);
+            if state.phase == "pending_verification" && state.candidate.is_none() {
+                state.phase = "idle";
+            } else if matches!(state.phase, "ready" | "pending_verification") {
                 state.phase = "available";
             }
             state.downloaded = 0;
@@ -683,6 +694,7 @@ pub fn validate_published_asset(
 impl Runtime {
     fn set_transport(&mut self, source: DownloadSource, base: Option<String>) {
         if self.source != source || self.custom_base_url != base {
+            self.source_generation = self.source_generation.wrapping_add(1);
             // Built-in origins can be re-derived independently from the signed
             // release. A custom origin needs its still-confirmed base URL.
             if self.downloaded_from == Some(DownloadSource::Custom) && self.custom_base_url != base
@@ -765,6 +777,10 @@ impl UpdateService {
             };
             if saved.is_err() {
                 s.source_error = Some("UPDATE_SOURCE");
+                return Err("failed");
+            }
+            if let Err(code) = self.discard_changed_pending(&mut s, source, &base) {
+                s.fail(code);
                 return Err("failed");
             }
             s.set_transport(source, base);
@@ -895,10 +911,14 @@ impl UpdateService {
             (source, None, error)
         };
         let saved = loaded.unwrap_or_default();
+        let pair = |files: [&str; 2]| {
+            files
+                .into_iter()
+                .all(|name| file_exists(&root.join(name)).unwrap_or(false))
+        };
         let cached = error.is_none()
-            && ["package.bin", "package-receipt.json"]
-                .iter()
-                .any(|name| file_exists(&root.join(name)).unwrap_or(true));
+            && (pair(["package.bin", "package-receipt.json"])
+                || (target == LINUX_DEB && pair(["package-pending.bin", "package-pending.json"])));
         let phase = if error.is_some() {
             "failed"
         } else if cached {
@@ -932,6 +952,10 @@ impl UpdateService {
                 catalog_verified: false,
                 catalog_expires_at: 0,
                 linux_release_version: None,
+                deb_block: Some("checking"),
+                source_generation: 0,
+                deb_checked: None,
+                deb_probe: None,
             }),
             operation: Mutex::new(()),
             canceled: AtomicBool::new(false),
@@ -1153,7 +1177,8 @@ impl UpdateService {
         };
         s.error = None;
         drop(s);
-        if unavailable && self.target == LINUX_DEB {
+        if self.target == LINUX_DEB && self.candidate().is_err() {
+            self.remove_pending()?;
             self.remove_owned_package(false)?;
             self.state.lock().map_err(|_| "UPDATE_STORAGE")?.cached = false;
         }
@@ -1166,6 +1191,9 @@ impl UpdateService {
         };
         let path = self.root.join("package-receipt.json");
         let previous: Option<PackageReceipt> = read_json(&path).ok();
+        if self.target == LINUX_DEB && self.restore_pending(&release, previous.as_ref())? {
+            return Ok(());
+        }
         let present = file_exists(&self.package_path()).map_err(|_| "UPDATE_STORAGE")?
             || file_exists(&path).map_err(|_| "UPDATE_STORAGE")?;
         if !present
@@ -1176,7 +1204,7 @@ impl UpdateService {
             })
         {
             let mut state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
-            state.cached = present;
+            state.cached = self.cache_pair_present()?;
             state.phase = "available";
             state.downloaded_from = None;
             state.observed_package_url = None;
@@ -1188,15 +1216,26 @@ impl UpdateService {
         if state.schedule.task == Some(Action::Check) {
             self.check_cancellation()?;
         }
-        state.cached = true;
+        state.cached = self.cache_pair_present()?;
         match result {
             Ok(receipt) => {
+                state.error = None;
                 state.phase = "ready";
                 state.downloaded = release.size;
                 state.downloaded_from = Some(receipt.source);
                 state.observed_package_url = receipt.redirect_url.or(Some(receipt.selected_url));
             }
             Err("UPDATE_STORAGE") => return Err("UPDATE_STORAGE"),
+            Err("UPDATE_UNSUPPORTED") if self.target == LINUX_DEB => {
+                state.phase = "pending_verification";
+                if let Some(receipt) = previous {
+                    state.downloaded_from = Some(receipt.source);
+                    state.observed_package_url =
+                        receipt.redirect_url.or(Some(receipt.selected_url));
+                }
+                state.downloaded = release.size;
+                state.error = None;
+            }
             Err(code) => {
                 state.phase = "available";
                 state.downloaded_from = None;
@@ -1248,7 +1287,7 @@ impl UpdateService {
             )?;
             file.sync_all().map_err(|_| "UPDATE_STORAGE")?;
             drop(file);
-            self.verify_platform_asset(&partial, &release)?;
+            let verified = self.verify_platform_asset(&partial, &release);
             let mut observed = response.url().clone();
             // Download redirects may carry signed query parameters.
             observed.set_query(None);
@@ -1263,7 +1302,13 @@ impl UpdateService {
                 selected_url: url,
                 redirect_url: redirected,
             };
-            self.commit_package(&partial, &release, receipt)
+            match verified {
+                Err("UPDATE_UNSUPPORTED") if self.target == LINUX_DEB => {
+                    self.commit_received(&partial, &release, receipt, true)
+                }
+                Err(code) => Err(code),
+                Ok(()) => self.commit_package(&partial, &release, receipt),
+            }
         })();
         let _ = fs::remove_file(partial);
         result
@@ -1274,6 +1319,16 @@ impl UpdateService {
         partial: &Path,
         release: &Release,
         receipt: PackageReceipt,
+    ) -> Result<()> {
+        self.commit_received(partial, release, receipt, false)
+    }
+
+    fn commit_received(
+        &self,
+        partial: &Path,
+        release: &Release,
+        receipt: PackageReceipt,
+        pending: bool,
     ) -> Result<()> {
         // Order both file replacements and the visible receipt against the
         // same cancellation point. Validation and all network waits precede it.
@@ -1294,26 +1349,55 @@ impl UpdateService {
         {
             return Err("UPDATE_CANCELED");
         }
+        self.publish_received(&mut state, partial, release, receipt, pending)
+    }
+
+    fn publish_received(
+        &self,
+        state: &mut Runtime,
+        partial: &Path,
+        release: &Release,
+        receipt: PackageReceipt,
+        pending: bool,
+    ) -> Result<()> {
         crate::storage_paths::check_private_directory(&self.root).map_err(|_| "UPDATE_STORAGE")?;
-        file_exists(&self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
-        let path = self.root.join("package-receipt.json");
+        let (package, path) = if pending {
+            self.pending_paths()
+        } else {
+            (self.package_path(), self.root.join("package-receipt.json"))
+        };
+        file_exists(&package).map_err(|_| "UPDATE_STORAGE")?;
         if file_exists(&path).map_err(|_| "UPDATE_STORAGE")? {
             let old: PackageReceipt = read_json(&path).map_err(|_| "UPDATE_PACKAGE")?;
             if old.application_id != self.application_id || old.target != self.target {
                 return Err("UPDATE_PACKAGE");
             }
         }
-        fs::rename(partial, self.package_path()).map_err(|_| "UPDATE_STORAGE")?;
+        fs::rename(partial, package).map_err(|_| "UPDATE_STORAGE")?;
         state.cached = true;
         write_json(&path, &receipt).map_err(|_| "UPDATE_STORAGE")?;
         state.ensure_live()?;
-        state.phase = "ready";
+        state.error = None;
+        state.phase = if pending {
+            "pending_verification"
+        } else {
+            "ready"
+        };
         state.downloaded = release.size;
         state.downloaded_from = Some(receipt.source);
         state.observed_package_url = receipt.redirect_url.or(Some(receipt.selected_url));
         Ok(())
     }
     fn export_package(&self, target: &Path) -> Result<()> {
+        self.export_selected(target, None, |_| Ok(()))
+    }
+
+    fn export_selected<G>(
+        &self,
+        target: &Path,
+        stamp: Option<&str>,
+        authorize: impl FnOnce(&File) -> Result<G>,
+    ) -> Result<G> {
         let _operation = self.operation.try_lock().map_err(|_| "UPDATE_BUSY")?;
         if self.target == "system-managed"
             || !target.is_absolute()
@@ -1323,22 +1407,34 @@ impl UpdateService {
         }
         {
             let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
-            if state.phase != "ready" || !state.catalog_verified || state.source_error.is_some() {
-                return Err("UPDATE_UNAVAILABLE");
-            }
+            self.check_export(&state, stamp)?;
         }
         let package = self.candidate()?;
         self.check_cached_catalog()?;
         if let Err(code) = self.verify_cached_package(&package) {
             let mut state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
-            state.block_download("verification");
-            state.fail(code);
+            if self.target == LINUX_DEB && code == "UPDATE_UNSUPPORTED" {
+                state.phase = "pending_verification";
+                state.error = None;
+            } else {
+                state.cached = self.cache_pair_present()?;
+                state.block_download("verification");
+                state.fail(code);
+            }
             return Err(code);
         }
         if file_exists(target).map_err(|_| "UPDATE_STORAGE")? {
             return Err("UPDATE_STORAGE");
         }
         let parent = target.parent().ok_or("UPDATE_STORAGE")?;
+        if self.target == LINUX_DEB
+            && parent
+                .canonicalize()
+                .map_err(|_| "UPDATE_STORAGE")?
+                .starts_with(self.root.canonicalize().map_err(|_| "UPDATE_STORAGE")?)
+        {
+            return Err("UPDATE_STORAGE");
+        }
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| "UPDATE_STORAGE")?;
         let mut file =
             crate::attachments::open_input(&self.package_path()).map_err(|_| "UPDATE_PACKAGE")?;
@@ -1351,18 +1447,33 @@ impl UpdateService {
         )?;
         temp.as_file().sync_all().map_err(|_| "UPDATE_STORAGE")?;
         self.check_cached_catalog()?;
+        let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
+        self.check_export(&state, stamp)?;
+        let guard = authorize(temp.as_file())?;
         temp.persist_noclobber(target)
             .map_err(|_| "UPDATE_STORAGE")?;
         #[cfg(unix)]
         File::open(parent)
             .and_then(|folder| folder.sync_all())
             .map_err(|_| "UPDATE_STORAGE")?;
-        Ok(())
+        Ok(guard)
     }
 
     fn verify_cached_package(&self, release: &Release) -> Result<PackageReceipt> {
         let receipt: PackageReceipt =
             read_json(&self.root.join("package-receipt.json")).map_err(|_| "UPDATE_PACKAGE")?;
+        self.verify_receipt(release, &receipt)?;
+        if let Err(code) = self.verify_file(release) {
+            if self.target == LINUX_DEB && code == "UPDATE_PACKAGE" {
+                self.remove_owned_package(false)?;
+            }
+            return Err(code);
+        }
+        self.check_cached_catalog()?;
+        Ok(receipt)
+    }
+
+    fn verify_receipt(&self, release: &Release, receipt: &PackageReceipt) -> Result<()> {
         let state = self.state.lock().map_err(|_| "UPDATE_STORAGE")?;
         let expected = download_url_for(
             release,
@@ -1384,19 +1495,14 @@ impl UpdateService {
         {
             return Err("UPDATE_PACKAGE");
         }
-        drop(state);
-        if let Err(code) = self.verify_file(release) {
-            if self.target == LINUX_DEB && code == "UPDATE_PACKAGE" {
-                self.remove_owned_package(false)?;
-            }
-            return Err(code);
-        }
-        self.check_cached_catalog()?;
-        Ok(receipt)
+        Ok(())
     }
 
     fn verify_file(&self, release: &Release) -> Result<()> {
-        let path = self.package_path();
+        self.verify_file_at(self.package_path(), release)
+    }
+
+    fn verify_file_at(&self, path: PathBuf, release: &Release) -> Result<()> {
         let metadata = fs::symlink_metadata(&path).map_err(|_| "UPDATE_PACKAGE")?;
         if !metadata.is_file()
             || crate::storage_paths::linked(&metadata)
@@ -1418,7 +1524,7 @@ impl UpdateService {
     fn verify_platform_asset(&self, path: &Path, release: &Release) -> Result<()> {
         if self.target == LINUX_DEB {
             self.check_cached_catalog()?;
-            linux_deb::check_upgrade(&self.version, &release.version)?;
+            // Installed package ownership and hold status apply only to installation.
         }
         verify_package_signature(path, release, &self.target, &self.trust)
     }

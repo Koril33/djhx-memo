@@ -70,13 +70,22 @@ func (s *Server) RecordGCInstance(epochFile string) error {
 	if err != nil {
 		return err
 	}
-	defer a.root.Remove(tmp)
+	renamed := false
+	defer func() {
+		if renamed {
+			return
+		}
+		if cleanup := a.root.Remove(tmp); !errors.Is(cleanup, os.ErrNotExist) {
+			reportCleanupError(cleanup)
+		}
+	}()
 	_, err = f.Write(raw)
 	if err == nil {
 		err = f.Sync()
 	}
 	closed := f.Close()
 	if err != nil {
+		reportCleanupError(closed)
 		return err
 	}
 	if closed != nil {
@@ -85,9 +94,10 @@ func (s *Server) RecordGCInstance(epochFile string) error {
 	if err = a.root.Rename(tmp, gcBindingName); err != nil {
 		return err
 	}
+	renamed = true
 	return a.syncDir()
 }
-func verifyGCInstance(a *attachmentLab, database, epochFile, epoch string) error {
+func verifyGCInstance(a *attachmentLab, database, epochFile, epoch string) (err error) {
 	expected, err := gcBinding(database, epochFile, a.root.Name(), epoch)
 	if err != nil {
 		return err
@@ -96,7 +106,7 @@ func verifyGCInstance(a *attachmentLab, database, epochFile, epoch string) error
 	if err != nil {
 		return errors.New("missing live GC instance binding")
 	}
-	defer f.Close()
+	defer finishRead(f, &err)
 	raw, err := io.ReadAll(io.LimitReader(f, int64(len(expected)+1)))
 	if err != nil || !bytes.Equal(raw, expected) {
 		return errors.New("GC instance binding mismatch")

@@ -70,12 +70,11 @@ func TestAutoGCOfflineGraceIsolationAndCrashReplay(t *testing.T) {
 	if _, _, err = CollectAttachmentsOffline(ctx, dbPath, ep, filepath.Join(arc, archiveBlobs), arc); err == nil {
 		t.Fatal("collection on the backup accepted")
 	}
-	clock := time.Now().UTC()
 	var since int64
 	if err = s.db.QueryRow("SELECT since_ms FROM attachment_gc_observations WHERE user_id=?", b.UserID).Scan(&since); err != nil {
 		t.Fatal(err)
 	}
-	clock = time.UnixMilli(since).UTC()
+	clock := time.UnixMilli(since).UTC()
 	run := func(at time.Time, source string) (int, int, error) {
 		r, l, e := lockAttachmentFiles(root)
 		if e != nil {

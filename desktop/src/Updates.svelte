@@ -1,35 +1,49 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import { brandNames } from './lib/brand';
+  import { native } from './lib/bridge';
   import {
     updateStatus,
     updateFeedback,
     installingUpdate,
-    savedPackage,
+    refreshUpdates,
     phaseNames as names,
     updateErrors as errors,
     updateMode,
     policyChange,
-    action,
-    exportPackage,
+    action as performAction,
+    pendingDebIdentity,
+    readyForExport,
     readyForInstall,
+    type UpdateStatus,
   } from './lib/update-state';
   import {
     policyChangePending,
+    runUpdateCommand,
     updateCommandPending,
     sourceChangePending,
   } from './lib/update-commands';
   import { formatTime, type Preferences } from './lib/preferences';
   export let language: 'zh-CN' | 'en';
+  export let linux: boolean;
+  export let fromSettingsSearch: boolean;
   export let timeZone: Preferences['timeZone'];
   export let install: () => Promise<void>;
   $: status = $updateStatus;
   $: installing = $installingUpdate;
   $: installError = $updateFeedback;
-  $: packageSaved = $savedPackage;
+  $: deb = status?.target === 'linux-x86_64-deb';
+  $: blocked = deb && status?.install_method === 'blocked';
+  $: needsIdentity = pendingDebIdentity(status);
+  $: canInstall = readyForInstall(status);
+  $: canExport = readyForExport(status);
+  $: manual = deb && status?.install_method === 'manual';
+  $: exportFirst = deb && !canInstall && canExport;
   $: mode = status ? updateMode(status) : 'manual';
   $: policyDisabled =
     installing ||
+    blocked ||
     $sourceChangePending ||
     $policyChangePending ||
     ($updateCommandPending && status?.phase !== 'downloading') ||
@@ -40,6 +54,46 @@
     metered: ['计费网络', 'Metered network'],
     offline: ['已离线', 'Offline'],
     unknown: ['无法判断网络是否计费', 'Network cost unknown'],
+  };
+  const methods = {
+    system: ['系统授权安装', 'System authorization'],
+    checking: ['正在检测安装条件…', 'Checking installation options…'],
+    manual: ['手动安装', 'Manual installation'],
+    blocked: ['安装状态待确认', 'Installation status uncertain'],
+  } satisfies Record<string, [string, string]>;
+  const limitations: Record<string, [string, string]> = {
+    transaction: [
+      '请先在系统包管理器中确认安装已结束，再重新检测。',
+      'Check that the package manager has finished, then recheck.',
+    ],
+    ownership: [
+      '无法确认应用或安装组件的系统归属，请检查安装来源和文件权限。',
+      'The app or installer could not be verified. Check the installation source and permissions.',
+    ],
+    version: [
+      '系统安装的版本与当前应用不一致，请检查软件包状态并重新打开应用。',
+      'Check the installed package version and reopen the app.',
+    ],
+    held: [
+      '系统已锁定此软件包，请在包管理器中核对更新策略。',
+      'This package is on hold. Check your package manager’s update policy.',
+    ],
+    tools: [
+      '缺少可用的系统安装工具，请检查 APT、dpkg、pkexec 和 ACL。',
+      'Required system tools are unavailable. Check APT, dpkg, pkexec and ACL support.',
+    ],
+    authorization: [
+      '未获得系统授权，请检查桌面授权设置。',
+      'Authorization was not granted. Check your desktop authorization settings.',
+    ],
+    apt_plan: [
+      '无法安全完成 APT 安装，请在包管理器中检查依赖和待处理任务。',
+      'APT could not complete a safe installation. Check dependencies and pending tasks in your package manager.',
+    ],
+    unknown: [
+      '无法确认系统安装条件，请重新检测。',
+      'Installation options could not be confirmed. Recheck to try again.',
+    ],
   };
   const waiting: Record<string, [string, string]> = {
     metered: [
@@ -75,11 +129,25 @@
 
   let mirrorBase = '';
   $: commandPending = $updateCommandPending;
-  $: external = status?.target === 'system-managed';
+  $: missingArchitecture =
+    linux &&
+    (status?.target === 'system-managed' || status?.target === 'linux-browser-deb') &&
+    status.manual_download_supported === false;
+  $: external = status?.target === 'system-managed' || missingArchitecture;
   $: managed = external || status?.target === 'linux-browser-deb';
-  $: downloadable = !!status?.can_download;
-  $: errorCode = installError || (status?.error !== 'UPDATE_CANCELED' ? status?.error : '');
+  $: downloadable = status?.can_download === true && !status.cache_pending && !blocked;
   $: phase = status?.phase ?? 'idle';
+  $: displayPhase = installing
+    ? 'preparing'
+    : phase === 'ready' && !status?.package_verified
+      ? 'verifying'
+      : phase;
+  $: waitingForNetworkCost =
+    mode === 'auto' &&
+    status?.download_policy === 'unmetered' &&
+    phase === 'available' &&
+    !!status.candidate &&
+    status.deferred !== status.candidate.version;
   $: zh = language === 'zh-CN';
   $: busy =
     installing ||
@@ -92,9 +160,103 @@
   function label(pair: [string, string] | undefined) {
     return pair?.[zh ? 0 : 1] ?? (zh ? '更新未完成，请重试。' : 'Update failed. Try again.');
   }
-  function primaryAction() {
-    if (phase === 'ready') return install();
-    return action(downloadable ? 'download' : 'check');
+  // The picker may outlive this tab. Its reference and feedback belong to this mount only.
+  const pageId = crypto.randomUUID();
+  let closed = false;
+  let exportRequested = false;
+  let checkingInstall = false;
+  let pageError: string | undefined;
+  let savedFor = '';
+  let revealFailed = false;
+  $: errorCode =
+    (status?.error !== 'UPDATE_CANCELED' && status?.error) || pageError || installError;
+  $: selection = status?.candidate
+    ? [status.service_id, status.target, status.candidate.version, status.candidate.sha256].join(
+        '/',
+      )
+    : '';
+  $: if (savedFor && savedFor !== selection) savedFor = '';
+  $: packageSaved = !!savedFor && selection === savedFor;
+  onMount(() => {
+    if (
+      !fromSettingsSearch &&
+      deb &&
+      !busy &&
+      !blocked &&
+      !status?.cache_pending &&
+      !errorCode &&
+      status?.install_method !== 'checking'
+    )
+      void recheck();
+  });
+  onDestroy(() => {
+    closed = true;
+    if (deb || exportRequested)
+      void native('update_invoke', { action: 'release_export', pageId }).catch(() => {});
+  });
+
+  function action(name: string, fields?: Record<string, unknown>) {
+    pageError = '';
+    return performAction(name, fields);
+  }
+
+  async function recheck() {
+    if (!deb || busy || checkingInstall) return;
+    checkingInstall = true;
+    pageError = '';
+    try {
+      const result: UpdateStatus = JSON.parse(
+        await native<string>('update_invoke', { action: 'recheck_install' }),
+      );
+      if (!closed && result.service_id === status?.service_id) {
+        if (result.outcome === 'busy') pageError = 'UPDATE_BUSY';
+        else if (result.outcome === 'failed') pageError = result.error || 'UPDATE_LINUX_STATE';
+        else if (!result.error) $updateFeedback = '';
+      }
+    } catch {
+      if (!closed) pageError = 'UPDATE_LINUX_STATE';
+    } finally {
+      if (!closed) await refreshUpdates();
+      checkingInstall = false;
+    }
+  }
+
+  async function exportPackage() {
+    if (busy || !canExport) return;
+    const requested = selection;
+    if (deb) exportRequested = true;
+    savedFor = '';
+    revealFailed = false;
+    pageError = '';
+    $updateFeedback = '';
+    try {
+      const saved = await runUpdateCommand(() =>
+        native<boolean>('export_verified_update', { pageId }),
+      );
+      if (!closed && saved === true && selection === requested) savedFor = requested;
+    } catch (error) {
+      if (!closed && selection === requested)
+        pageError = typeof error === 'string' ? error : 'UPDATE_STORAGE';
+    } finally {
+      if (!closed) await refreshUpdates();
+    }
+  }
+
+  async function revealExport() {
+    if (!deb || busy || !canExport || !packageSaved || !status?.can_reveal_export) return;
+    try {
+      const raw = await runUpdateCommand(() =>
+        native<string>('update_invoke', { action: 'reveal_export', pageId }),
+      );
+      if (raw && !closed) {
+        const result: UpdateStatus = JSON.parse(raw);
+        revealFailed = result.outcome === 'failed' || result.outcome === 'busy';
+      }
+    } catch {
+      if (!closed) revealFailed = true;
+    } finally {
+      if (!closed) await refreshUpdates();
+    }
   }
   async function changeSource(source: string, customBaseUrl?: string) {
     if (await action('source', { downloadSource: source, customBaseUrl })) mirrorOpen = false;
@@ -108,15 +270,17 @@
       <h3>{brandNames[language]} <span>v{status?.current_version ?? '—'}</span></h3>
       <p>
         {external
-          ? zh
-            ? '外部管理渠道'
-            : 'Externally managed'
+          ? linux
+            ? 'Linux'
+            : zh
+              ? '系统软件包'
+              : 'System package'
           : managed
             ? zh
               ? 'Linux · 系统软件包管理'
               : 'Linux · System packages'
-            : status?.target === 'linux-x86_64-deb'
-              ? 'Linux DEB'
+            : deb
+              ? 'Linux DEB · amd64'
               : status?.target === 'windows-x86_64-nsis'
                 ? zh
                   ? 'Windows · 稳定版'
@@ -128,11 +292,21 @@
       class="update-state"
       class:current={phase === 'up_to_date' || phase === 'completed'}
       aria-live="polite"
-      >{managed
+      >{external
         ? zh
-          ? '手动更新'
-          : 'Manual updates'
-        : label(names[installing ? 'preparing' : phase])}</span
+          ? '外部管理'
+          : 'Externally managed'
+        : managed
+          ? zh
+            ? '手动更新'
+            : 'Manual updates'
+          : blocked
+            ? label(methods.blocked)
+            : deb && displayPhase === 'ready' && !canInstall
+              ? zh
+                ? '已下载并核验'
+                : 'Downloaded and verified'
+              : label(names[displayPhase])}</span
     >
   </div>
   {#if status?.last_checked && !managed}<p class="update-last">
@@ -156,12 +330,13 @@
           ? '此安装渠道不支持应用内检查、下载或安装更新。请通过原安装渠道获取新版本。'
           : 'Checking, downloading and installing updates are unavailable for this build. Use your original installation channel.'}
       </p>
-      {#if status?.manual_download_supported === false}<p>
+      {#if missingArchitecture}<p>
           {zh ? '此架构没有可用的 DEB。' : 'No DEB is available for this architecture.'}
         </p>{/if}
       <button class="text-button" on:click={() => action('release_page')}
         >{zh ? '在 GitHub 查看发行版本' : 'View releases on GitHub'}</button
       >
+      {#if errorCode}<p class="update-error" role="alert">{label(errors[errorCode])}</p>{/if}
     </div>
   {:else if managed}
     <div class="update-card" data-fallback tabindex="-1">
@@ -177,11 +352,6 @@
           ? '在浏览器下载 DEB 后，通过系统包管理器安装。'
           : 'Download the DEB in your browser and install it with your package manager.'}
       </p>
-      {#if status?.manual_download_supported === false}<p class="update-muted">
-          {zh
-            ? '此架构暂无 DEB，请查看下载页。'
-            : 'No DEB is available for this architecture. Visit the download page.'}
-        </p>{/if}
       <button
         class="primary-button"
         on:click={() => action('download_page')}
@@ -217,12 +387,18 @@
               ? '保持更新'
               : 'Keep up to date'}
         </h4>{/if}
-      {#if status?.cache_pending}
+      {#if needsIdentity}
+        <p role="status">
+          {zh
+            ? '已下载，待核验包信息。请检查 dpkg-deb 是否可用，然后重新检测。'
+            : 'Downloaded. Make sure dpkg-deb is available, then recheck to verify package details.'}
+        </p>
+      {:else if status?.cache_pending}
         <p class="update-muted">
           {zh ? '安装包待核验，请联网检查。' : 'Package awaiting verification. Check when online.'}
         </p>
       {/if}
-      {#if status?.wait_reason && !status.cache_pending && waiting[status.wait_reason]}
+      {#if status?.wait_reason && !status.cache_pending && !blocked && waiting[status.wait_reason] && (status.wait_reason !== 'unknown' || waitingForNetworkCost)}
         <p class="update-muted" role="status">{label(waiting[status.wait_reason])}</p>
       {/if}
       {#if phase === 'downloading' && status?.candidate}<div class="update-progress">
@@ -235,53 +411,125 @@
       {#if errorCode}<div class="update-error" role="alert">
           <Icon name="circle-alert" size={18} /><span>{label(errors[errorCode])}</span>
         </div>{/if}
-      {#if status?.target === 'linux-x86_64-deb'}
-        <p class="update-muted">
-          {zh
-            ? '稳定渠道 · 系统将请求管理员授权，APT 会安装此 DEB 及必要依赖。'
-            : 'Stable channel · The system will request administrator authorization to install this DEB and its required dependencies.'}
-        </p>
+      {#if deb && status}
+        <div class="update-preference" data-option="installation" tabindex="-1">
+          <span>{zh ? '安装方式' : 'Installation method'}</span>
+          <strong role="status"
+            >{status.install_method && methods[status.install_method]
+              ? label(methods[status.install_method])
+              : zh
+                ? '暂不可用'
+                : 'Unavailable'}</strong
+          >
+        </div>
+        {#if blocked || manual || !status.install_method}
+          {#if manual && canExport}
+            <p>
+              {zh
+                ? '已下载并核验，需手动安装。请另存 DEB 后通过系统包管理器安装。'
+                : 'Downloaded and verified. Save the DEB and install it manually using your package manager.'}
+            </p>
+          {/if}
+          <p class="update-muted" data-reason={status.install_block_reason ?? 'unknown'}>
+            {label(
+              blocked
+                ? limitations.transaction
+                : (limitations[status.install_block_reason ?? 'unknown'] ?? limitations.unknown),
+            )}
+          </p>
+        {:else if status.install_method === 'system'}
+          <p class="update-muted">
+            {zh
+              ? '点击「重启并更新」后，系统将请求管理员授权，由 APT 安装此 DEB 及必要依赖。'
+              : 'Restart and update requests system authorization for APT to install this DEB and its required dependencies.'}
+          </p>
+        {/if}
       {/if}
       <div class="update-actions">
-        {#if phase !== 'downloading'}<button
-            class="primary-button"
-            data-action={phase === 'ready'
-              ? 'install-update'
-              : downloadable
-                ? 'download-update'
-                : 'check-update'}
-            disabled={busy || !status?.target || (phase === 'ready' && !readyForInstall(status))}
-            on:click={primaryAction}
-            ><Icon
-              name={downloadable ? 'download' : phase === 'ready' ? 'rotate-ccw' : 'refresh-cw'}
-              size={17}
-            />{phase === 'ready'
-              ? zh
-                ? '重启并更新'
-                : 'Restart and update'
-              : downloadable
-                ? zh
-                  ? '下载更新'
-                  : 'Download update'
-                : zh
-                  ? '检查更新'
-                  : 'Check for updates'}</button
-          >
-        {:else}<button class="secondary-button" on:click={() => action('cancel')}
+        {#if phase === 'downloading'}
+          <button class="secondary-button" on:click={() => action('cancel')}
             >{zh ? '取消下载' : 'Cancel download'}</button
-          >{/if}
-        {#if downloadable || phase === 'ready'}
+          >
+        {:else if needsIdentity || blocked}
           <button
-            class="text-button"
-            data-action="check-update"
+            class="primary-button"
+            data-action="recheck-install"
+            disabled={busy || checkingInstall}
+            on:click={recheck}
+          >
+            <Icon name="refresh-cw" size={17} />{zh ? '重新检测' : 'Recheck'}
+          </button>
+        {:else if canInstall}
+          <button
+            class="primary-button"
+            data-action="install-update"
             disabled={busy}
+            on:click={install}
+          >
+            <Icon name="rotate-ccw" size={17} />{zh ? '重启并更新' : 'Restart and update'}
+          </button>
+        {:else if exportFirst}
+          <button
+            class="primary-button"
+            data-action="export-update"
+            disabled={busy}
+            on:click={exportPackage}
+          >
+            <Icon name="download" size={17} />{zh
+              ? '另存已核验安装包…'
+              : 'Save verified package as…'}
+          </button>
+        {:else if downloadable}
+          <button
+            class="primary-button"
+            data-action="download-update"
+            disabled={busy}
+            on:click={() => action('download')}
+          >
+            <Icon name="download" size={17} />{zh ? '下载更新' : 'Download update'}
+          </button>
+        {/if}
+        {#if phase !== 'downloading' && !blocked}
+          <button
+            class={downloadable || canInstall || exportFirst || needsIdentity
+              ? 'text-button'
+              : 'primary-button'}
+            data-action="check-update"
+            disabled={busy || !status?.target}
             on:click={() => action('check')}>{zh ? '检查更新' : 'Check for updates'}</button
           >
+          {#if deb && !status?.cache_pending && (manual || !status?.install_method)}
+            <button
+              class="text-button"
+              data-action="recheck-install"
+              disabled={busy || checkingInstall}
+              on:click={recheck}>{zh ? '重新检测' : 'Recheck'}</button
+            >
+          {/if}
         {/if}
-        {#if status?.candidate && !busy}<button class="text-button" on:click={() => action('defer')}
-            >{zh ? '稍后' : 'Later'}</button
+        {#if status?.candidate && !busy && !blocked}<button
+            class="text-button"
+            on:click={() => action('defer')}>{zh ? '稍后' : 'Later'}</button
           >{/if}
       </div>
+      {#if packageSaved}
+        <div class="saved-update" role="status">
+          {zh ? '已另存安装包。' : 'Package saved.'}
+          {#if deb && canExport && status?.can_reveal_export}
+            <button
+              class="text-button"
+              data-action="reveal-export"
+              disabled={busy}
+              on:click={revealExport}>{zh ? '打开所在目录' : 'Open containing folder'}</button
+            >
+          {/if}
+          {#if revealFailed}
+            {zh
+              ? '无法打开目录，请在另存位置查找安装包。'
+              : 'Unable to open the folder. Look for the package where you saved it.'}
+          {/if}
+        </div>
+      {/if}
     </div>
     {#if status}
       <div class="update-card update-preferences">
@@ -314,7 +562,7 @@
         <div data-option="metered" tabindex="-1">
           {#if mode === 'auto'}
             <label class="update-preference">
-              <span>{zh ? '允许计费网络' : 'Allow metered networks'}</span>
+              <span>{zh ? '允许计费或费用未知的网络' : 'Allow metered or unknown networks'}</span>
               <input
                 type="checkbox"
                 role="switch"
@@ -357,6 +605,7 @@
         ><span>{zh ? '下载源' : 'Download source'}</span><select
           value={status?.download_source ?? 'memo'}
           disabled={!status ||
+            blocked ||
             installing ||
             phase === 'preparing' ||
             $sourceChangePending ||
@@ -384,7 +633,7 @@
             ? '下载失败时可切换来源重试。'
             : 'Switch source and retry if a download fails.'}
       </p>
-      {#if !managed || status?.browser_mirror_supported}
+      {#if !blocked && (!managed || status?.browser_mirror_supported)}
         {#if mirrorOpen}
           <form on:submit|preventDefault={() => changeSource('custom', mirrorBase.trim())}>
             <label class="update-preference">
@@ -418,7 +667,7 @@
       {#if status?.source_error}<p class="update-error" role="alert">
           {label(errors[status.source_error])}
         </p>{/if}
-      {#if status?.target === 'linux-x86_64-deb'}
+      {#if deb && !blocked}
         <button class="text-button" on:click={() => action('download_page')}
           >{zh ? '在浏览器打开下载页' : 'Open download in browser'}</button
         >
@@ -446,14 +695,22 @@
           {zh ? '实际下载地址' : 'Observed download URL'} · {status.observed_package_url}
         </p>{/if}
       {#if !managed}
-        {#if status.package_verified}
-          <button class="text-button" disabled={busy} on:click={exportPackage}>
+        {#if canExport && !exportFirst}
+          <button
+            class="text-button"
+            data-action="export-update"
+            disabled={busy}
+            on:click={exportPackage}
+          >
             {zh ? '另存已核验安装包…' : 'Save verified package as…'}
           </button>
-          {#if packageSaved}<p role="status">{zh ? '已另存安装包。' : 'Package saved.'}</p>{/if}
         {/if}
         <p>{zh ? '更新缓存' : 'Update cache'} · {status.cache_location ?? '—'}</p>
-        <button class="text-button" disabled={busy} on:click={() => action('clear_cache')}>
+        <button
+          class="text-button"
+          disabled={busy || blocked}
+          on:click={() => action('clear_cache')}
+        >
           {zh ? '清理安装包缓存' : 'Clear package cache'}
         </button>
         <p class="update-muted">
@@ -590,6 +847,14 @@
     justify-content: center;
     gap: 8px;
     min-height: 38px;
+  }
+  .saved-update {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: 13px;
   }
   .update-preferences h4 {
     margin-bottom: 8px;

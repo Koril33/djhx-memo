@@ -104,7 +104,7 @@ func New(store *Store, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	if s.webOrigin == nil && cfg.WebDir != "" {
-		return nil, errors.New("Web assets require an explicitly configured Web origin")
+		return nil, errors.New("web assets require an explicitly configured web origin")
 	}
 	s.webQueries = make(chan struct{}, 4)
 	if cfg.AttachmentsDir != "" || len(cfg.AttachmentsUsers) != 0 || cfg.AttachmentsUploadsEnabled {
@@ -803,13 +803,14 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, a identity,
 	}
 }
 
-// Shutdown invalidates bootstrap jobs and closes SSE before HTTP graceful shutdown.
+// Shutdown stops attachment admission before clearing bootstrap jobs and SSE.
+// Active handlers retain the file root until they release their last reference.
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.bootstrap != nil {
-		s.bootstrap.close()
-	}
 	if s.attachments != nil {
 		s.attachments.close()
+	}
+	if s.bootstrap != nil {
+		s.bootstrap.close()
 	}
 	s.mu.Lock()
 	for id, st := range s.streams {

@@ -124,7 +124,9 @@ func TestDeviceRemovalRollbackAndActorFence(t *testing.T) {
 		t.Fatal(code)
 	}
 	var hidden sql.NullString
-	env.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?", target.DeviceID).Scan(&hidden)
+	if err := env.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?", target.DeviceID).Scan(&hidden); err != nil {
+		t.Fatal(err)
+	}
 	if hidden.Valid {
 		t.Fatal("failed commit hidden")
 	}
@@ -145,7 +147,9 @@ func TestDeviceRemovalRollbackAndActorFence(t *testing.T) {
 		t.Fatal("obsolete actor allowed", code)
 	}
 	env.store.failpoint = nil
-	env.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?", target.DeviceID).Scan(&hidden)
+	if err := env.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?", target.DeviceID).Scan(&hidden); err != nil {
+		t.Fatal(err)
+	}
 	if hidden.Valid {
 		t.Fatal("old actor changed record")
 	}
@@ -180,7 +184,9 @@ func TestDeviceRemovalRacesLogin(t *testing.T) {
 			}
 		}
 		var hidden sql.NullString
-		env.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?", target.DeviceID).Scan(&hidden)
+		if err := env.store.db.QueryRow("SELECT hidden_at FROM devices WHERE id=?", target.DeviceID).Scan(&hidden); err != nil {
+			t.Fatal(err)
+		}
 		if hidden.Valid {
 			t.Fatal("new login hidden")
 		}
@@ -207,19 +213,23 @@ func TestDeviceRecordMigrationPreservesIdentity(t *testing.T) {
 	if _, err = s.db.Exec("INSERT INTO users VALUES('fixture','fixture','unused','stamp'); INSERT INTO devices(id,user_id,name,token_hash,created_at,expires_at,revoked_at) VALUES('device','fixture','fixture','hash','stamp','stamp','revoked')"); err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	s, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer checkClose(t, s)
 	var owner, hash, revoked string
 	var hidden sql.NullString
 	if err = s.db.QueryRow("SELECT user_id,token_hash,revoked_at,hidden_at FROM devices WHERE id='device'").Scan(&owner, &hash, &revoked, &hidden); err != nil || owner != "fixture" || hash != "hash" || revoked != "revoked" || hidden.Valid {
 		t.Fatal("migration changed identity")
 	}
 	var version int
-	s.db.QueryRow("PRAGMA user_version").Scan(&version)
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
 	if version != 8 {
 		t.Fatal(version)
 	}

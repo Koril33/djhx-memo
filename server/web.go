@@ -22,7 +22,7 @@ func parseWebOrigin(origin string, development bool) (*url.URL, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.String() != origin || origin != u.Scheme+"://"+u.Host || u.Hostname() == "" ||
 		u.Hostname() != strings.ToLower(u.Hostname()) || strings.HasSuffix(u.Host, ":") || u.User != nil {
-		return nil, errors.New("Web origin must be an exact HTTP(S) origin without a path")
+		return nil, errors.New("web origin must be an exact HTTP(S) origin without a path")
 	}
 	if u.Scheme == "https" && u.Port() != "443" {
 		return u, nil
@@ -31,7 +31,7 @@ func parseWebOrigin(origin string, development bool) (*url.URL, error) {
 	if development && u.Scheme == "http" && u.Port() != "80" && (host == "localhost" || net.ParseIP(host).IsLoopback()) {
 		return u, nil
 	}
-	return nil, errors.New("Web origin requires HTTPS, except explicit loopback HTTP development")
+	return nil, errors.New("web origin requires HTTPS, except explicit loopback HTTP development")
 }
 
 func (s *Server) webCookieName() string {

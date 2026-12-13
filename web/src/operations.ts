@@ -1,4 +1,4 @@
-import { boundSessionTag } from './api';
+import type { Session } from './api';
 
 // Minimal durable receipts for in-flight deletions and purges. The server is
 // authoritative; these let a reload reconcile the same op_id instead of losing
@@ -50,16 +50,16 @@ function database(): Promise<IDBDatabase> {
   return opening;
 }
 
-async function fingerprint() {
-  const tag = boundSessionTag();
-  if (!tag) return '';
+async function fingerprint(tag: string) {
+  if (!tag) throw new Error('Missing operation session');
   const hash = await crypto.subtle.digest('SHA-256', encoder.encode(`djhx memo operation\n${tag}`));
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
 }
 
 export const operations = {
-  async put(accountId: string, op: PendingOp): Promise<void> {
-    const sessionFingerprint = await fingerprint();
+  async put(session: Session, op: PendingOp): Promise<void> {
+    const accountId = session.user_id;
+    const sessionFingerprint = await fingerprint(session.session_tag);
     const record: StoredOp = { ...op, accountId, sessionFingerprint, savedAt: Date.now() };
     await queue(async () => {
       const db = await database();
@@ -86,18 +86,23 @@ export const operations = {
     });
   },
 
-  async list(accountId: string): Promise<PendingOp[]> {
+  // Never return the body of an operation that belongs to another login.
+  // The epoch may remain unchanged through a logout and same-account login.
+  async list(session: Session): Promise<{ pending: PendingOp[]; stale: boolean }> {
+    const expected = await fingerprint(session.session_tag);
     await mutations;
     const db = await database();
-    return new Promise<PendingOp[]>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const tx = db.transaction(storeName, 'readonly');
-      const read = tx.objectStore(storeName).index('account').getAll(accountId);
-      read.onsuccess = () =>
-        resolve(
-          (read.result as StoredOp[]).sort((a, b) => b.savedAt - a.savedAt).map(
-            ({ accountId: _a, sessionFingerprint: _s, savedAt: _t, ...op }) => op,
-          ),
-        );
+      const read = tx.objectStore(storeName).index('account').getAll(session.user_id);
+      read.onsuccess = () => {
+        const records = read.result as StoredOp[];
+        const pending = records
+          .filter((row) => row.sessionFingerprint === expected && row.epoch === session.epoch)
+          .sort((a, b) => b.savedAt - a.savedAt)
+          .map(({ accountId: _a, sessionFingerprint: _s, savedAt: _t, ...op }) => op);
+        resolve({ pending, stale: records.length !== pending.length });
+      };
       read.onerror = () => reject(read.error);
     });
   },

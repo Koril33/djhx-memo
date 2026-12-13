@@ -195,6 +195,15 @@ async function request(
     const data = (await response.json().catch(() => null)) as {
       error?: ErrorBody;
     } | null;
+    // Strict deletion only returns per-operation conflicts, bound to op_id.
+    // A top-level conflict cannot prove which deletion was rejected.
+    if (response.status === 409 && (
+      (path === "/notes/set-deleted" &&
+        (data?.error?.code === "WEB_NOTE_CHANGED" || data?.error?.code === "NOTE_PURGED")) ||
+      (path === "/v1/notes/purge" && typeof data?.error?.retryable !== "boolean")
+    )) {
+      throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
+    }
     throw new ApiError(
       data?.error?.code ?? `HTTP_${response.status}`,
       response.status,
@@ -289,24 +298,55 @@ export function status(signal?: AbortSignal) {
   return json<SyncStatus>("/v1/sync/status", { signal });
 }
 
+const maxCounter = 9223372036854775807n;
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 function decimal(value: unknown): value is string {
-  return typeof value === "string" && /^[0-9]{1,20}$/.test(value);
+  // Committed revisions, sequences and share write versions are positive int64s.
+  return (
+    typeof value === "string" &&
+    /^[1-9][0-9]{0,18}$/.test(value) &&
+    BigInt(value) <= maxCounter
+  );
+}
+
+/** Compare protocol counters exactly, allowing a new note's zero base. */
+export function newerRevision(candidate: unknown, base: string): boolean {
+  return (
+    decimal(candidate) &&
+    (base === "0" || decimal(base)) &&
+    BigInt(candidate) > BigInt(base)
+  );
 }
 
 function validWriteResult(input: NoteWrite, first: WriteResult): boolean {
   switch (first?.status) {
     case "accepted":
-    case "already_deleted":
-      return (
-        first.note_id === input.id && decimal(first.rev) && decimal(first.seq)
-      );
-    case "conflict":
       return (
         first.note_id === input.id &&
         decimal(first.rev) &&
-        decimal(first.seq) &&
+        (input.baseRev === "0" || decimal(input.baseRev)) &&
+        BigInt(first.rev) === BigInt(input.baseRev) + 1n &&
+        decimal(first.seq)
+      );
+    case "already_deleted":
+      return (
+        input.deleted === true &&
+        first.note_id === input.id &&
+        newerRevision(first.rev, input.baseRev) &&
+        decimal(first.seq)
+      );
+    case "conflict":
+      // Only the copy advances the account sequence. The unchanged original
+      // carries its current revision but no seq in the server response.
+      return (
+        first.note_id === input.id &&
+        newerRevision(first.rev, input.baseRev) &&
+        typeof first.conflict_note_id === "string" &&
+        uuidV4.test(first.conflict_note_id) &&
         first.conflict_note_id !== input.id &&
-        decimal(first.conflict_rev) &&
+        first.conflict_rev === "1" &&
         decimal(first.conflict_seq)
       );
     case "error":
@@ -341,9 +381,21 @@ async function writeNote(path: string, input: NoteWrite): Promise<WriteResult> {
   ) {
     throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
   }
-  if (first.error)
+  if (first.error) {
+    if (
+      first.status !== "error" ||
+      typeof first.error.code !== "string" ||
+      !first.error.code ||
+      typeof first.error.retryable !== "boolean"
+    ) {
+      throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
+    }
     throw new ApiError(first.error.code, 409, first.error.retryable);
-  if (!validWriteResult(input, first))
+  }
+  if (
+    !validWriteResult(input, first) ||
+    (path === "/notes/set-deleted" && first.status !== "accepted")
+  )
     throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
   return first;
 }
@@ -368,8 +420,13 @@ export async function purgeNote(input: RevisionAnchor) {
   );
   if (
     response.epoch !== input.epoch ||
-    response.note.id !== input.id ||
-    !response.note.purged
+    response.note?.id !== input.id ||
+    response.note.purged !== true ||
+    response.note.deleted !== true ||
+    response.note.content !== "" ||
+    response.note.conflict !== null ||
+    !decimal(response.note.rev) ||
+    !decimal(response.note.seq)
   ) {
     throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
   }
@@ -551,7 +608,7 @@ export function getShare(id: string, epoch: string, signal?: AbortSignal) {
   });
 }
 
-export function manageShare(
+export async function manageShare(
   id: string,
   epoch: string,
   operation: ShareOperation,
@@ -560,10 +617,27 @@ export function manageShare(
     ...operation,
     request_id: operation.request_id ?? crypto.randomUUID(),
   });
-  return json<ShareState>(sharePath(id), {
+  const next = await json<ShareState>(sharePath(id), {
     ...init,
     headers: { ...init.headers, ...epochHeaders(epoch) },
   });
+  const previous = BigInt(operation.expected_version);
+  // Revocation remains valid at the terminal version without overflowing it.
+  const expected = operation.action === "revoke" && previous === maxCounter
+    ? maxCounter
+    : previous + 1n;
+  if (
+    next?.note_id !== id ||
+    !decimal(next.note_rev) ||
+    !decimal(next.version) ||
+    BigInt(next.version) !== expected ||
+    (operation.action === "revoke"
+      ? next.share !== null
+      : typeof next.share?.url !== "string" || !next.share.url)
+  ) {
+    throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
+  }
+  return next;
 }
 
 export async function listShares(epoch: string, signal?: AbortSignal) {

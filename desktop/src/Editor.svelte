@@ -73,6 +73,7 @@
     ((api: { jump: (line: number) => void } | undefined) => void) | undefined = undefined;
   let host: HTMLDivElement;
   let view: EditorView | undefined;
+  let compositionEnd: ReturnType<typeof setTimeout> | undefined;
   export let lintEnabled = false;
   export let onView: ((view: EditorView | undefined) => void) | undefined = undefined;
   export let onLintApi: ((open: (() => void) | undefined) => void) | undefined = undefined;
@@ -413,10 +414,14 @@
             onFocus?.();
           },
           compositionstart: () => {
+            // The prior IME commit may still be awaiting the browser's final
+            // input event. Its deferred callback cannot end this composition.
+            clearTimeout(compositionEnd);
             onComposition(true);
           },
           compositionend: () => {
-            setTimeout(() => onComposition(false), 0);
+            clearTimeout(compositionEnd);
+            compositionEnd = setTimeout(() => onComposition(false), 0);
           },
         }),
       ],
@@ -538,6 +543,7 @@
       },
     });
     return () => {
+      clearTimeout(compositionEnd);
       restoreListeners.abort();
       cancelAnimationFrame(restoreFrame);
       lintController.cancel();

@@ -30,10 +30,11 @@ import java.util.concurrent.ConcurrentHashMap
 class ShareWorkflowTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun node(label: String): AccessibilityNodeInfo? {
+    private fun node(label: String, last: Boolean = false): AccessibilityNodeInfo? {
         fun find(current: AccessibilityNodeInfo): AccessibilityNodeInfo? {
             if (current.text?.toString() == label || current.contentDescription?.toString() == label) return current
-            for (index in 0 until current.childCount) {
+            val children = 0 until current.childCount
+            for (index in if (last) children.reversed() else children) {
                 current.getChild(index)?.let { find(it)?.let { found -> return found } }
             }
             return null
@@ -47,9 +48,9 @@ class ShareWorkflowTest {
         assertTrue("Sharing UI did not settle", condition())
     }
 
-    private fun click(label: String) {
-        waitFor { node(label) != null }
-        var target = checkNotNull(node(label))
+    private fun click(label: String, last: Boolean = false) {
+        waitFor { node(label, last) != null }
+        var target = checkNotNull(node(label, last))
         while (!target.isClickable && target.parent != null) target = target.parent
         assertTrue(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
@@ -118,11 +119,11 @@ class ShareWorkflowTest {
                 waitFor { model.editorOpen && model.selected?.optString("id") == note.getString("id") }
                 click("More")
                 click("Share note")
-                click("Create link")
-                val warning = "Anyone with the link can view the current cloud version and future synced edits, " +
-                    "and can save or forward the content."
+                click("Create share link")
+                val warning = "Anyone with the link can view, save or forward the cloud note and its uploaded images, " +
+                    "including future synced text and images."
                 waitFor { node(warning) != null }
-                click("Create link")
+                click("Create share link")
                 lateinit var url: String
                 val clipboard = app.getSystemService(ClipboardManager::class.java)
                 waitFor { node("Copy link") != null }
@@ -141,6 +142,9 @@ class ShareWorkflowTest {
                 assertTrue(path.matches(Regex("/s/[0-9A-Za-z]{12}")))
                 assertEquals(200, publicStatus(origin + path))
                 click("Stop sharing")
+                waitFor { node("The old link will no longer serve the note or its images.") != null }
+                assertEquals(200, publicStatus(origin + path))
+                click("Stop sharing", last = true)
                 waitFor { node("No active share links.") != null }
                 assertEquals(404, publicStatus(origin + path))
             }

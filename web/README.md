@@ -16,7 +16,7 @@ bash scripts/validate-local.sh web
 
 构建输出为 `web/dist/`，含 Web 资源及 `THIRD_PARTY_NPM_NOTICES.txt`。在 Linux 用当前分支构建 Go 服务，按[服务端说明](../server/README.md#web-账号客户端)指向该目录并启动。启用图片或分享需要相应的实例能力配置。
 
-在隔离实例中准备两个合成账号。设置 `DJHX_WEB_TEST_URL`、`DJHX_WEB_TEST_USER`、`DJHX_WEB_TEST_PASSWORD`、`DJHX_WEB_TEST_USER_B`、`DJHX_WEB_TEST_PASSWORD_B`，可用 `DJHX_WEB_TEST_INVITE` 增加一次性注册测试。只在回环自签名测试实例使用 `DJHX_WEB_TEST_SELF_SIGNED=1`。从 `web/` 运行以下命令。
+在隔离实例中准备两个合成账号。设置 `DJHX_WEB_TEST_URL`、`DJHX_WEB_TEST_USER`、`DJHX_WEB_TEST_PASSWORD`、`DJHX_WEB_TEST_USER_B`、`DJHX_WEB_TEST_PASSWORD_B`，可用 `DJHX_WEB_TEST_INVITE` 增加一次性注册测试。浏览器测试覆盖删除、恢复和彻底删除的断网重试、明确拒绝后的回执清理及重新登录隔离。在已启用图片和分享的隔离实例设置 `DJHX_WEB_TEST_EXPECT_SHARING=1`，检查私有图片、公开链接、撤销后重新确认正文及轮换期间切换设置或丢失响应后的恢复。只在回环自签名测试实例使用 `DJHX_WEB_TEST_SELF_SIGNED=1`。从 `web/` 运行以下命令。
 
 ```bash
 npx playwright install chromium firefox webkit

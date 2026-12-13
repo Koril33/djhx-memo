@@ -12,7 +12,7 @@
 
 Windows / Linux Tauri 2 客户端。Rust 后端直接链接 core，本地前端在本目录内采用 Svelte + TypeScript + Vite，编辑器使用 CodeMirror 6；原生运行不依赖 Web 客户端部署。
 
-此前 0.1.3 加入共享离线代码高亮，保留 0.1.2 控件修正、0.1.1 设计及 0.1.0 核心功能，包含托盘、未登录笔记、账号、Markdown、搜索、回收站、导出与同步。全局快捷键、开机自启继续暂缓；Windows 自动更新按 0.1.5 契约启用，Linux 自动安装更新仍暂缓。Windows 首先验收负责人当前的 Windows 10 22H2 x86_64，Windows 11 兼容性另行记录；Linux 默认 Ubuntu 24.04 x86_64，验证 Wayland/X11、输入法及 AppIndicator 环境。
+此前 0.1.3 加入共享离线代码高亮，保留 0.1.2 控件修正、0.1.1 设计及 0.1.0 核心功能，包含托盘、未登录笔记、账号、Markdown、搜索、回收站、导出与同步。全局快捷键、开机自启继续暂缓；Windows 自动更新按 0.1.5 契约启用，Linux 当时暂缓自动安装更新。Windows 首先验收负责人当前的 Windows 10 22H2 x86_64，Windows 11 兼容性另行记录；Linux 默认 Ubuntu 24.04 x86_64，验证 Wayland/X11、输入法及 AppIndicator 环境。
 
 ## 开发与构建
 
@@ -77,4 +77,12 @@ Windows 安装器使用 `src-tauri/windows/installer.nsi`，基于已锁定版�
 
 设置→编辑器：Markdown格式检查默认关闭，只给提示；对照同步滚动默认开，工具栏可随时关闭。检查在随包Worker运行，750ms停输调度、2秒超时、最多200条；超过128KiB暂停实时检查，可检查一次，正文上限仍为1MiB。关闭时不启动引擎，不读取`.markdownlint*`或重写正文。新增依赖/许可见[ADR0021](../docs/adr/0021-desktop-markdownlint.md)。
 
-更新设置中的官网、GitHub 或自定义镜像决定安装包下载地址，签名目录由官网提供。Linux 0.3.1 及更早版本通过浏览器下载 DEB 并手动安装。0.3.2 的 Ubuntu 24.04 amd64 正式 DEB 支持检查、核验、另存以及系统授权安装。其他环境使用更新页提供的浏览器入口。见 [DEB 更新契约](../spec/linux-deb-updates.md)和[下载源运行手册](../docs/download-mirror-deployment.md)。
+更新设置中的官网、GitHub 或自定义镜像决定安装包下载地址，签名目录由官网提供。Linux 0.3.1 及更早版本通过浏览器下载 DEB 并手动安装。0.3.2～0.3.5 的应用内更新只面向通过安装检查的 Ubuntu 24.04 amd64 正式包。旧版过渡见[用户指南](../docs/quick-start.md#linux-软件更新)。
+
+## Linux DEB 更新渠道
+
+候选实现按[DEB 更新契约](../spec/linux-deb-updates.md)选择签名目标。正式构建通过 [Linux 配置](src-tauri/tauri.linux.conf.json)启用 `official-deb` 特性。普通开发构建默认关闭。正式版还需匹配应用 ID、架构与实际执行路径。发行版名称和版本不参与渠道判断。开发包、无标记包和外部托管渠道不自动接管。
+
+无需安装工具即可按偏好检查和取包。包身份验证使用系统 `dpkg-deb`。核验通过后可以另存。只有系统具备安装条件且用户明确选择「重启并更新」才申请系统授权。[打包配置](src-tauri/tauri.linux.conf.json)把 `apt`、`pkexec` 和 `acl` 列为推荐包。检查制品时同时核对自动追加的运行依赖、助手、计划检查器与 PolicyKit 策略。
+
+[验收范围](../docs/client-0.3.6-development.md#本版验收范围) · [下载源运行手册](../docs/download-mirror-deployment.md)

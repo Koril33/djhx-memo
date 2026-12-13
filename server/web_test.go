@@ -79,7 +79,7 @@ func (env webTestEnv) request(t *testing.T, method, path, origin string, cookie 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer checkClose(t, response.Body)
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestWebTransportUsesConfiguredOriginMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer checkClose(t, store)
 	for _, origin := range []string{"http://external.test", "https://external.test/path", "https://user@external.test", "https://external.test:443"} {
 		if _, err := New(store, Config{Epoch: uuid(), WebOrigin: origin, DevHTTP: true}); err == nil {
 			t.Fatalf("noncanonical Web origin accepted: %s", origin)
@@ -334,7 +334,7 @@ func TestWebExportRequiresMatchingEpoch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response.Body.Close()
+		checkClose(t, response.Body)
 		return response.StatusCode
 	}
 	if do("") != http.StatusBadRequest {
@@ -399,7 +399,7 @@ func TestWebEventTabsReceiveSameCommit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer response.Body.Close()
+		defer checkClose(t, response.Body)
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("tab stream: %d", response.StatusCode)
 		}

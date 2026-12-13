@@ -1,11 +1,14 @@
 [package]
 license = "MIT"
 name = "djhx-memo-desktop"
-version = "0.3.5"
+version = "0.3.6"
 description = "本地优先的 Markdown 备忘录"
 authors = ["djhx-memo contributors"]
 edition = "2024"
 rust-version = "1.99"
+
+[features]
+official-deb = []
 
 [[bin]]
 name = "djhx-memo"

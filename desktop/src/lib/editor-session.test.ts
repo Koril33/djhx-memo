@@ -238,6 +238,62 @@ describe('edit commit buffer', () => {
     expect(editor.unsaved).toBe(false);
     editor.dispose();
   });
+  it.each(['create', 'save'])(
+    'waits for IME confirmation when composition starts during %s',
+    async (action) => {
+      vi.useFakeTimers();
+      let release!: (value: Note) => void;
+      const first = new Promise<Note>((resolve) => {
+        release = resolve;
+      });
+      const { editor, invoke } = setup(async (req) =>
+        invoke.mock.calls.length === 1 ? first : note(String(req.content), '3'),
+      );
+      if (action === 'save') await editor.open(note());
+      editor.edit('first');
+      const saving = editor.flush();
+      expect(invoke.mock.calls[0][0].action).toBe(action);
+      editor.setComposing(true);
+      editor.edit('firstzhong');
+      release(note('first', '2'));
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(editor.committed).toBe('first');
+      editor.edit('first中');
+      editor.setComposing(false);
+      await saving;
+      expect(invoke).toHaveBeenCalledTimes(2);
+      expect(invoke.mock.calls[1][0]).toMatchObject({
+        action: 'save',
+        expected_generation: '2',
+        content: 'first中',
+      });
+      expect(editor.unsaved).toBe(false);
+      editor.dispose();
+    },
+  );
+  it('keeps navigation pending when an in-flight save settles before the first IME edit', async () => {
+    vi.useFakeTimers();
+    let release!: (value: Note) => void;
+    const { editor, invoke } = setup(
+      () =>
+        new Promise<Note>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await editor.open(note());
+    editor.edit('first');
+    const switching = editor.open({ ...note('second'), id: 'note-b' });
+    editor.setComposing(true);
+    release(note('first', '2'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(editor.note?.id).toBe('note-a');
+    editor.setComposing(false);
+    await switching;
+    expect(editor.note?.id).toBe('note-b');
+    expect(invoke).toHaveBeenCalledTimes(1);
+    editor.dispose();
+  });
   it('retains memory text on storage failure and blocks note switching', async () => {
     const { editor } = setup(async () => {
       throw new Error('DISK_FULL');

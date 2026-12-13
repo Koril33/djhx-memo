@@ -118,7 +118,9 @@ pub(super) fn approved_plan<'a>(plan: &'a str, current: &str, wanted: &str) -> R
             return Err(denied());
         }
         if action == "**CONFIGURE**" {
-            configured.insert((name, new));
+            if !archives.contains(&(name, new)) || !configured.insert((name, new)) {
+                return Err(denied());
+            }
         } else if action.starts_with('/') && action.ends_with(".deb") {
             if !archives.insert((name, new)) {
                 return Err(denied());
@@ -130,7 +132,7 @@ pub(super) fn approved_plan<'a>(plan: &'a str, current: &str, wanted: &str) -> R
             return Err(denied());
         }
     }
-    if !configured.is_subset(&archives) {
+    if configured != archives {
         return Err(denied());
     }
     memo.ok_or_else(denied)
@@ -194,5 +196,15 @@ mod tests {
             assert!(approved_plan(&format!("{plan}{change}\n"), "1", "2").is_err());
         }
         assert!(approved_plan(plan, "1", "3").is_err());
+        for action in [
+            "lib-new - < 1 **CONFIGURE**\n",
+            "djhx-memo 1 < 2 **CONFIGURE**\n",
+        ] {
+            let missing = plan.replace(action, "");
+            let reversed = missing.replace("\n\n", &format!("\n\n{action}"));
+            for invalid in [missing, reversed, format!("{plan}{action}")] {
+                assert!(approved_plan(&invalid, "1", "2").is_err());
+            }
+        }
     }
 }

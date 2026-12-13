@@ -22,6 +22,6 @@
 
 服务端使用本地持久盘上的 SQLite WAL。恢复 epoch 标识服务器数据世代，协议号约束通信，数据库迁移号约束文件格式，各自独立演进。
 
-原生客户端更新器验证签名目录和制品，安装前需等待编辑器保存和 core 的安装屏障。Ubuntu 24.04 amd64 的受支持正式 DEB 可在应用内下载和授权安装，其他 Linux 渠道保留浏览器入口。`mxm` 独立包使用单独的签名更新目录，核验候选程序后切换，下次调用使用新版。Web 静态文件随 Go 服务部署。[统一发行规则](../spec/release-versioning.md)
+原生客户端更新器验证签名目录和制品，安装前需等待编辑器保存和 core 的安装屏障。[Linux DEB](../spec/linux-deb-updates.md) 按官方构建渠道和架构选择签名目标。取包遵循网络策略，安装另查软件包归属、系统工具、授权与事务状态。安装条件不足时可另存已核验包。`mxm` 独立包使用单独的签名更新目录，核验候选程序后切换，下次调用使用新版。Web 静态文件随 Go 服务部署。[统一发行规则](../spec/release-versioning.md)
 
 [模块接口](../spec/core-api.md) · [存储边界](../spec/client-storage.md) · [架构与性能审查](reviews/architecture-0.3.md)
