@@ -13,6 +13,13 @@ cmp "$feed/stable/current.json" "$STAGING/current.json"
 cmp "$old/downloads.json" "$STAGING/site/downloads.json"
 [[ -d "$STAGING/site" && ! -L "$STAGING/site" && -z "$(find "$STAGING/site" ! -type d ! -type f -print -quit)" ]]
 [[ ! -e "$STAGING/site/updates" && ! -e "$STAGING/site/downloads" && -s "$STAGING/site/index.html" ]]
+# Static-only redeploys cannot change or drop verified release bootstraps.
+for script in install.sh install.ps1; do
+    [[ ! -e "$STAGING/site/$script" && ! -L "$STAGING/site/$script" ]]
+    if [[ -f "$old/$script" && ! -L "$old/$script" ]]; then
+        cp -- "$old/$script" "$STAGING/site/$script"
+    fi
+done
 if diff -qr --exclude=updates "$old" "$STAGING/site" >/dev/null; then
     echo 'Identical static site already live; no switch.'; exit 0
 fi
