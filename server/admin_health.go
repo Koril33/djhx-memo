@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 type trafficWriter struct {
 	http.ResponseWriter
 	status int
+	reason string
 }
 
 func (w *trafficWriter) WriteHeader(status int) {
@@ -34,9 +36,37 @@ type trafficCount struct {
 	Micros   int64 `json:"micros"`
 }
 
+// Only fixed route groups and known server codes enter the in-memory history.
+// Never retain the request path, response body, account, or request ID.
+type requestFailure struct {
+	Group  string `json:"group"`
+	Status int    `json:"status"`
+	Reason string `json:"reason"`
+	Count  int64  `json:"count"`
+	Last   string `json:"last"`
+}
+
 type minuteCount struct {
 	Minute int64 `json:"minute"`
 	trafficCount
+	Failures []requestFailure `json:"failures,omitempty"`
+}
+
+func (b *minuteCount) recordFailure(w *trafficWriter, group string, now time.Time) {
+	reason := "unavailable"
+	switch w.reason {
+	case "SERVER_BUSY", "ATTACHMENTS_DISABLED", "ATTACHMENT_GC_DISABLED", "ATTACHMENT_STORAGE_FULL", "ATTACHMENT_INDEX_INCOMPLETE", "INTERNAL_ERROR":
+		reason = w.reason
+	}
+	for i := range b.Failures {
+		f := &b.Failures[i]
+		if f.Group == group && f.Status == w.status && f.Reason == reason {
+			f.Count++
+			f.Last = stamp(now)
+			return
+		}
+	}
+	b.Failures = append(b.Failures, requestFailure{Group: group, Status: w.status, Reason: reason, Count: 1, Last: stamp(now)})
 }
 
 type serviceTraffic struct {
@@ -97,6 +127,9 @@ func (t *serviceTraffic) finish(w *trafficWriter, group string, start time.Time)
 		*b = minuteCount{Minute: minute}
 	}
 	b.add(w.status, us)
+	if w.status >= http.StatusInternalServerError {
+		b.recordFailure(w, group, now)
+	}
 }
 
 func (t *serviceTraffic) snapshot() (map[string]trafficCount, []minuteCount) {
@@ -113,6 +146,8 @@ func (t *serviceTraffic) snapshot() (map[string]trafficCount, []minuteCount) {
 		if b.Minute != i {
 			b = minuteCount{Minute: i}
 		}
+		// The HTTP response is encoded after the mutex is released.
+		b.Failures = slices.Clone(b.Failures)
 		minutes = append(minutes, b)
 	}
 	return groups, minutes

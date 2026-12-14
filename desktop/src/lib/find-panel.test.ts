@@ -2,7 +2,19 @@ import { describe, it, expect } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { SearchQuery } from '@codemirror/search';
 import { history, undo } from '@codemirror/commands';
-import { replacement } from './find-panel';
+import { incrementalHit, replacement } from './find-panel';
+
+describe('incremental search', () => {
+  it('keeps the current hit while refining and wraps once when necessary', () => {
+    const state = EditorState.create({ doc: 'Mint and mint', selection: { anchor: 9, head: 10 } });
+    const hit = (search: string) => incrementalHit(state, new SearchQuery({ search }));
+    expect(hit('mi')).toMatchObject({ from: 9, to: 11 });
+    expect(hit('mint')).toMatchObject({ from: 9, to: 13 });
+    expect(hit('mint and')).toMatchObject({ from: 0, to: 8 });
+    expect(hit('rose')).toBeUndefined();
+    expect(hit('')).toBeUndefined();
+  });
+});
 
 describe('in-note replacement', () => {
   it('only changes exact selected hits and treats replacement as literal', () => {

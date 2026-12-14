@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,6 +16,13 @@ import (
 	"strings"
 	"time"
 )
+
+// Only fixed stage names may cross the admin boundary. SMTP replies and
+// network errors can contain addresses, credentials or a private URL.
+type deliveryFailure string
+
+func (f deliveryFailure) Error() string { return string(f) }
+func (f deliveryFailure) Unwrap() error { return errDelivery }
 
 func publicIP(ip net.IP) bool {
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
@@ -45,11 +53,11 @@ func publicDial(ctx context.Context, network, address string) (net.Conn, error) 
 	}
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(ips) == 0 {
-		return nil, errDelivery
+		return nil, deliveryFailure("resolve")
 	}
 	for _, ip := range ips {
 		if !publicIP(ip.IP) || ip.Zone != "" {
-			return nil, errDelivery
+			return nil, deliveryFailure("destination")
 		}
 	}
 	var dial net.Dialer
@@ -59,7 +67,7 @@ func publicDial(ctx context.Context, network, address string) (net.Conn, error) 
 			return conn, nil
 		}
 	}
-	return nil, errDelivery
+	return nil, deliveryFailure("connect")
 }
 
 type noticeTransport struct {
@@ -93,6 +101,10 @@ func (t noticeTransport) webhook(ctx context.Context, n notifyConfig, msg notice
 	defer transport.CloseIdleConnections()
 	res, err := transport.RoundTrip(req)
 	if err != nil {
+		var failure deliveryFailure
+		if errors.As(err, &failure) {
+			return failure
+		}
 		return errDelivery
 	}
 	_ = res.Body.Close()
@@ -105,7 +117,11 @@ func (t noticeTransport) webhook(ctx context.Context, n notifyConfig, msg notice
 func (t noticeTransport) email(ctx context.Context, n notifyConfig, msg notice, code string) error {
 	raw, err := t.dial(ctx, "tcp", net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
 	if err != nil {
-		return errDelivery
+		var failure deliveryFailure
+		if errors.As(err, &failure) {
+			return failure
+		}
+		return deliveryFailure("connect")
 	}
 	defer func() { _ = raw.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
@@ -117,25 +133,32 @@ func (t noticeTransport) email(ctx context.Context, n notifyConfig, msg notice, 
 	cfg.ServerName = n.Host
 	conn := raw
 	if n.TLS == "tls" {
-		conn = tls.Client(raw, cfg)
+		secured := tls.Client(raw, cfg)
+		if err = secured.HandshakeContext(ctx); err != nil {
+			return deliveryFailure("smtp_tls")
+		}
+		conn = secured
 	}
 	c, err := smtp.NewClient(conn, n.Host)
 	if err != nil {
-		return errDelivery
+		return deliveryFailure("smtp_greeting")
 	}
 	defer func() { _ = c.Close() }()
 	if n.TLS != "tls" && c.StartTLS(cfg) != nil {
-		return errDelivery
+		return deliveryFailure("smtp_starttls")
 	}
 	if n.User != "" && c.Auth(smtp.PlainAuth("", n.User, n.Secret, n.Host)) != nil {
-		return errDelivery
+		return deliveryFailure("smtp_auth")
 	}
-	if c.Mail(n.From) != nil || c.Rcpt(n.Recipient) != nil {
-		return errDelivery
+	if c.Mail(n.From) != nil {
+		return deliveryFailure("smtp_from")
+	}
+	if c.Rcpt(n.Recipient) != nil {
+		return deliveryFailure("smtp_recipient")
 	}
 	w, err := c.Data()
 	if err != nil {
-		return errDelivery
+		return deliveryFailure("smtp_content")
 	}
 	body := map[string]string{"capacity": "Image storage is nearly full", "disk": "Database disk space is low", "warning": "Image storage threshold reached", "invalid": "Some images are unavailable", "server": "Repeated service errors", "recentErrors": "Recent service errors", "password": "Administrator password changed", "login": "Administrator login limit reached", "registered": "New account registered", "backup": "Local backup", "offsite": "Offsite backup verification", "restore": "Restore drill", "gc": "Image collection", "test": "Notification test"}[msg.Event]
 	content := "DJHX MEMO\r\n" + body + " (" + msg.State + ")\r\n" + msg.Time + "\r\nOpen your instance administration page for details."
@@ -144,7 +167,7 @@ func (t noticeTransport) email(ctx context.Context, n notifyConfig, msg notice, 
 	}
 	_, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: [DJHX MEMO] %s - %s\r\nDate: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", n.From, n.Recipient, body, strings.ToUpper(msg.State), time.Now().Format(time.RFC1123Z), content)
 	if err != nil || w.Close() != nil {
-		return errDelivery
+		return deliveryFailure("smtp_submit")
 	}
 	_ = c.Quit()
 	return nil

@@ -87,7 +87,7 @@ dt,
 .notice {
   font-size: 0.8125rem;
 }
-small {
+small:not([hidden]) {
   display: block;
   font-weight: 400;
 }
@@ -444,6 +444,25 @@ td a:hover {
   align-items: center;
   gap: 0.45rem;
   color: var(--ink);
+}
+.recent-failures {
+  min-width: 0;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.recent-failures summary {
+  color: var(--warning);
+  cursor: pointer;
+}
+.recent-failures div {
+  margin: 0.85rem 0;
+}
+.recent-failures small {
+  display: block;
+  margin-top: 0.2rem;
+}
+.recent-failures p {
+  margin: 0.2rem 0;
 }
 .service-table small {
   text-align: right;
@@ -827,6 +846,22 @@ dialog [role='alert']:empty,
   cursor: pointer;
   color: var(--accent);
   margin-bottom: 1rem;
+}
+.smtp-account {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  width: 100%;
+}
+.smtp-account .field {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+#test-feedback:not(:empty) {
+  max-width: 42rem;
+  margin: 0.7rem 0;
+  color: var(--warning);
 }
 .pair,
 .logo-picker {

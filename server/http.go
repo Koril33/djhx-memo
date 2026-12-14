@@ -245,6 +245,9 @@ func httpStatus(code string) int {
 }
 func writeError(w http.ResponseWriter, r *http.Request, e error) {
 	a := internal(e)
+	if recorder, ok := w.(*trafficWriter); ok {
+		recorder.reason = a.Code
+	}
 	if r.Method == http.MethodHead && attachmentPath(strings.TrimPrefix(r.URL.Path, webPrefix)) {
 		w.Header().Set("X-Memo-Error-Code", a.Code)
 		w.Header().Set("X-Memo-Error-Retryable", strconv.FormatBool(a.Retryable))

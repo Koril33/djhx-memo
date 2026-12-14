@@ -157,6 +157,11 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	status, code := 503, "unavailable"
 	switch {
 	case errors.Is(err, errDelivery):
+		var stage deliveryFailure
+		if errors.As(err, &stage) {
+			writeJSON(w, http.StatusBadGateway, adminData{"error": "delivery", "stage": stage})
+			return
+		}
 		status, code = 502, "delivery"
 	case errors.Is(err, errInput):
 		status, code = 400, "invalid"

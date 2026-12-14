@@ -49,6 +49,10 @@ func TestSiteScopeContentAndHistoricalInvitations(t *testing.T) {
 	if r := get(adminIP + "/"); r.Code != 200 || !strings.Contains(r.Body.String(), "/admin/") || !strings.Contains(r.Body.String(), "Powered by 阳墨随记") {
 		t.Fatal("missing setup")
 	}
+	bodyEN := get(adminIP + "/?lang=en").Body.String()
+	if !strings.Contains(bodyEN, `class="download" href="https://memo.djhx.site/"`) || !strings.Contains(bodyEN, `href="https://github.com/Koril33/djhx-memo"`) || strings.Contains(bodyEN, "/releases/latest") {
+		t.Fatal("welcome page download or repository destination")
+	}
 	if get("http://else.invalid/").Code == 200 || get(adminIP+"/v1/sync/status").Code != 401 {
 		t.Fatal("scope")
 	}
@@ -115,6 +119,62 @@ func TestPauseRetainsUserRevoke(t *testing.T) {
 	f.policy(t, func(p *instancePolicy) { p.SharesPaused = false })
 	if sharePageRequest(t, f.api, "GET", grant.Share.URL).Code != 404 {
 		t.Fatal("revoked link revived")
+	}
+}
+
+func TestRecentFailureDetails(t *testing.T) {
+	f := adminEnv(t, adminIP)
+	f.owner(t)
+	tr := f.api.traffic
+	now := time.Now()
+	tr.started = now.Add(-10 * time.Minute)
+	w := &trafficWriter{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK}
+	req := httptest.NewRequest("GET", "/v1/attachments/private-path", nil)
+	writeError(w, req, apiError("ATTACHMENTS_DISABLED"))
+	// Seed fixed minute buckets rather than sleeping across minute boundaries.
+	add := func(when time.Time, writer *trafficWriter) {
+		minute := when.Unix() / 60
+		b := &tr.history[minute%60]
+		b.Minute = minute
+		b.add(writer.status, 1)
+		b.recordFailure(writer, routeGroup(req.URL.Path), when)
+	}
+	when := now.Add(-time.Minute)
+	add(when, w)
+	_, old := tr.snapshot()
+	add(when, w)
+	d := f.call(t, "overview", adminData{}, 200)
+	if d["incidents"].(map[string]any)["recentErrors"] != "active" {
+		t.Fatal("isolated error missing")
+	}
+	_, recent := tr.snapshot()
+	for _, test := range []struct {
+		history []minuteCount
+		want    int64
+	}{{old, 1}, {recent, 2}} {
+		var seen bool
+		for _, b := range test.history {
+			if b.Minute == when.Unix()/60 && len(b.Failures) == 1 {
+				r := b.Failures[0]
+				seen = r.Group == "images" && r.Status == http.StatusServiceUnavailable && r.Count == test.want && r.Reason == "ATTACHMENTS_DISABLED" && r.Last == stamp(when)
+			}
+		}
+		if !seen {
+			t.Fatal("minute attribution or snapshot isolation")
+		}
+	}
+	add(now.Add(-2*time.Minute), &trafficWriter{status: http.StatusInternalServerError, reason: "private-error"})
+	d = f.call(t, "overview", adminData{}, 200)
+	raw, _ := json.Marshal(d)
+	if d["incidents"].(map[string]any)["server"] != "active" || bytes.Contains(raw, []byte("private-")) || !bytes.Contains(raw, []byte("ATTACHMENTS_DISABLED")) {
+		t.Fatal("repeated error classification or redaction")
+	}
+	tr.history = [60]minuteCount{}
+	add(now.Add(-6*time.Minute), w)
+	d = f.call(t, "overview", adminData{}, 200)
+	inc := d["incidents"].(map[string]any)
+	if inc["server"] != nil || inc["recentErrors"] != nil {
+		t.Fatal("stale HTTP alert")
 	}
 }
 
@@ -215,12 +275,17 @@ func TestMailVerificationAndTransport(t *testing.T) {
 	defer server.Close()
 	tr := noticeTransport{func(context.Context, string, string) (net.Conn, error) { return nil, errDelivery }, server.Client().Transport.(*http.Transport).TLSClientConfig}
 	f.api.transport = &tr
-	f.call(t, "mailTest", adminData{"version": "2"}, 502)
+	failed := f.call(t, "mailTest", adminData{"version": "2"}, 502)
+	if failed["error"] != "delivery" || failed["stage"] != "connect" {
+		t.Fatal("missing SMTP connection guidance")
+	}
 	n, _, _ = loadNotify(ctx, f.store.db, f.epoch)
 	if n.Proof != "" || n.Verified {
 		t.Fatal("failed send changed verification")
 	}
 	captured := make(chan string, 1)
+	reject := make(chan struct{}, 1)
+	reject <- struct{}{}
 	tr.dial = func(context.Context, string, string) (net.Conn, error) {
 		a, b := net.Pipe()
 		go func() {
@@ -239,7 +304,12 @@ func TestMailVerificationAndTransport(t *testing.T) {
 				case "EHLO":
 					write("250-localhost\r\n250 AUTH PLAIN")
 				case "AUTH":
-					write("235 ok")
+					select {
+					case <-reject:
+						write("535 do not echo " + in.User)
+					default:
+						write("235 ok")
+					}
 				case "DATA":
 					write("354 send")
 					for {
@@ -264,6 +334,14 @@ func TestMailVerificationAndTransport(t *testing.T) {
 			}
 		}()
 		return a, nil
+	}
+	failed = f.call(t, "mailTest", adminData{"version": "2"}, 502)
+	if failed["error"] != "delivery" || failed["stage"] != "smtp_auth" || len(failed) != 2 {
+		t.Fatal("SMTP login failure not sanitized")
+	}
+	d := f.call(t, "overview", adminData{}, 200)
+	if len(d["incidents"].(map[string]any)) > 0 || d["notify"].(map[string]any)["pending"] != false {
+		t.Fatal("admin test counted as service incident or verification")
 	}
 	f.call(t, "mailTest", adminData{"version": "2"}, 200)
 	f.call(t, "verifyMail", adminData{"version": "3", "code": "wrong"}, 400)

@@ -71,6 +71,30 @@ async function run() {
         await page.locator('#auth button').click();
         await waitForView();
       };
+      await page.goto(address.origin + '/?lang=en');
+      assert.equal(
+        await page.locator('.download').getAttribute('href'),
+        'https://memo.djhx.site/',
+      );
+      const addr = page.locator('#origin');
+      assert.equal(await addr.textContent(), address.origin);
+      assert(
+        await page.evaluate(() => {
+          const center = (selector) => {
+            const rect = document
+              .querySelector(selector)
+              .getBoundingClientRect();
+            return rect.y + rect.height / 2;
+          };
+          const diff = (selector) =>
+            Math.abs(center(selector) - center('#origin'));
+          return (
+            diff('#copy') < 2 &&
+            (innerWidth < 580 || diff('#address-label') < 2) &&
+            document.documentElement.scrollWidth <= innerWidth
+          );
+        }),
+      );
       await page.goto(address.origin + '/admin');
       await page.locator('#auth').waitFor();
       if (engine === 'chromium') {
@@ -103,6 +127,65 @@ async function run() {
           ),
         );
       }
+      // Inject a redacted incident into the local overview so the browser can
+      // exercise the disclosure without breaking a real storage backend.
+      const overview = '**/admin/api/overview';
+      await page.route(overview, async (route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        data.incidents.recentErrors = 'active';
+        data.history = [
+          {
+            errors: 2,
+            failures: [
+              {
+                group: 'images',
+                status: 503,
+                reason: 'ATTACHMENTS_DISABLED',
+                count: 2,
+                last: data.now,
+              },
+            ],
+          },
+        ];
+        Object.assign(data.notify.form, {
+          host: 'smtp.example.invalid',
+          user: 'tester',
+          from: email,
+          recipient: email,
+          tls: 'tls',
+        });
+        await route.fulfill({ response, json: data });
+      });
+      await page.goto(address.origin + '/admin/#alerts');
+      await page.locator('.recent-failures summary').click();
+      assert(
+        await page
+          .locator('.recent-failures[open]')
+          .innerText()
+          .then((text) => text.includes('HTTP 503')),
+      );
+      assert.equal(new URL(page.url()).hash, '#alerts');
+      await page.route('**/admin/api/mailTest', (route) =>
+        route.fulfill({
+          status: 502,
+          json: { error: 'delivery', stage: 'smtp_auth' },
+        }),
+      );
+      await page.goto(address.origin + '/admin/#alerts?tab=channels');
+      await click('mailTest');
+      await page.locator('#test-feedback[role=alert]').waitFor();
+      assert(
+        (await page.locator('#test-feedback').innerText()).includes('PLAIN'),
+      );
+      await click('useSender');
+      assert.equal(
+        await page.locator('#channels [name=user]').inputValue(),
+        email,
+      );
+      assert(await page.locator('[data-action=mailTest]').isDisabled());
+      await page.unroute('**/admin/api/mailTest');
+      await page.unroute(overview);
       const theme = page.locator('[data-action="theme"]');
       const oldLabel = await theme.getAttribute('aria-label');
       await click('theme');
@@ -111,6 +194,7 @@ async function run() {
       await page.waitForFunction(
         () => !document.querySelector('#app').hasAttribute('aria-busy'),
       );
+      if (width < 600) await click('menu');
       await page.locator('a[href="#basic"]').last().click();
       await input('name', '<em>试用实例</em>');
       await page.locator('#policy button').click();

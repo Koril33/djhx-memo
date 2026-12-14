@@ -86,17 +86,6 @@ const issues = () => ({
       'Less than 256 MiB of free disk space.',
     ),
   ],
-  server: [
-    'status',
-    t(
-      '服务端多次出错，请检查同步和写入状态。',
-      'Repeated server errors. Check sync and writes.',
-    ),
-  ],
-  recentErrors: [
-    'status',
-    t('最近 5 分钟出现服务端错误。', 'Server errors in the last 5 minutes.'),
-  ],
   password: [
     'audit',
     t(
@@ -122,6 +111,10 @@ export function alerts(d) {
   for (const [k, state] of Object.entries(d.incidents)) {
     if (k === 'registered' && !d.notify.form.events.includes('registration'))
       continue;
+    if (k === 'server' || k === 'recentErrors') {
+      items.push([null, k]);
+      continue;
+    }
     const detail =
       k === 'warning' || k === 'capacity'
         ? ' ' + bytes(d.stats.bytes) + ' / ' + bytes(d.capacity)
@@ -181,12 +174,15 @@ function channels(d) {
    p.tls,
    [
      ['starttls', 'STARTTLS'],
-     ['tls', 'TLS'],
+     ['tls', t('直接 TLS', 'Implicit TLS')],
    ],
  )}</div>
- ${input(t('用户名', 'Username'), 'user', p.user)}
- ${input(t('密码或授权码', 'Password or app password'), 'secret', '', 'password', h`autocomplete="new-password"`, n.hasSecret ? t('已保存。留空保留，变更服务器或用户名时须重新输入。', 'Saved. Enter again when changing servers or users.') : '')}
+ <small id="smtp-hint" ${p.host.toLowerCase() !== 'smtp.163.com' ? 'hidden' : ''}>${t('网易 163 邮箱可使用 587 或 465 端口和直接 TLS，登录账号填写完整邮箱，密码填写客户端授权码。', 'For 163 Mail, use implicit TLS on port 587 or 465, your full email address and an app password.')}</small>
  ${input(t('发件邮箱', 'From'), 'from', p.from, 'email')}
+ <div class="smtp-account">${input(t('SMTP 登录账号', 'SMTP username'), 'user', p.user, 'text', h`autocomplete="off" autocapitalize="none" spellcheck="false"`)}
+ ${btn('useSender', t('使用发件邮箱', 'Use sender address'), 'quiet')}</div>
+ <small>${t('通常填写完整邮箱地址。仅在邮件服务器允许免登录时，账号和密码都留空。', 'Most providers require the full email address. Leave both fields empty only for a relay without authentication.')}</small>
+ ${input(t('密码或授权码', 'Password or app password'), 'secret', '', 'password', h`autocomplete="new-password"`, n.hasSecret ? t('已保存。留空保留。更换服务器、端口、加密方式或账号后须重新输入。', 'Saved. Enter again when changing the host, port, security or username.') : '')}
  ${input(t('收件邮箱', 'To'), 'recipient', p.recipient || d.email, 'email', '', n.verified ? t('已验证', 'Verified') : t('尚未验证', 'Not verified'))}
  ${p.host && toggle(t('清除邮件配置', 'Clear email configuration'), 'eraseMail', false)}
  ${title('Webhook')}
@@ -207,6 +203,7 @@ function channels(d) {
  )}</div>
  ${save()}</form>
  ${title(t('测试已保存的渠道', 'Test saved channels'))}
+ <div id="test-feedback" role="status"></div>
  <div class="checks"><div class="actions">${p.host ? btn('mailTest', t('发送测试邮件', 'Send test email')) : t('邮件未配置', 'No mail server')}${channelStatus(d, 'mail')}</div>
  ${n.pending && h`<form id="verifyMail">${input(t('邮件验证码（10 分钟有效）', 'Email code (10 min)'), 'code', '', 'text', h`autocomplete="one-time-code" required pattern="[0-9]{6}" inputmode="numeric"`)}${submit(t('验证邮箱', 'Verify email'))}</form>`}
  <div class="actions">${n.hasHook ? btn('hookTest', t('测试 Webhook', 'Test webhook')) : t('Webhook 未配置', 'No webhook')}${channelStatus(d, 'hook')}</div></div>`;

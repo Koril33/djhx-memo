@@ -203,7 +203,7 @@ func (s *Server) checkChannel(ctx context.Context, tx *sql.Tx, cmd string, in ad
 	}
 	if cmd != "verifyMail" {
 		if err = s.sendNotice(ctx, n, cmd == "mailTest", notice{Event: "test", State: "test", Time: stamp(now)}, code); err != nil {
-			return nil, errDelivery
+			return nil, err
 		}
 	}
 	if cmd == "mailTest" {

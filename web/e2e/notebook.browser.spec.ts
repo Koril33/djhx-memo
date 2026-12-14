@@ -231,7 +231,20 @@ test('uses one dismissible menu at a time and persists one undoable replacement'
   await editor.press('Control+h');
   const panel = page.locator('.memo-find-panel');
   await expect(panel.locator('.memo-replace-row')).toBeVisible();
-  await panel.locator('.memo-find-input').fill('one');
+  const find = panel.locator('.memo-find-input');
+  await find.pressSequentially('one');
+  await expect(find).toHaveValue('one');
+  await expect(panel.locator('.memo-find-count')).toContainText('1 / 3');
+  await find.press('Enter');
+  await expect(panel.locator('.memo-find-count')).toContainText('2 / 3');
+  await find.press('ArrowLeft');
+  await find.press('Backspace');
+  await expect(find).toHaveValue('oe');
+  await find.pressSequentially('n');
+  await expect(find).toHaveValue('one');
+  expect(
+    await find.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]),
+  ).toEqual([2, 2]);
   await panel.locator('.memo-find-word').click();
   await expect(panel.locator('.memo-find-count')).toContainText('/ 2');
   await panel.locator('.memo-replace-row input').fill('two');

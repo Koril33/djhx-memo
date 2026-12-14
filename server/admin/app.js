@@ -35,6 +35,55 @@ let session = '',
   view,
   serial = 0;
 function message(failure) {
+  if (failure?.code === 'delivery') {
+    const hint = {
+      resolve: t(
+        '无法解析服务器地址，请核对主机名和实例 DNS。',
+        'Cannot resolve the server. Check the host name and DNS.',
+      ),
+      destination: t(
+        '目标解析到了非公网地址，无法连接。',
+        'The destination resolves to a non-public address.',
+      ),
+      connect: t(
+        '无法连接服务器，请核对端口及出站网络。',
+        'Cannot connect. Check the port and outbound network.',
+      ),
+      smtp_greeting: t(
+        '未收到 SMTP 欢迎消息。请核对端口是否要求直接 TLS。',
+        'No SMTP greeting. Check whether this port requires implicit TLS.',
+      ),
+      smtp_tls: t(
+        '直接 TLS 握手失败。请检查证书和端口，确认是否需要 STARTTLS。',
+        'TLS handshake failed. Check the certificate and whether this port requires STARTTLS.',
+      ),
+      smtp_starttls: t(
+        '无法升级到 STARTTLS。请检查证书和服务器的加密方式。',
+        'STARTTLS failed. Check certificate and encryption settings.',
+      ),
+      smtp_auth: t(
+        'SMTP 登录失败。请确认服务已开启，使用完整邮箱和客户端授权码，并检查是否支持 PLAIN 认证。',
+        'SMTP login failed. Check SMTP access, the full email address, app password and PLAIN support.',
+      ),
+      smtp_from: t(
+        '发件地址未获接受。请确认登录账号有权使用这个发件邮箱。',
+        'Sender not accepted. Check that this account can send from this address.',
+      ),
+      smtp_recipient: t(
+        '收件地址未获接受。请核对收件邮箱。',
+        'Recipient not accepted. Check the destination address.',
+      ),
+      smtp_content: t(
+        '服务器未允许提交邮件。请核对发信限制。',
+        'Server did not accept message submission. Check sending limits.',
+      ),
+      smtp_submit: t(
+        '未收到邮件提交成功的确认。请先检查收件箱及发信限制。',
+        'Submission was not confirmed. Check your inbox and sending limits before retrying.',
+      ),
+    }[failure.stage];
+    if (hint) return hint;
+  }
   return (
     {
       delivery: t(
@@ -86,7 +135,7 @@ async function api(action, data = {}) {
     signal: AbortSignal.timeout(15000),
   });
   const out = await response.json();
-  if (!response.ok) throw { code: out.error };
+  if (!response.ok) throw { code: out.error, stage: out.stage };
   return out;
 }
 function close(refresh = false) {
@@ -283,7 +332,12 @@ async function execute(action, data) {
   } catch (failure) {
     if (id !== serial) return;
     if (failure.code === 'expired') signIn(message(failure));
-    else if (
+    else if (failure.code === 'delivery' && $('#test-feedback')) {
+      const feedback = $('#test-feedback');
+      feedback.setAttribute('role', 'alert');
+      feedback.textContent = message(failure);
+      feedback.scrollIntoView({ block: 'nearest' });
+    } else if (
       ['changed', 'unavailable', 'delivery', undefined].includes(
         failure.code,
       ) &&
@@ -302,6 +356,36 @@ async function execute(action, data) {
     if (submit) submit.disabled = false;
   }
 }
+function checkChannelEdits() {
+  const form = $('#channels');
+  const feedback = $('#test-feedback');
+  if (!form || !feedback) return false;
+  const dirty = [...form.elements].some((field) => {
+    if (field instanceof HTMLSelectElement)
+      return !field.selectedOptions[0]?.defaultSelected;
+    if (!(field instanceof HTMLInputElement)) return false;
+    return field.type === 'checkbox'
+      ? field.checked !== field.defaultChecked
+      : field.value !== field.defaultValue;
+  });
+  $('#smtp-hint').hidden =
+    form.elements.host.value.trim().toLowerCase() !== 'smtp.163.com';
+  for (const button of document.querySelectorAll(
+    '[data-action=mailTest],[data-action=hookTest]',
+  ))
+    button.disabled = dirty;
+  feedback.setAttribute('role', 'status');
+  feedback.textContent = dirty
+    ? t(
+        '渠道设置已修改，请先保存再测试。',
+        'Save your channel changes before testing.',
+      )
+    : '';
+  return dirty;
+}
+document.addEventListener('input', (e) => {
+  if (e.target.closest('#channels')) checkChannelEdits();
+});
 document.addEventListener('change', async (e) => {
   if (e.target.id !== 'logo') return;
   const file = e.target.files?.[0];
@@ -375,6 +459,25 @@ document.addEventListener('submit', (e) => {
       ])
         notify[key] = fields[key].trim();
       notify.port = Number(fields.port);
+      if (
+        !fields.eraseMail &&
+        !fields.secret &&
+        model.notify.hasSecret &&
+        ['host', 'port', 'tls', 'user'].some(
+          (key) => notify[key] !== model.notify.form[key],
+        )
+      ) {
+        const secret = form.elements.secret;
+        secret.setCustomValidity(
+          t(
+            '连接设置已更改，请重新输入密码或授权码。',
+            'Re-enter the password for the changed connection.',
+          ),
+        );
+        secret.reportValidity();
+        secret.setCustomValidity('');
+        return;
+      }
       notify.secret = fields.secret;
       for (const key of ['hook', 'mail', 'eraseMail', 'eraseHook'])
         notify[key] = !!fields[key];
@@ -438,8 +541,20 @@ document.addEventListener('click', async (e) => {
       button.replaceWith(temp.firstElementChild);
       $('[data-action="theme"]').focus({ preventScroll: true });
       break;
+    case 'useSender': {
+      const fields = $('#channels').elements;
+      if (!fields.from.value.trim() || !fields.from.reportValidity()) {
+        fields.from.focus();
+        return;
+      }
+      fields.user.value = fields.from.value.trim();
+      checkChannelEdits();
+      fields.secret.focus();
+      break;
+    }
     case 'mailTest':
     case 'hookTest':
+      if (checkChannelEdits()) return;
       execute(key, { version: model.notify.version });
       break;
     case 'language':
@@ -510,7 +625,9 @@ function canRefresh() {
     !dialog.open &&
     !app.hasAttribute('aria-busy') &&
     !!$('#view') &&
-    ['home', 'sync', 'status', 'resources'].includes(view?.page) &&
+    (['home', 'sync', 'status', 'resources'].includes(view?.page) ||
+      (view?.page === 'alerts' &&
+        $('.subnav [aria-current="page"]')?.hash === '#alerts?tab=current')) &&
     !$('#view').contains(document.activeElement) &&
     !window.getSelection()?.toString()
   );
@@ -522,7 +639,10 @@ setInterval(async () => {
     const d = await api('overview');
     if (id !== serial || !canRefresh()) return;
     model = d;
+    const expanded = $('.recent-failures')?.open;
     render($('#view'), screen(view.page, d));
+    const failures = $('.recent-failures');
+    if (failures && expanded !== undefined) failures.open = expanded;
     $('.refresh small').textContent =
       t('更新于 ', 'Updated ') + time(d.now, true);
     const bar = document.createElement('div');

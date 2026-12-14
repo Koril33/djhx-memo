@@ -202,8 +202,74 @@ function traffic(d, keys) {
  })}</tbody></table></div>
  <p>${t('累计自 ', 'Since ')}${time(d.started)}</p>`;
 }
-const notices = (d) =>
-  h`<div class="checks">${warnings(d).length ? warnings(d).map(([key, message]) => jump(key, message)) : h`<p>${t('当前没有待处理的告警。', 'No active alerts.')}</p>`}</div>`;
+function nextStep(reason, status) {
+  switch (reason) {
+    case 'ATTACHMENTS_DISABLED':
+      return t(
+        '检查图片服务是否已开启，以及账号是否在允许范围内。',
+        'Check image service and account access settings.',
+      );
+    case 'ATTACHMENT_GC_DISABLED':
+    case 'ATTACHMENT_INDEX_INCOMPLETE':
+      return t(
+        '检查图片回收任务和引用索引是否就绪。',
+        'Check the image collection job and reference index.',
+      );
+    case 'ATTACHMENT_STORAGE_FULL':
+      return t(
+        '检查图片用量和磁盘剩余空间。',
+        'Check image usage and free disk space.',
+      );
+    case 'SERVER_BUSY':
+      return t(
+        '服务暂时繁忙。稍后重试，持续失败时检查磁盘和数据库。',
+        'Service busy. Retry shortly. If it persists, check disk and database health.',
+      );
+    default:
+      return status === 503
+        ? t(
+            '服务暂不可用。稍后重试，持续失败时检查服务配置和运行日志。',
+            'Service unavailable. Retry shortly, then check configuration and service logs.',
+          )
+        : t(
+            '如再次发生，请按时间和服务类别检查主机上的服务日志。',
+            'If it recurs, check the service logs on the host at the indicated time.',
+          );
+  }
+}
+
+function recentFailures(d, open = false) {
+  const minutes = d.history.slice(-5);
+  const count = minutes.reduce((sum, b) => sum + b.errors, 0);
+  if (!count) return '';
+  const groups = new Map();
+  for (const minute of minutes) {
+    for (const row of minute.failures || []) {
+      const key = [row.group, row.status, row.reason].join('/');
+      const prior = groups.get(key);
+      groups.set(key, { ...row, count: row.count + (prior?.count || 0) });
+    }
+  }
+  const rows = [...groups.values()].sort((a, b) =>
+    b.last.localeCompare(a.last),
+  );
+  const names = [...new Set(rows.map((r) => labels()[r.group]))].join(
+    t('、', ', '),
+  );
+  return h`<details class="recent-failures" ${open ? 'open' : ''}>
+    <summary>${t('近 5 分钟有 ' + count + ' 次业务请求失败', count + ' failed requests in the last 5 minutes')}${names && ' · ' + names}</summary>
+    ${rows.map(
+      (r) => h`<div><strong>${labels()[r.group]} · HTTP ${r.status}</strong>
+      <small>${r.count}${t(' 次，最近发生于 ', r.count === 1 ? ' occurrence, last at ' : ' occurrences, last at ')}${time(r.last, true)}</small>
+      <p>${nextStep(r.reason, r.status)}</p></div>`,
+    )}
+    <small>${t('仅统计业务请求返回的 5xx，不含管理操作或通知测试。近 5 分钟无错误后告警自动解除。', 'Counts 5xx responses to application requests only. Admin calls and delivery tests are excluded. Clears after five error-free minutes.')}</small>
+  </details>`;
+}
+function notices(d) {
+  const items = warnings(d);
+  return h`<div class="checks">${items.length ? items.map(([key, message]) => (key ? jump(key, message) : recentFailures(d))) : h`<p>${t('当前没有待处理的告警。', 'No active alerts.')}</p>`}</div>`;
+}
 function overview(d) {
   const L = labels(),
     n = d.stats;
@@ -269,7 +335,7 @@ export function screen(k, d) {
  <progress value="${n.bytes}" max="${d.capacity}" aria-label="${L.images}"></progress>
  ${settings(opt(t('暂停新上传', 'Pause uploads'), 'uploadsPaused', f.upload, t('原有图片仍可读取和导出。', 'Existing images remain readable and exportable.')), num(t('默认账号额度 (MiB)', 'Default quota (MiB)'), 'quota', p.quota, 1, 2560, t('降低额度会限制新上传，保留原有数据。', 'A lower quota limits new uploads and preserves stored files.')))}`;
     case 'status':
-      return h`${title(L.status)}${serviceTable(d)}${title(t('请求统计', 'Request statistics'))}${traffic(d, Object.keys(d.groups))}`;
+      return h`${title(L.status)}${recentFailures(d, true)}${serviceTable(d)}${title(t('累计请求统计', 'Requests since startup'))}${traffic(d, Object.keys(d.groups))}`;
     case 'resources':
       return h`${chart(d)}${title(t('资源使用', 'Resource usage'))}${disk()}${title(t('外部监控', 'External monitoring'))}${pairs([['Prometheus', state(f.metrics)]])}<p>${t('主机可配置 --metrics-token-file，供本机采集器访问 /admin/metrics。', 'Set --metrics-token-file on the host for a local collector at /admin/metrics.')}</p>`;
     case 'site':

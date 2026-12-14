@@ -17,6 +17,19 @@ type Hit = { from: number; to: number; precise: boolean; match?: RegExpExecArray
 const hits = (state: EditorState, query: SearchQuery) =>
   query.getCursor(state) as unknown as Iterable<Hit>;
 
+// While typing, keep the current hit if the longer query still matches there.
+// CodeMirror's findNext deliberately selects the entire active search field.
+export function incrementalHit(state: EditorState, query: SearchQuery) {
+  if (!query.valid) return;
+  const anchor = state.selection.main.from;
+  let first: Hit | undefined;
+  for (const hit of hits(state, query)) {
+    first ??= hit;
+    if (hit.from >= anchor) return hit;
+  }
+  return first;
+}
+
 function expanded(text: string, match?: RegExpExecArray) {
   if (!match) return text;
   return text.replace(/\$([$&]|[1-9]\d?)/g, (raw: string, k: string) => {
@@ -131,8 +144,15 @@ export function createFindPanel(view: EditorView, t: Translator): Panel {
       regexp: pressed(regex),
     });
     if (!q.eq(getSearchQuery(view.state))) {
-      view.dispatch({ effects: setSearchQuery.of(q) });
-      if (q.valid) findNext(view);
+      const hit = incrementalHit(view.state, q);
+      const change = setSearchQuery.of(q);
+      if (hit) {
+        view.dispatch({
+          effects: [change, EditorView.scrollIntoView(hit.from)],
+          selection: { anchor: hit.from, head: hit.to },
+          userEvent: 'select.search',
+        });
+      } else view.dispatch({ effects: change });
     }
     draw();
   }
@@ -202,6 +222,10 @@ export function createFindPanel(view: EditorView, t: Translator): Panel {
   });
   dom.addEventListener('keydown', (e) => {
     if (composing || e.isComposing || e.keyCode === 229) return;
+    const caret =
+      e.target === search
+        ? ([search.selectionStart, search.selectionEnd, search.selectionDirection] as const)
+        : null;
     if (e.key === 'Enter' && (e.target === search || e.target === replace)) {
       e.preventDefault();
       if (e.target === replace) apply(false);
@@ -210,6 +234,9 @@ export function createFindPanel(view: EditorView, t: Translator): Panel {
       e.preventDefault();
       expand(true);
     } else if (runScopeHandlers(view, e, 'search-panel')) e.preventDefault();
+    // Explicit navigation (Enter, F3, Mod-G) may select the input too.
+    if (caret && e.defaultPrevented && view.root.activeElement === search)
+      search.setSelectionRange(caret[0], caret[1], caret[2] ?? undefined);
   });
   return {
     dom,
