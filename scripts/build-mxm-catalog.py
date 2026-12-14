@@ -24,7 +24,9 @@ def write_installers(payload, assets):
                 or type(item["size"]) is not int or item["size"] <= 0):
             raise ValueError("invalid installer release pins")
         template = (ROOT / "cli/install" / (script + ".in")).read_text(encoding="ascii")
-        for key, value in (("VERSION", version), ("ARCHIVE_URL", url), ("SIZE", str(item["size"])), ("SHA256", item["sha256"])):
+        mirror = f"https://memo.djhx.site/downloads/releases/v{version}/mxm-{version}-{suffix}"
+        for key, value in (("VERSION", version), ("MIRROR_URL", mirror), ("ARCHIVE_URL", url),
+                           ("SIZE", str(item["size"])), ("SHA256", item["sha256"])):
             template = template.replace(f"@{key}@", value)
         with (assets / script).open("xb") as out:
             out.write(template.encode("ascii"))

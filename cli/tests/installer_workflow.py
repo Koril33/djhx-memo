@@ -88,7 +88,13 @@ def exercise(engine, launcher, work):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            valid = script.read_text("ascii").replace(release, base)
+            mirror = f"https://memo.djhx.site/downloads/releases/v{version}/"
+            generated = script.read_text("ascii")
+            assert generated.index(mirror) < generated.index(release)
+            valid = generated.replace(release, base).replace(mirror, base + "mirror/")
+            (work / "mirror").mkdir()
+            primary = work / "mirror" / package.name
+            primary.write_bytes(b"bad mirror")
             script.write_text(valid, encoding="ascii")
             url = base + script.name
             cmd = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-c",
@@ -109,6 +115,7 @@ def exercise(engine, launcher, work):
             with package.open("r+b") as archive:
                 archive.write(first)
             msg = install(True)
+            assert b"Trying GitHub" in msg
             assert b"Name conflict" in msg and str(decoy_dir).encode() in msg
             app = dest / ("mxm" + ext)
             root = work / "private notes"
@@ -158,6 +165,11 @@ def exercise(engine, launcher, work):
             local = doctor()
             assert local["healthy"] and local["sync"]["state"] == "local_only"
             assert "private sentinel" not in json.dumps(local) and str(root) not in str(local)
+            shutil.copyfile(package, primary)
+            package.rename(work / "github-offline")
+            env["MXM_INSTALL_DIR"] = str(work / "mirror only")
+            assert b"Trying GitHub" not in install(True)
+            env["MXM_INSTALL_DIR"] = str(dest)
             assert install(False) and app.is_file() and decoy.read_bytes() == body.encode() and not marker.exists()
             if not WINDOWS:
                 decoy.unlink()

@@ -210,7 +210,71 @@ main {
 }
 .subtitle { margin: 0; color: var(--mute); font-size: 18px; }
 
-.downloads { position: relative; width: fit-content; max-width: 100%; margin-top: 34px; }
+.download-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 34px; }
+.downloads { position: relative; width: fit-content; max-width: 100%; }
+.cli-toggle, .cli-panel button {
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--current);
+  background: transparent;
+  cursor: pointer;
+}
+.cli-toggle {
+  min-height: 52px;
+  padding: 8px 15px;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--fg);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.cli-toggle:hover, .cli-toggle[aria-expanded="true"] {
+  color: var(--current);
+  border-color: color-mix(in srgb, var(--acc) 42%, var(--line));
+  background: var(--glass-solid);
+}
+.cli-toggle[aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
+.cli-panel {
+  max-width: 550px;
+  margin-top: 18px;
+  background: var(--glass-solid);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 13px;
+}
+.cli-tools, .cli-systems, .cli-links { display: flex; align-items: center; flex-wrap: wrap; }
+.cli-tools { justify-content: space-between; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.cli-systems { gap: 2px; }
+.cli-panel button { padding: 6px 4px; font-size: inherit; }
+.cli-systems button { padding-inline: 9px; color: var(--mute); border-radius: 8px; }
+.cli-systems button[aria-pressed="true"] { color: var(--current); background: var(--pane); }
+.cli-panel .icon { width: 15px; height: 15px; }
+.cli-panel code { font: 14px/1.6 var(--mono); user-select: text; }
+[data-cli] > code { display: block; padding: 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cli-links { gap: 2px 16px; padding-inline: 16px; color: var(--current); }
+.cli-links a { text-decoration: none; }
+.cli-links button { padding-inline: 0; }
+.cli-links a:hover, .cli-links button:hover, #cli-copy:hover { text-decoration: underline; text-underline-offset: 4px; }
+.cli-update { margin: 4px 16px 13px; color: var(--mute); }
+.cli-update code { font-size: 13px; color: var(--fg); }
+@media (max-width: 440px) {
+  .seg span { padding-inline: 8px; }
+  .brand { gap: 6px; font-size: 15px; }
+  .download-actions { gap: 10px; }
+  .cli-tools { padding: 7px; font-size: 12px; }
+  .cli-systems button { padding-inline: 6px; }
+  .cli-links { gap: 2px 12px; }
+  [data-cli] > code { font-size: 13px; padding-inline: 12px; }
+  .cli-toggle { min-height: 44px; }
+}
+@media (pointer: coarse) {
+  .cli-panel button, .cli-links a { min-height: 44px; }
+  .cli-links a { display: inline-flex; align-items: center; gap: 4px; }
+}
 .split-button { display: flex; }
 .primary-download, .platform-toggle {
   display: inline-flex;

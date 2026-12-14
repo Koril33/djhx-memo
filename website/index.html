@@ -66,41 +66,79 @@
           <h1 id="hero-title" lang="en">DJHX MEMO</h1>
           <p class="subtitle" data-i18n="hero.sub">本地优先，按需云同步。</p>
 
-          <div class="downloads" id="downloads">
-            <div class="split-button" id="download-split" hidden>
-              <a class="primary-download" id="primary-download" target="_blank" rel="noopener noreferrer" hidden>
-                <svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg>
-                <span></span>
-              </a>
-              <button class="primary-download" id="choose-platform" type="button" aria-haspopup="menu" aria-controls="download-menu" aria-expanded="false" hidden>
-                <svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg>
-                <span data-i18n="download.pick">选择平台下载</span>
-              </button>
-              <button class="platform-toggle" id="platform-toggle" type="button" aria-haspopup="menu" aria-controls="download-menu" aria-expanded="false" aria-label="选择平台下载" data-i18n-aria="download.pick">
-                <svg class="icon" aria-hidden="true"><use href="#chevron-down"/></svg>
-              </button>
+          <div class="download-actions">
+            <div class="downloads" id="downloads">
+              <div class="split-button" id="download-split" hidden>
+                <a class="primary-download" id="primary-download" target="_blank" rel="noopener noreferrer" hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg>
+                  <span></span>
+                </a>
+                <button class="primary-download" id="choose-platform" type="button" aria-haspopup="menu" aria-controls="download-menu" aria-expanded="false" hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg>
+                  <span data-i18n="download.pick">选择平台下载</span>
+                </button>
+                <button class="platform-toggle" id="platform-toggle" type="button" aria-haspopup="menu" aria-controls="download-menu" aria-expanded="false" aria-label="选择平台下载" data-i18n-aria="download.pick">
+                  <svg class="icon" aria-hidden="true"><use href="#chevron-down"/></svg>
+                </button>
+              </div>
+              <div class="download-menu glass" id="download-menu" aria-label="选择平台下载" data-i18n-aria="download.pick">
+                <a class="platform-option" data-platform="windows" data-version="%MEMO_WINDOWS_VERSION%" href="%MEMO_WINDOWS_URL%" target="_blank" rel="noopener noreferrer">
+                  <svg class="icon os-windows" aria-hidden="true"><use href="#os-windows"/></svg>
+                  <span><strong>Windows</strong><small class="current-system" data-i18n="download.current" hidden>当前系统</small><small class="platform-spec">x64, EXE</small></span>
+                  <svg class="icon option-download" aria-hidden="true"><use href="#download-icon"/></svg>
+                </a>
+                <a class="platform-option" data-platform="linux" data-version="%MEMO_LINUX_VERSION%" href="%MEMO_LINUX_URL%" target="_blank" rel="noopener noreferrer">
+                  <svg class="icon" aria-hidden="true"><use href="#os-linux"/></svg>
+                  <span><strong>Linux</strong><small class="current-system" data-i18n="download.current" hidden>当前系统</small><small class="platform-spec">amd64, DEB</small></span>
+                  <svg class="icon option-download" aria-hidden="true"><use href="#download-icon"/></svg>
+                </a>
+                <a class="platform-option" data-platform="android" data-version="%MEMO_ANDROID_VERSION%" href="%MEMO_ANDROID_URL%" target="_blank" rel="noopener noreferrer">
+                  <svg class="icon" aria-hidden="true"><use href="#os-android"/></svg>
+                  <span><strong>Android</strong><small class="current-system" data-i18n="download.current" hidden>当前系统</small><small class="platform-spec">Android 10+, APK</small></span>
+                  <svg class="icon option-download" aria-hidden="true"><use href="#download-icon"/></svg>
+                </a>
+                <a class="release-link" data-release-link href="%MEMO_RELEASE_URL%" target="_blank" rel="noopener noreferrer" data-i18n="download.release">GitHub 备用下载与发布说明</a>
+              </div>
             </div>
-            <div class="download-menu glass" id="download-menu" aria-label="选择平台下载" data-i18n-aria="download.pick">
-              <a class="platform-option" data-platform="windows" data-version="%MEMO_WINDOWS_VERSION%" href="%MEMO_WINDOWS_URL%" target="_blank" rel="noopener noreferrer">
-                <svg class="icon os-windows" aria-hidden="true"><use href="#os-windows"/></svg>
-                <span><strong>Windows</strong><small class="current-system" data-i18n="download.current" hidden>当前系统</small><small class="platform-spec">x64, EXE</small></span>
-                <svg class="icon option-download" aria-hidden="true"><use href="#download-icon"/></svg>
-              </a>
-              <a class="platform-option" data-platform="linux" data-version="%MEMO_LINUX_VERSION%" href="%MEMO_LINUX_URL%" target="_blank" rel="noopener noreferrer">
-                <svg class="icon" aria-hidden="true"><use href="#os-linux"/></svg>
-                <span><strong>Linux</strong><small class="current-system" data-i18n="download.current" hidden>当前系统</small><small class="platform-spec">amd64, DEB</small></span>
-                <svg class="icon option-download" aria-hidden="true"><use href="#download-icon"/></svg>
-              </a>
-              <a class="platform-option" data-platform="android" data-version="%MEMO_ANDROID_VERSION%" href="%MEMO_ANDROID_URL%" target="_blank" rel="noopener noreferrer">
-                <svg class="icon" aria-hidden="true"><use href="#os-android"/></svg>
-                <span><strong>Android</strong><small class="current-system" data-i18n="download.current" hidden>当前系统</small><small class="platform-spec">Android 10+, APK</small></span>
-                <svg class="icon option-download" aria-hidden="true"><use href="#download-icon"/></svg>
-              </a>
-              <a class="release-link" data-release-link href="%MEMO_RELEASE_URL%" target="_blank" rel="noopener noreferrer" data-i18n="download.release">GitHub 备用下载与发布说明</a>
-            </div>
+            <button id="cli-toggle" class="cli-toggle" type="button" aria-expanded="false" aria-controls="cli-panel" hidden>
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"/></svg>
+              <span data-i18n="cli.label">命令行 mxm</span>
+              <svg class="icon" aria-hidden="true"><use href="#chevron-down"/></svg>
+            </button>
           </div>
           <p class="download-caption" id="download-caption" hidden></p>
           <p class="unsupported" id="unsupported" data-i18n="download.unsupported">macOS 和 iOS 暂未支持。</p>
+          <div id="cli-panel" class="cli-panel">
+            <div class="cli-tools" hidden>
+              <div class="cli-systems">
+                <button type="button" data-cli-system="linux" aria-pressed="true">Linux x64</button>
+                <button type="button" data-cli-system="windows" aria-pressed="false">Windows x64</button>
+              </div>
+              <button type="button" id="cli-copy">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
+                <span aria-live="polite" data-i18n="cli.copy">复制命令</span>
+              </button>
+            </div>
+            <div data-cli="linux">
+              <noscript>mxm · Linux x64</noscript>
+              <code>curl -fsSL https://memo.djhx.site/install.sh | sh</code>
+              <div class="cli-links">
+                <a data-script href="https://memo.djhx.site/install.sh" target="_blank" rel="noopener noreferrer" data-i18n="cli.script">查看脚本</a>
+                <a data-package href="%MEMO_CLI_LINUX%" download><span data-i18n="cli.get">下载</span> .tar.gz</a>
+                <a data-alternate href="https://github.com/Koril33/djhx-memo/releases/latest/download/install.sh" data-i18n="cli.backup">GitHub 备用</a>
+              </div>
+            </div>
+            <div data-cli="windows">
+              <noscript>mxm · Windows x64</noscript>
+              <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://memo.djhx.site/install.ps1 | iex"</code>
+              <div class="cli-links">
+                <a data-script href="https://memo.djhx.site/install.ps1" target="_blank" rel="noopener noreferrer" data-i18n="cli.script">查看脚本</a>
+                <a data-package href="%MEMO_CLI_WINDOWS%" download><span data-i18n="cli.get">下载</span> .zip</a>
+                <a data-alternate href="https://github.com/Koril33/djhx-memo/releases/latest/download/install.ps1" data-i18n="cli.backup">GitHub 备用</a>
+              </div>
+            </div>
+            <p class="cli-update"><span data-i18n="cli.update">已安装？</span> <code>mxm update</code></p>
+          </div>
         </section>
 
         <div class="preview-stage" id="preview-stage" data-front="phone" hidden>

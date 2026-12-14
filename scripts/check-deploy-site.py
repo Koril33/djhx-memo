@@ -11,6 +11,8 @@ class Home(HTMLParser):
         super().__init__()
         self.links = []
         self.releases = []
+        self.packages = []
+        self.installers = []
         self.editors = set()
 
     def handle_starttag(self, tag, attrs):
@@ -19,6 +21,10 @@ class Home(HTMLParser):
             self.links.append((a['data-platform'], a.get('href')))
         if tag == 'a' and 'data-release-link' in a:
             self.releases.append(a.get('href'))
+        if tag == 'a' and 'data-package' in a:
+            self.packages.append(a.get('href'))
+        if tag == 'a' and 'data-script' in a:
+            self.installers.append(a.get('href'))
         if tag == 'textarea':
             self.editors.add(a.get('id'))
 
@@ -29,6 +35,12 @@ def verify(site, tag):
         raise ValueError('site version differs from deployment tag')
     page = Home()
     page.feed((site / 'index.html').read_text(encoding='utf-8'))
+    if tuple(map(int, tag[1:].split('.'))) >= (0, 3, 7):
+        urls = [f'https://memo.djhx.site/downloads/releases/{tag}/mxm-{tag[1:]}-{suffix}'
+                for suffix in ('linux-x64.tar.gz', 'windows-x64.zip')]
+        if (sorted(page.packages) != sorted(urls) or
+                sorted(page.installers) != ['https://memo.djhx.site/install.ps1', 'https://memo.djhx.site/install.sh']):
+            raise ValueError('CLI links differ from deployment tag')
     expected = []
     for platform, suffix in [('windows', 'windows-x64-setup.exe'), ('linux', 'linux-amd64.deb'), ('android', 'android.apk')]:
         entry = manifest['platforms'][platform]

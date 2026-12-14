@@ -162,6 +162,10 @@ http {{
         atomic_json(site / "downloads.json", {"version": version, "platforms": platforms})
         html = ''.join(f'<a data-platform="{p}" href="https://memo.djhx.site/downloads/releases/v{version}/{v["asset"]}"></a>' for p, v in platforms.items())
         html += f'<a data-release-link href="https://github.com/Koril33/djhx-memo/releases/tag/v{version}"></a><textarea id="desktop-editor"></textarea><textarea id="phone-editor"></textarea>'
+        if tuple(map(int, version.split("."))) >= (0, 3, 7):
+            for script, suffix in (("install.sh", "linux-x64.tar.gz"), ("install.ps1", "windows-x64.zip")):
+                html += f'<a data-script href="https://memo.djhx.site/{script}"></a>'
+                html += f'<a data-package href="https://memo.djhx.site/downloads/releases/v{version}/mxm-{version}-{suffix}"></a>'
         (site / "index.html").write_text(html, encoding="utf-8")
         updates = tree / "updates/stable"
         updates.mkdir(parents=True)

@@ -25,11 +25,21 @@ install_mxm() (
     stage=$(mktemp -d -- "$parent/.mxm-install.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
-    curl --proto '=https' --proto-redir '=https' -fLsS '@ARCHIVE_URL@' -o "$stage/package"
-    [ "$(stat -c %s "$stage/package")" = '@SIZE@' ] || die 'Archive size mismatch'
-    (cd "$stage" && printf '%s  package\n' '@SHA256@' | sha256sum -c --status) || die 'Archive digest mismatch'
+    # Both servers must supply the exact file pinned by the signed release.
+    download_archive() {
+        curl --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 180 \
+            --max-filesize '@SIZE@' -fLsS "$1" -o "$stage/$2" || return 1
+        [ "$(stat -c %s "$stage/$2")" = '@SIZE@' ] || return 1
+        (cd "$stage" && printf '%s  %s\n' '@SHA256@' "$2" | sha256sum -c --status)
+    }
+    package=mirror
+    if ! download_archive '@MIRROR_URL@' "$package"; then
+        printf '%s\n' 'mxm: Mirror unavailable or invalid. Trying GitHub.' >&2
+        package=github
+        download_archive '@ARCHIVE_URL@' "$package" || die 'Archive download or digest verification failed'
+    fi
     mkdir "$stage/app"
-    tar -xzf "$stage/package" --no-same-owner -C "$stage/app"
+    tar -xzf "$stage/$package" --no-same-owner -C "$stage/app"
     [ "$("$stage/app/mxm" --version)" = 'mxm @VERSION@' ] || die 'Version check failed'
     mv -Tn -- "$stage/app" "$dest"
     [ ! -e "$stage/app" ] || die "Another installation already occupies $dest"
