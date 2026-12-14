@@ -11,16 +11,11 @@ function escape(value) {
   if (value === false || value == null) return '';
   return String(value).replace(
     /[&<>"']/g,
-    (c) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
-        c
-      ],
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 }
 export function h(parts, ...values) {
-  return new Fragment(
-    parts.reduce((r, s, i) => r + escape(values[i - 1]) + s, ''),
-  );
+  return new Fragment(parts.reduce((r, s, i) => r + escape(values[i - 1]) + s, ''));
 }
 export function render(element, fragment) {
   if (!(fragment instanceof Fragment)) throw new TypeError();
@@ -40,10 +35,7 @@ function prefer(k, fallback) {
     return fallback;
   }
 }
-let lang = prefer(
-  'language',
-  navigator.language.startsWith('zh') ? 'zh' : 'en',
-);
+let lang = prefer('language', navigator.language.startsWith('zh') ? 'zh' : 'en');
 export const t = (zh, en) => (lang === 'zh' ? zh : en);
 export function theme(mode = prefer('theme', 'auto')) {
   document.documentElement.lang = t('zh-CN', 'en');
@@ -57,11 +49,7 @@ export function theme(mode = prefer('theme', 'auto')) {
 export function preference(key) {
   if (key === 'language') lang = t('en', 'zh');
   const mode =
-    key === 'theme'
-      ? document.documentElement.dataset.theme === 'dark'
-        ? 'light'
-        : 'dark'
-      : null;
+    key === 'theme' ? (document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') : null;
   try {
     localStorage.setItem('memo-admin-' + key, mode || lang);
   } catch {}
@@ -91,6 +79,14 @@ export const labels = () => ({
   access: t('访问控制', 'Access'),
   audit: t('管理审计', 'Audit log'),
   settings: t('实例设置', 'Instance settings'),
+  site: t('站点外观', 'Site appearance'),
+  forget: t('删除记录', 'Delete record'),
+  prune: t('批量清理', 'Clean up'),
+  cleanup: t('清理规则', 'Retention'),
+  notify: t('通知设置', 'Notifications'),
+  mailTest: t('测试邮件', 'Test email'),
+  verifyMail: t('验证邮箱', 'Verify email'),
+  hookTest: t('测试 Webhook', 'Test webhook'),
   basic: t('基本信息', 'General'),
   registration: t('注册与登录', 'Registration & login'),
   features: t('功能与限额', 'Features & quotas'),
@@ -128,7 +124,7 @@ export const menu = {
   monitor: ['status', 'resources', 'alerts'],
   ops: ['backup', 'tasks', 'diagnose'],
   security: ['access', 'audit'],
-  settings: ['basic', 'registration', 'features', 'system'],
+  settings: ['basic', 'site', 'registration', 'features', 'system'],
 };
 export const listPages = ['users', 'devices', 'invites', 'shares', 'audit'];
 export const pages = Object.values(menu).flat();
@@ -148,11 +144,7 @@ export function bytes(n) {
     unit++;
     n /= 1024;
   }
-  return (
-    Number(n.toFixed(unit ? 2 : 0)) +
-    ' ' +
-    ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
-  );
+  return Number(n.toFixed(unit ? 2 : 0)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit];
 }
 const icons = {
   home: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -165,6 +157,8 @@ const icons = {
   settings:
     'M3 7h5m4 0h9M3 17h9m4 0h5 M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   refresh: 'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
+  sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0',
+  bell: 'M5 10a7 7 0 1 1 14 0v4l2 3H3l2-3z M10 20q2 2 4 0',
   theme: 'M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z',
   logout: 'M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5',
   menu: 'M3 5h18M3 12h18M3 19h18',
@@ -180,10 +174,15 @@ export const btn = (action, label, kind = '', symbol = '') =>
   h`<button type="button" class="${kind}" data-action="${action}">${symbol && icon(symbol)}${label}</button>`;
 export const tool = (action, label) =>
   h`<button type="button" class="icon quiet" data-action="${action}" aria-label="${label}" title="${label}">${icon(action)}</button>`;
+export function themeButton() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const label = dark ? t('切换至浅色', 'Switch to light') : t('切换至深色', 'Switch to dark');
+  return h`<button type="button" class="icon quiet" data-action="theme" title="${label}" aria-label="${label}">${icon(dark ? 'sun' : 'theme')}</button>`;
+}
 export const tools = () =>
-  h`<div class="tools">${btn('language', t('EN', '中文'), 'quiet')}${tool('theme', t('切换明暗', 'Toggle theme'))}</div>`;
-export const brand = () =>
-  h`<div class="brand"><img src="./mark.svg" width="34" height="34" alt=""><strong>${t('阳墨随记', 'DJHX MEMO')}</strong></div>`;
+  h`<div class="tools">${btn('language', t('EN', '中文'), 'quiet')}${themeButton()}</div>`;
+export const brand = (site) =>
+  h`<div class="brand"><img src="${site?.logo ? 'data:image/' + (site.logo.startsWith('iVB') ? 'png' : 'jpeg') + ';base64,' + site.logo : './mark.svg'}" width="34" height="34" alt=""><strong>${site?.name || t('阳墨随记', 'DJHX MEMO')}</strong></div>`;
 export const warning = () =>
   http
     ? h`<div class="notice">${icon('warn')}<span>${t('HTTP 明文连接，密码和会话可被截获。仅限可信网络，刷新后需重新登录。', 'Unencrypted HTTP exposes passwords and sessions. Use a trusted network. Reloading signs you out.')}</span></div>`
@@ -191,25 +190,11 @@ export const warning = () =>
 export function pairs(rows) {
   return h`<dl>${rows.map(([key, val]) => h`<div><dt>${key}</dt><dd>${val}</dd></div>`)}</dl>`;
 }
-export function field(
-  label,
-  name,
-  value = '',
-  type = 'text',
-  extra = '',
-  help = '',
-) {
+export function field(label, name, value = '', type = 'text', extra = '', help = '') {
   return h`<label class="field"><span>${label}</span><input type="${type}" name="${name}" value="${value}" required ${extra}>${help && h`<small>${help}</small>`}</label>`;
 }
 export const num = (label, name, value, min, max, help) =>
-  field(
-    label,
-    name,
-    value,
-    'number',
-    h`min="${min}" max="${max}" inputmode="numeric"`,
-    help,
-  );
+  field(label, name, value, 'number', h`min="${min}" max="${max}" inputmode="numeric"`, help);
 export const password = (current = false) =>
   field(
     current ? t('当前密码', 'Current password') : t('新密码', 'New password'),
@@ -219,12 +204,10 @@ export const password = (current = false) =>
     h`autocomplete="${current ? 'current-password' : 'new-password'}" maxlength="256"`,
     current ? '' : t('12 至 128 个字符', '12 to 128 characters'),
   );
-export const submit = (label) =>
-  h`<button type="submit" class="primary">${label}</button>`;
+export const submit = (label) => h`<button type="submit" class="primary">${label}</button>`;
 export const save = () => submit(t('保存设置', 'Save settings'));
 export const toggle = (label, key, on, editable = true, note = '') =>
   h`<label class="toggle"><input type="checkbox" name="${key}" ${on ? 'checked' : ''} ${editable ? '' : 'disabled'}><span>${label}<small>${!editable ? t('受启动配置限制', 'Restricted by deployment') : note}</small></span></label>`;
-export const title = (label, act = '') =>
-  h`<div class="line"><h2>${label}</h2>${act}</div>`;
+export const title = (label, act = '') => h`<div class="line"><h2>${label}</h2>${act}</div>`;
 export const jump = (key, label = labels()[key]) =>
   h`<a class="jump" href="#${key}"><span>${label}</span>${icon('right')}</a>`;

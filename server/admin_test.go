@@ -411,7 +411,7 @@ func TestAdminMigrationReportsAndMetrics(t *testing.T) {
 	}
 	epoch := uuid()
 	who := attachEnv(t, s, Config{Epoch: epoch, DevHTTP: true}).account(t, "existing")
-	if _, err = s.db.Exec(dropAdminFixture + "DELETE FROM schema_migrations WHERE version=9; PRAGMA user_version=8"); err != nil {
+	if _, err = s.db.Exec(dropAdminFixture + "DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8"); err != nil {
 		t.Fatal(err)
 	}
 	checkClose(t, s)

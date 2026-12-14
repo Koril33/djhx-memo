@@ -84,6 +84,7 @@ type Server struct {
 	admin       *adminConsole
 	policy      atomic.Pointer[instancePolicy]
 	traffic     *serviceTraffic
+	transport   *noticeTransport
 }
 
 // New validates configuration and initializes request limiting and SSE coordination.
@@ -273,6 +274,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", requestID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if s.serveSite(w, r) {
+		return
+	}
 	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
 		s.serveAdmin(w, r)
 		return
@@ -387,7 +391,9 @@ func (s *Server) serveAuthenticated(w http.ResponseWriter, r *http.Request, a id
 			if s.attachments.enabled(a) {
 				capabilities = append(capabilities, "attachments_v1")
 			}
-			if s.shares.enabled(a.UserID) && !s.policy.Load().SharesPaused {
+			if s.shares.enabled(a.UserID) && s.policy.Load().SharesPaused {
+				capabilities = append(capabilities, "note_share_manage_v1")
+			} else if s.shares.enabled(a.UserID) {
 				capabilities = append(capabilities, shareCapability)
 			}
 			if len(capabilities) > 0 {

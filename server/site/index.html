@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="{{if .En}}en{{else}}zh-CN{{end}}" data-theme="{{.Site.Theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="description" content="{{if .En}}Open your notebook and connect a client.{{else}}打开网页版或连接笔记客户端。{{end}}">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if .Site.Name}}{{.Site.Name}}{{else if .En}}DJHX MEMO{{else}}阳墨随记{{end}}</title>
+<link rel="icon" href="/instance/logo">
+<link rel="stylesheet" href="/instance/tokens.css">
+<link rel="stylesheet" href="/instance/site.css">
+<script defer src="/instance/site.js"></script>
+</head>
+<body>
+<header>
+<a href="{{if .En}}?lang=zh{{else}}?lang=en{{end}}">{{if .En}}中文{{else}}EN{{end}}</a>
+<button id="theme" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path id="moon" d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/><path id="sun" d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></svg></button>
+</header>
+<main>
+<img src="/instance/logo" alt="" width="78" height="78">
+<h1>{{if .Site.Name}}{{.Site.Name}}{{else if .En}}DJHX MEMO{{else}}阳墨随记{{end}}</h1>
+<p>{{if .Site.Intro}}{{.Site.Intro}}{{else if .En}}A home for your notes, on your own server.{{else}}随手记录，在自己的服务器上同步。{{end}}</p>
+<div class="actions">
+{{if .Setup}}<a class="primary" href="/admin/">{{if .En}}Set up this server{{else}}初始化管理中心{{end}}</a>
+{{else if .App}}<a class="primary" href="/app/">{{if .En}}Open web app{{else}}打开网页版{{end}}</a>{{end}}
+{{if .Site.ShowLinks}}<a class="download" href="https://github.com/Koril33/djhx-memo/releases/latest">{{if .En}}Download apps{{else}}下载客户端{{end}}</a>{{end}}
+</div>
+<small>{{if .Setup}}{{if .En}}Use the setup code from the server terminal.{{else}}需要在服务器终端签发的认领码。{{end}}{{else if .Paused}}{{if .En}}Registration is closed{{else}}本站已暂停注册{{end}}{{else}}{{if .En}}Registration by invitation only{{else}}本站仅限邀请码注册{{end}}{{end}}</small>
+<section>
+<div class="address"><div><small>{{if not .WebOrigin}}{{if .En}}Admin address{{else}}管理地址{{end}}{{else if .En}}Server address{{else}}服务器地址{{end}}</small><code id="origin">{{.Origin}}</code></div>
+<button id="copy" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5q0-2 2-2h9q2 0 2 2v1"/></svg><span role="status">{{if .En}}Copy{{else}}复制{{end}}</span></button></div>
+{{if .HTTP}}<small>{{if .En}}HTTP is unencrypted. Release clients require HTTPS.{{else}}当前使用 HTTP 明文访问，正式版客户端连接需要 HTTPS。{{end}}</small>{{end}}
+{{if .Site.Notice}}<aside><strong>{{if .En}}Announcement{{else}}站点公告{{end}}</strong><p>{{.Site.Notice}}</p></aside>{{end}}
+</section>
+</main>
+<footer>
+<span>Powered by 阳墨随记</span>
+<nav>
+{{if .Site.ShowLinks}}<a href="https://memo.djhx.site/">{{if .En}}Website{{else}}官方网站{{end}}</a><a href="https://github.com/Koril33/djhx-memo">GitHub</a>{{end}}
+{{if .Site.Help}}<a href="{{.Site.Help}}">{{if .En}}Help{{else}}使用帮助{{end}}</a>{{else if .Site.ShowLinks}}<a href="https://github.com/Koril33/djhx-memo/tree/main/docs">{{if .En}}Docs{{else}}使用文档{{end}}</a>{{end}}
+{{if .Admin}}<a href="/admin/">{{if .En}}Admin{{else}}管理中心{{end}}</a>{{end}}
+</nav>
+</footer>
+</body>
+</html>

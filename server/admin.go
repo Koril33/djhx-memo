@@ -86,7 +86,7 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	path := r.URL.Path
 	if a == nil || r.URL.EscapedPath() != path || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		http.NotFound(w, r)
@@ -107,7 +107,7 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/admin/":
 			path = "/admin/index.html"
-		case "/admin/app.js", "/admin/ui.js", "/admin/views.js", "/admin/styles.css", "/admin/tokens.css", "/admin/mark.svg":
+		case "/admin/experience.js", "/admin/app.js", "/admin/ui.js", "/admin/views.js", "/admin/styles.css", "/admin/tokens.css", "/admin/mark.svg":
 		default:
 			http.NotFound(w, r)
 			return
@@ -139,7 +139,11 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	cmd := strings.TrimPrefix(path, "/admin/api/")
 	var raw json.RawMessage
 	var in adminInput
-	if readJSON(w, r, 8192, &raw) != nil || !adminFields(cmd, raw) || decode(raw, &in) != nil {
+	limit := 8192
+	if cmd == "site" {
+		limit = 192 << 10
+	}
+	if readJSON(w, r, limit, &raw) != nil || !adminFields(cmd, raw) || decode(raw, &in) != nil {
 		writeJSON(w, 400, adminData{"error": "invalid"})
 		return
 	}
@@ -152,6 +156,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	status, code := 503, "unavailable"
 	switch {
+	case errors.Is(err, errDelivery):
+		status, code = 502, "delivery"
 	case errors.Is(err, errInput):
 		status, code = 400, "invalid"
 	case errors.Is(err, errDenied):
@@ -175,6 +181,10 @@ func adminFields(cmd string, raw []byte) bool {
 		"users": "query offset", "devices": "query offset", "invites": "query offset", "shares": "query offset", "audit": "query offset",
 		"issue": "value", "cancel": "id", "suspend": "user version", "resume": "user version", "quota": "user version value",
 		"disconnect": "user id version", "revoke": "user id version", "revokeAll": "version value",
+		"inviteHistory": "query offset id", "prune": "value", "forget": "id", "cleanup": "version value",
+		"site": "version site", "siteFields": "name intro notice logo help theme mode showLinks showAdmin",
+		"notify": "version notify", "notifyFields": "backup offsite mail hook host port tls user secret from recipient endpoint events hookEvents eraseMail eraseHook",
+		"mailTest": "version", "hookTest": "version", "verifyMail": "version code",
 		"policyFields": "revision name registrationPaused uploadsPaused sharesPaused textOnly quota hours login register backupHours warning",
 	}[cmd]
 	if !ok {
@@ -194,7 +204,7 @@ func adminFields(cmd string, raw []byte) bool {
 		}
 		want = slices.Delete(want, i, i+1)
 		var part json.RawMessage
-		if d.Decode(&part) != nil || string(part) == "null" || k == "policy" && !adminFields("policyFields", part) {
+		if d.Decode(&part) != nil || string(part) == "null" || (k == "policy" || k == "site" || k == "notify") && !adminFields(k+"Fields", part) {
 			return false
 		}
 	}
@@ -204,6 +214,8 @@ func adminFields(cmd string, raw []byte) bool {
 
 type adminInput struct {
 	nextHash string
+	Site     *siteConfig     `json:"site"`
+	Notify   *channelInput   `json:"notify"`
 	Username string          `json:"username"`
 	Email    string          `json:"email"`
 	Password string          `json:"password"`
@@ -311,7 +323,9 @@ func (s *Server) adminCall(w http.ResponseWriter, r *http.Request, cmd string, i
 		return adminData{"binding": hash("admin-binding:" + s.cfg.Epoch + ":" + token), "remainingMs": remaining.Milliseconds()}, nil
 	case "overview":
 		return s.adminOverview(ctx, tx, name, email)
-	case "users", "devices", "invites", "shares", "audit":
+	case "mailTest", "hookTest", "verifyMail":
+		return s.checkChannel(ctx, tx, cmd, in)
+	case "users", "devices", "invites", "inviteHistory", "shares", "audit":
 		return s.adminList(ctx, tx, cmd, in)
 	case "diagnose":
 		// Do not hold the serialized writer during a potentially expensive check.

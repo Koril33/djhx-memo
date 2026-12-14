@@ -196,7 +196,7 @@ test('hides a rotated share until an unknown response is reconciled', async ({
   const session = await authenticate(context);
   const { id } = await openSeeded(page, context, session);
   page.on('dialog', (dialog) => dialog.accept());
-  await page.getByTestId('note-actions').click();
+  await expect(page.getByTestId('share-note')).toBeVisible();
   await page.getByTestId('share-note').click();
   await page.getByTestId('create-share').click();
   const row = page.getByTestId('share-list').getByRole('listitem');
@@ -236,7 +236,7 @@ test('does not authorize an unseen revision after revoking a share', async ({ co
   const session = await authenticate(context, account(true));
   const { id, content } = await openSeeded(page, context, session);
   page.on('dialog', (dialog) => dialog.accept());
-  await page.getByTestId('note-actions').click();
+  await expect(page.getByTestId('share-note')).toBeVisible();
   await page.getByTestId('share-note').click();
   const create = page.getByTestId('create-share');
   await create.click();
@@ -261,7 +261,7 @@ test('waits for a rotating link across settings tabs and dialog remounts', async
   const { id } = await openSeeded(page, context, session);
   page.on('dialog', (dialog) => dialog.accept());
   async function open() {
-    if (!await page.getByTestId('share-note').isVisible()) await page.getByTestId('note-actions').click();
+    await expect(page.getByTestId('share-note')).toBeVisible();
     await page.getByTestId('share-note').click();
   }
   await open();

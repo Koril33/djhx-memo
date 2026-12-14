@@ -450,7 +450,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     if (model.editorOpen && !preview && !readOnly) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_search,
-                                            stringResource(R.string.find_in_note),
+                                            stringResource(R.string.find_replace),
                                             !model.busy
                                         ) {
                                             more = false
@@ -620,6 +620,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         findQuery = model.findQuery,
                         onFindQueryChange = model::updateFindQuery,
                         onFindClose = model::closeFind,
+                        onFindOpen = model::openFind,
                         onBlur = model::retrySave,
                         onComposition = model::composing,
                         onEdit = model::edit,

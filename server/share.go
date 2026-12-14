@@ -142,7 +142,7 @@ func (s *Store) shareApply(ctx context.Context, a identity, id, epoch, base stri
 	if err = tx.QueryRowContext(ctx, "SELECT shares_paused FROM instance_policy WHERE singleton=1").Scan(&paused); err != nil {
 		return shareState{}, err
 	}
-	if paused {
+	if paused && op.Action != "revoke" {
 		return shareState{}, apiError("NOT_FOUND")
 	}
 	if err = validIdentity(ctx, tx, a, ts); err != nil {

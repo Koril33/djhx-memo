@@ -24,3 +24,7 @@ Web 的同源账号体验可逐步覆盖现有云功能。若服务断开，已�
 - Svelte、Vite、CodeMirror、Marked 和 markdownlint 沿用桌面锁定基线及许可证。Web 发布物带实际打包依赖的上游许可文本。 [桌面依赖 ADR](0007-desktop-dependencies.md) · [Markdown lint ADR](0021-desktop-markdownlint.md)
 - 新增 `highlight.js` 11.11.1（BSD-3-Clause，Highlight.js 维护者的正式 release）在浏览器预览端高亮指定语言的 fenced code，保留普通文本回退。只打包 common 语言子集。 [上游发行](https://github.com/highlightjs/highlight.js/releases/tag/11.11.1) · [上游许可证](https://github.com/highlightjs/highlight.js/blob/11.11.1/LICENSE)
 - 新增测试专用 `@playwright/test` 1.65.2（Apache-2.0，Microsoft Playwright 维护），同一套交互回归覆盖 Chromium、Firefox 和 WebKit，不随生产构建分发。 [上游浏览器文档](https://playwright.dev/docs/browsers) · [上游许可证](https://github.com/microsoft/playwright/blob/v1.65.2/LICENSE)
+
+## 实例体验补充
+
+账号下拉菜单与实例欢迎页分工，前者处理当前账号操作，后者只展示站长明确公开的信息。Web 与桌面共用 CodeMirror 查找替换及样式，移动原生编辑沿用 Android 的 Editable。继续由服务端授权公开分享，暂停时单独提供撤销能力。

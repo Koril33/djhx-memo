@@ -2,6 +2,7 @@ package app.djhx.memo
 
 import android.text.Spannable
 import android.text.style.BackgroundColorSpan
+import android.view.inputmethod.BaseInputConnection
 import android.widget.EditText
 import android.widget.ScrollView
 import androidx.compose.runtime.getValue
@@ -105,6 +106,12 @@ internal class SourceFindHost(
         private set
     val total: Int get() = matches.size
 
+    var options by mutableStateOf(FindOptions())
+        private set
+    var problem by mutableStateOf<Int?>(null)
+        private set
+    private var matchedSource = ""
+    private var nextOffset: Int? = null
     private var version = 0L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -113,7 +120,13 @@ internal class SourceFindHost(
     }
 
     /** Recomputes matches and jumps to the first hit; an empty query clears highlights. */
+    fun configure(value: FindOptions) {
+        options = value
+        search(query)
+    }
+
     fun search(value: String) {
+        nextOffset = null
         query = value
         recompute(jumpToFirst = true)
     }
@@ -123,12 +136,16 @@ internal class SourceFindHost(
         recompute(jumpToFirst = false)
     }
 
-    fun next() { if (matches.isNotEmpty()) select((current + 1).mod(matches.size)) }
+    fun next() { if (!computing && matches.isNotEmpty()) select((current + 1).mod(matches.size)) }
 
-    fun previous() { if (matches.isNotEmpty()) select((current - 1 + matches.size).mod(matches.size)) }
+    fun previous() { if (!computing && matches.isNotEmpty()) select((current - 1 + matches.size).mod(matches.size)) }
 
     /** Removes all find highlights and resets state; also used when the find bar closes. */
     fun clear() {
+        options = FindOptions()
+        problem = null
+        matchedSource = ""
+        nextOffset = null
         version++
         query = ""
         matches = emptyList()
@@ -147,43 +164,83 @@ internal class SourceFindHost(
     fun updateHighlightColor(color: Int) {
         if (highlightColor == color) return
         highlightColor = color
-        version++
         if (query.isEmpty()) return
         removeHighlights()
         if (isLargeNote(editor.text)) applyVisibleHighlights(matches) else applyAllHighlights(matches)
     }
 
     private fun recompute(jumpToFirst: Boolean) {
-        val snapshot = editor.text.toString()
         val localQuery = query
+        val localOptions = options
+        val request = ++version
         removeHighlights()
-        if (localQuery.isEmpty()) {
-            version++
-            matches = emptyList()
-            current = -1
+        matches = emptyList()
+        current = -1
+        computing = false
+        problem = null
+        if (localQuery.isEmpty()) return
+        val source = editor.text.toString()
+        val offset = nextOffset
+        nextOffset = null
+        fun publish(found: List<IntRange>?) {
+            if (request != version || editor.text.toString() != source) return
             computing = false
-            return
-        }
-        if (!isLargeNote(snapshot)) {
-            version++
-            val found = findLiteralMatches(snapshot, localQuery)
+            if (found == null) {
+                problem = R.string.find_invalid
+                return
+            }
+            matchedSource = source
             matches = found
-            computing = false
-            applyAllHighlights(found)
-            if (jumpToFirst && found.isNotEmpty()) select(0) else current = -1
+            if (isLargeNote(source)) applyVisibleHighlights(found) else applyAllHighlights(found)
+            if (found.isNotEmpty() && (jumpToFirst || offset != null)) {
+                select(found.indexOfFirst { it.first >= (offset ?: 0) }.coerceAtLeast(0))
+            }
+        }
+        if (!isLargeNote(source) && !localOptions.regex) {
+            publish(sourceHits(source, localQuery, localOptions))
             return
         }
-        val requestVersion = ++version
         computing = true
         scope.launch {
-            val found = findLiteralMatches(snapshot, localQuery)
+            val found = sourceHits(source, localQuery, localOptions)
+            withContext(Dispatchers.Main) { publish(found) }
+        }
+    }
+
+    private fun writable() = editor.isEnabled && BaseInputConnection.getComposingSpanStart(editor.text) < 0 &&
+        editor.text.toString() == matchedSource
+
+    /** Recheck the current buffer and generation after background work. */
+    fun replace(value: String, all: Boolean) {
+        if (computing || matches.isEmpty() || !writable()) return
+        if (!all && current < 0) {
+            select(0)
+            return
+        }
+        val chosen = if (all) matches else listOf(matches[current])
+        val source = matchedSource
+        val localQuery = query
+        val localOptions = options
+        val request = ++version
+        computing = true
+        scope.launch {
+            val edit = planReplace(source, localQuery, localOptions, chosen, value)
             withContext(Dispatchers.Main) {
-                if (requestVersion != version || query != localQuery) return@withContext
-                if (editor.text.toString() != snapshot) return@withContext
-                matches = found
+                if (request != version) return@withContext
                 computing = false
-                applyVisibleHighlights(found)
-                if (jumpToFirst && found.isNotEmpty()) select(0) else current = -1
+                if (!writable()) return@withContext
+                if (edit == null) {
+                    problem = R.string.replace_limit
+                    return@withContext
+                }
+                nextOffset = if (all) null else edit.start + edit.inserted.length
+                removeHighlights()
+                editor.beginBatchEdit()
+                try {
+                    editor.text.replace(edit.start, edit.end, edit.inserted)
+                } finally {
+                    editor.endBatchEdit()
+                }
             }
         }
     }
@@ -191,9 +248,11 @@ internal class SourceFindHost(
     private fun select(index: Int) {
         current = index
         val range = matches[index]
+        val request = version
         android.text.Selection.setSelection(editor.text, range.first, range.last + 1)
         // Defer until the editor is laid out; the EditText does not scroll internally.
         editor.post {
+            if (request != version) return@post
             val layout = editor.layout ?: return@post
             val line = layout.getLineForOffset(range.first)
             viewport.scrollTo(0, (layout.getLineTop(line) + editor.paddingTop).coerceAtLeast(0))

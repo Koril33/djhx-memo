@@ -125,7 +125,7 @@ export interface SearchResult {
 }
 /** The imperative find surface Editor.svelte exposes to App.svelte. */
 export interface EditorFindApi {
-  open: () => void;
+  open: (replace?: boolean) => void;
   run: (query: string) => void;
   focus: () => void;
 }

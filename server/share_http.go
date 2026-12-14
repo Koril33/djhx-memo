@@ -161,7 +161,7 @@ func shareAPIRoute(path string) bool {
 }
 
 func (s *Server) shareHTTP(w http.ResponseWriter, r *http.Request, a identity) error {
-	if !s.shares.enabled(a.UserID) || s.policy.Load().SharesPaused {
+	if !s.shares.enabled(a.UserID) {
 		return apiError("NOT_FOUND")
 	}
 	if r.Header.Get("X-Memo-Protocol") != "2" {
@@ -200,6 +200,9 @@ func (s *Server) shareHTTP(w http.ResponseWriter, r *http.Request, a identity) e
 			}
 			var op shareWrite
 			if err = readJSON(w, r, 2048, &op); err == nil {
+				if s.policy.Load().SharesPaused && op.Action != "revoke" {
+					return apiError("NOT_FOUND")
+				}
 				body, err = s.store.shareApply(ctx, a, id, epoch, s.shares.base, op)
 			}
 		default:

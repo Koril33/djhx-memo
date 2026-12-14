@@ -18,6 +18,29 @@ func (s *Server) adminChange(ctx context.Context, tx *sql.Tx, cmd string, in adm
 	var err error
 	var saved *instancePolicy
 	switch cmd {
+	case "site":
+		if in.Site == nil || !in.Site.valid() || in.Site.Mode == "web" && (s.webOrigin == nil || s.cfg.WebDir == "") {
+			return nil, errInput
+		}
+		err = savePreference(ctx, tx, cmd, in.Version, in.Site)
+	case "notify":
+		err = s.saveChannels(ctx, tx, in)
+	case "cleanup":
+		if in.Value != 0 && in.Value != 1 {
+			return nil, errInput
+		}
+		err = savePreference(ctx, tx, cmd, in.Version, cleanupOptions{in.Value == 1})
+	case "forget":
+		if !uuidPattern.MatchString(in.ID) {
+			return nil, errInput
+		}
+		target = in.ID
+		err = changed(tx.ExecContext(ctx, "DELETE FROM invitations WHERE id=? AND (used_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at<=?)", target, ts))
+	case "prune":
+		if in.Value <= 0 {
+			return nil, errInput
+		}
+		target, err = pruneInvites(ctx, tx, now, in.Value)
 	case "settings":
 		p := in.Policy
 		if p == nil {
@@ -170,10 +193,25 @@ func (s *Server) adminList(ctx context.Context, tx *sql.Tx, cmd string, in admin
    d.token_hash AS binding FROM devices d JOIN users u ON d.user_id=u.id WHERE d.hidden_at IS NULL AND (` + search +
 			" OR instr(lower(d.name),lower(?))>0) ORDER BY d.last_seen_at DESC,d.id"
 		args = append(args, in.Query)
-	case "invites":
+	case "invites", "inviteHistory":
+		where := "i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>?"
+		if cmd == "inviteHistory" {
+			switch in.ID {
+			case "history":
+				where = "(i.used_at IS NOT NULL OR i.revoked_at IS NOT NULL OR i.expires_at<=?)"
+			case "used":
+				where = "i.used_at IS NOT NULL AND ? IS NOT NULL"
+			case "expired":
+				where = "i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at<=?"
+			case "revoked":
+				where = "i.revoked_at IS NOT NULL AND ? IS NOT NULL"
+			default:
+				return nil, errInput
+			}
+		}
 		query = `SELECT i.id,i.expires_at AS expires,i.revoked_at AS revoked,i.used_at AS used,u.username FROM invitations i
-   LEFT JOIN users u ON u.id=i.used_by WHERE instr(i.id,?)>0 OR ` + search + " ORDER BY i.rowid DESC"
-		args = append(args, in.Query)
+   LEFT JOIN users u ON u.id=i.used_by WHERE ` + where + " AND (instr(i.id,?)>0 OR " + search + ") ORDER BY i.rowid DESC"
+		args = []any{now, in.Query, in.Query}
 	case "shares":
 		query = `SELECT u.id AS user,u.username,n.note_id AS id,CAST(n.version AS TEXT) AS version,n.created_at AS created,n.expires_at AS expires
    FROM note_share_states n JOIN users u ON n.user_id=u.id WHERE n.epoch=? AND n.token IS NOT NULL AND n.expires_at>? AND (` + search +

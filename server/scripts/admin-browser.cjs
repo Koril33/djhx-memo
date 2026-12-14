@@ -19,12 +19,16 @@ const screens = [
   'status',
   'resources',
   'alerts',
+  'alerts?tab=rules',
+  'alerts?tab=channels',
+  'invites?filter=history',
   'backup',
   'tasks',
   'diagnose',
   'access',
   'audit',
   'basic',
+  'site',
   'registration',
   'features',
   'system',
@@ -99,7 +103,10 @@ async function run() {
           ),
         );
       }
+      const theme = page.locator('[data-action="theme"]');
+      const oldLabel = await theme.getAttribute('aria-label');
       await click('theme');
+      assert.notEqual(oldLabel, await theme.getAttribute('aria-label'));
       await click('language');
       await page.waitForFunction(
         () => !document.querySelector('#app').hasAttribute('aria-busy'),
@@ -119,6 +126,10 @@ async function run() {
       await page.keyboard.press('Escape');
       await page.locator('#code').waitFor({ state: 'detached' });
       await page.locator('[data-action^="cancel/"]').first().click();
+      await page.locator('#confirm button:not([type=button])').click();
+      await page.locator('#feedback:not(:empty)').waitFor();
+      await page.goto(address.origin + '/admin/#invites?filter=revoked');
+      await page.locator('[data-action^="forget/"]').first().click();
       await page.locator('#confirm button:not([type=button])').click();
       await page.locator('#feedback:not(:empty)').waitFor();
       if (width < 600) await click('menu');

@@ -125,3 +125,7 @@ UI、网络恢复触发及 WorkManager 共享应用单例 core；后台仅尽力
 ## 0.2.2 下载源设置
 
 软件更新固定提供memo.djhx.site/GitHub，来源由core持久保存、跨账号共用。下载中切源会先取消并等待原生完成回执，不自动重新下载；等待期间仍可返回/编辑，准备安装时禁用。目录验签/撤回仍使用memo固定feed。Android不增加markdownlint/对照滚动。`UpdateSourceTest`通过真实JNI验证切源与Activity重建后的来源保留；隔离模拟器结果及系统覆盖升级边界见[本轮记录](../docs/releases/0.2.2-validation.md)。
+
+## 笔记内查找和替换
+
+在源码视图打开查找，展开替换行。键盘可用 `Ctrl+F` 查找和 `Ctrl+H` 替换。支持区分大小写、整词、正则和数字捕获组（如 `$1`）。默认按字面匹配，替换内容留空可删除命中。全部替换只处理当前笔记，一次撤销恢复。见[查找契约](../spec/client/search.md)。

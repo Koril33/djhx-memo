@@ -186,9 +186,10 @@ func (s *Server) adminOverview(ctx context.Context, tx *sql.Tx, name, email stri
 		"login": cfg.LoginFailures, "register": cfg.RegisterAttempts, "metrics": s.admin.metricsHash != "",
 		"imageScope": scopeLabel(cfg.AttachmentsUsers), "shareScope": scopeLabel(cfg.ShareUsers), "bootstrapScope": scopeLabel(cfg.BootstrapUsers),
 	}
-	return adminData{"now": now, "version": cfg.Build, "username": name, "email": email, "policy": s.policy.Load(), "flags": flags,
+	d := adminData{"now": now, "version": cfg.Build, "username": name, "email": email, "policy": s.policy.Load(), "flags": flags,
 		"stats": rows[0], "jobs": tasks, "recent": recent, "groups": groups, "history": history, "started": stamp(s.traffic.started),
-		"streams": s.streamsCount(), "host": host, "capacity": attachmentGlobalQuota}, nil
+		"streams": s.streamsCount(), "host": host, "capacity": attachmentGlobalQuota}
+	return d, s.enrich(ctx, tx, d)
 }
 
 func scopeLabel(scope []string) int {

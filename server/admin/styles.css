@@ -785,3 +785,120 @@ dialog [role='alert']:empty,
     transition: none;
   }
 }
+
+#bell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+#bell:hover,
+.subnav a:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+#bell b {
+  font-size: 0.82rem;
+  color: var(--danger);
+}
+.subnav {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+.subnav a {
+  padding: 0.35rem 0.8rem;
+  color: var(--muted);
+  border-radius: var(--radius);
+  font-size: 0.92rem;
+}
+.subnav a[aria-current='page'] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 600;
+}
+.retention {
+  margin-bottom: 1.2rem;
+}
+.retention summary {
+  cursor: pointer;
+  color: var(--accent);
+  margin-bottom: 1rem;
+}
+.pair,
+.logo-picker {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pair > * {
+  flex: 1;
+  min-width: 8rem;
+}
+.logo-picker .field {
+  flex: 1;
+  min-width: 0;
+}
+.logo-picker img {
+  object-fit: contain;
+}
+textarea,
+select {
+  font: inherit;
+  line-height: 1.6;
+  padding: 0.55rem 0.7rem;
+  resize: vertical;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--input-edge);
+  border-radius: var(--radius);
+  width: 100%;
+}
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+@media (max-width: 680px) {
+  .bar #right-tools,
+  .bar #right-tools .tools {
+    gap: 0;
+  }
+  .bar #right-tools {
+    flex-shrink: 0;
+  }
+  .bar #right-tools button {
+    padding-inline: 6px;
+  }
+  .bar #right-tools #bell {
+    padding: 0.25rem;
+  }
+}
+
+.subscriptions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+  align-items: center;
+  font-size: 0.94rem;
+}
+.subscriptions input {
+  width: 18px;
+  height: 18px;
+  justify-self: center;
+  accent-color: var(--accent);
+}
+
+.brand img {
+  object-fit: contain;
+  flex: none;
+}
+.brand strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

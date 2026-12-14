@@ -1,5 +1,6 @@
 import {
   h,
+  themeButton,
   render,
   t,
   theme,
@@ -10,6 +11,7 @@ import {
   http,
   time,
 } from './ui.js';
+import { bell } from './experience.js';
 import {
   welcome,
   frame,
@@ -35,6 +37,10 @@ let session = '',
 function message(failure) {
   return (
     {
+      delivery: t(
+        '投递未成功，请核对公网地址、TLS、账号和服务端的接收设置。',
+        'Delivery failed. Check public address, TLS, credentials and recipient.',
+      ),
       denied: t(
         '凭据不正确或已失效，请核对后重试。',
         'Check your credentials and try again.',
@@ -114,6 +120,11 @@ function route() {
   const [key, params] = location.hash.slice(1).split('?');
   const query = new URLSearchParams(params);
   return {
+    filter: ['history', 'used', 'expired', 'revoked'].includes(
+      query.get('filter'),
+    )
+      ? query.get('filter')
+      : 'active',
     page: pages.includes(key) ? key : 'home',
     query: (query.get('q') || '').slice(0, 64),
     offset:
@@ -122,7 +133,10 @@ function route() {
 }
 function search(query, offset) {
   const target =
-    '#' + view.page + '?' + new URLSearchParams({ q: query, p: offset / 25 });
+    '#' +
+    view.page +
+    '?' +
+    new URLSearchParams({ q: query, p: offset / 25, filter: view.filter });
   if (location.hash === target) load();
   else location.hash = target;
 }
@@ -145,10 +159,18 @@ async function load(feedback = '', error = false) {
     const current = route();
     const d = await api('overview');
     const rows = listPages.includes(current.page)
-      ? await api(current.page, {
-          query: current.query,
-          offset: current.offset,
-        })
+      ? await api(
+          current.page === 'invites' && current.filter !== 'active'
+            ? 'inviteHistory'
+            : current.page,
+          {
+            ...(current.page === 'invites' && current.filter !== 'active'
+              ? { id: current.filter }
+              : {}),
+            query: current.query,
+            offset: current.offset,
+          },
+        )
       : null;
     if (serial !== id) return;
     view = current;
@@ -158,7 +180,7 @@ async function load(feedback = '', error = false) {
     render(
       $('#view'),
       rows
-        ? list(view.page, d, rows, view.query, view.offset)
+        ? list(view.page, d, rows, view.query, view.offset, view.filter)
         : screen(view.page, d),
     );
     $('#feedback').textContent = feedback;
@@ -181,7 +203,7 @@ function openConfirm(action, index) {
   const row = result?.rows[index];
   const data = {};
   if (row) {
-    if (action === 'cancel') data.id = row.id;
+    if (action === 'cancel' || action === 'forget') data.id = row.id;
     else {
       data.version = row.version;
       data.user = row.user || row.id;
@@ -193,6 +215,7 @@ function openConfirm(action, index) {
       version: String(model.policy.revision),
       value: model.stats.shares,
     });
+  if (action === 'prune') data.value = model.cleanup.prunable;
   pending = { action, data };
   render(dialog, confirmation(action, row, model));
   dialog.showModal();
@@ -222,6 +245,21 @@ async function execute(action, data) {
           t('密码已更新，请重新登录。', 'Password changed. Sign in again.'),
         );
         break;
+      case 'mailTest':
+        await load(
+          t(
+            '已发送验证邮件，请输入邮件中的六位数字。',
+            'Check your email for a six-digit code.',
+          ),
+        );
+        $('#verifyMail input')?.focus();
+        break;
+      case 'hookTest':
+        await load(t('Webhook 测试成功。', 'Webhook delivered.'));
+        break;
+      case 'verifyMail':
+        await load(t('邮箱已验证。', 'Email verified.'));
+        break;
       case 'diagnose':
         $('#diagnosis').textContent =
           (out.ok
@@ -246,7 +284,9 @@ async function execute(action, data) {
     if (id !== serial) return;
     if (failure.code === 'expired') signIn(message(failure));
     else if (
-      ['changed', 'unavailable', undefined].includes(failure.code) &&
+      ['changed', 'unavailable', 'delivery', undefined].includes(
+        failure.code,
+      ) &&
       active
     ) {
       await load(message(failure), true);
@@ -262,6 +302,28 @@ async function execute(action, data) {
     if (submit) submit.disabled = false;
   }
 }
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'logo') return;
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const preview = $('#site-mark');
+  if (file.size > 131072 || !['image/jpeg', 'image/png'].includes(file.type)) {
+    e.target.value = '';
+    $('#feedback').textContent = t(
+      '请上传 128 KiB 以内的 PNG 或 JPEG。',
+      'Select a PNG or JPEG under 128 KiB.',
+    );
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (e.target.files?.[0] === file && preview.isConnected) {
+      preview.src = reader.result;
+      $('#site [name=resetLogo]').checked = false;
+    }
+  };
+  reader.readAsDataURL(file);
+});
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   if (busy) return;
@@ -271,7 +333,60 @@ document.addEventListener('submit', (e) => {
     search(fields.query.trim(), 0);
     return;
   }
-  if (form.id === 'policy') {
+  if (form.id === 'site') {
+    const { name, intro, notice, mode, help, theme } = fields;
+    const logo = fields.resetLogo
+      ? ''
+      : $('#site-mark').src.split(';base64,')[1] || '';
+    execute('site', {
+      version: model.siteVersion,
+      site: {
+        name: name.trim(),
+        intro: intro.trim(),
+        notice: notice.trim(),
+        mode,
+        help: help.trim(),
+        theme,
+        logo,
+        showAdmin: !!fields.showAdmin,
+        showLinks: !!fields.showLinks,
+      },
+    });
+  } else if (form.id === 'cleanup')
+    execute('cleanup', {
+      version: model.cleanup.version,
+      value: fields.enabled ? 1 : 0,
+    });
+  else if (form.id === 'verifyMail')
+    execute('verifyMail', { version: model.notify.version, code: fields.code });
+  else if (form.id === 'channels' || form.id === 'jobs') {
+    const notify = { ...model.notify.form };
+    if (form.id === 'jobs') {
+      notify.backup = !!fields.backup;
+      notify.offsite = !!fields.offsite;
+    } else {
+      for (const key of [
+        'host',
+        'tls',
+        'user',
+        'from',
+        'recipient',
+        'endpoint',
+      ])
+        notify[key] = fields[key].trim();
+      notify.port = Number(fields.port);
+      notify.secret = fields.secret;
+      for (const key of ['hook', 'mail', 'eraseMail', 'eraseHook'])
+        notify[key] = !!fields[key];
+      notify.hookEvents = Object.keys(fields)
+        .filter((k) => k.startsWith('hook-'))
+        .map((k) => k.slice(5));
+      notify.events = Object.keys(fields)
+        .filter((k) => k.startsWith('event-'))
+        .map((k) => k.slice(6));
+    }
+    execute('notify', { version: model.notify.version, notify });
+  } else if (form.id === 'policy') {
     const policy = { ...model.policy };
     for (const el of form.elements) {
       if (!el.name || el.disabled) continue;
@@ -318,6 +433,14 @@ document.addEventListener('click', async (e) => {
   switch (key) {
     case 'theme':
       preference(key);
+      const temp = document.createElement('div');
+      render(temp, themeButton());
+      button.replaceWith(temp.firstElementChild);
+      $('[data-action="theme"]').focus({ preventScroll: true });
+      break;
+    case 'mailTest':
+    case 'hookTest':
+      execute(key, { version: model.notify.version });
       break;
     case 'language':
       preference(key);
@@ -402,6 +525,9 @@ setInterval(async () => {
     render($('#view'), screen(view.page, d));
     $('.refresh small').textContent =
       t('更新于 ', 'Updated ') + time(d.now, true);
+    const bar = document.createElement('div');
+    render(bar, bell(d));
+    $('#bell').replaceWith(bar.firstElementChild);
     $('.bar strong').textContent = d.policy.name;
     if ($('#feedback').dataset.stale) $('#feedback').textContent = '';
   } catch (failure) {

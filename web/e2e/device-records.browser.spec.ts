@@ -11,6 +11,7 @@ test('removes a revoked device record through settings and rejects an active tar
     await page.goto('/app/');
     await expect(page.getByTestId('new-note')).toBeVisible();
     await page.getByTestId('account-settings').click();
+    await page.getByTestId('account-open').click();
     await page.getByTestId('devices-tab').click();
     const row=page.getByTestId('device-list').locator('li').filter({hasText:'Isolated browser test'}).filter({has:page.getByRole('button',{name:'Remove record',exact:true})});
     // Other tests may have left revoked rows; locate this session by its API index.

@@ -86,3 +86,7 @@ Windows 安装器使用 `src-tauri/windows/installer.nsi`，基于已锁定版�
 无需安装工具即可按偏好检查和取包。包身份验证使用系统 `dpkg-deb`。核验通过后可以另存。只有系统具备安装条件且用户明确选择「重启并更新」才申请系统授权。[打包配置](src-tauri/tauri.linux.conf.json)把 `apt`、`pkexec` 和 `acl` 列为推荐包。检查制品时同时核对自动追加的运行依赖、助手、计划检查器与 PolicyKit 策略。
 
 [验收范围](../docs/client-0.3.6-development.md#本版验收范围) · [下载源运行手册](../docs/download-mirror-deployment.md)
+
+## 笔记内查找和替换
+
+在源码视图打开查找，展开替换行。键盘可用 `Ctrl+F` 查找和 `Ctrl+H` 替换。支持区分大小写、整词、正则和数字捕获组（如 `$1`）。默认按字面匹配，替换内容留空可删除命中。全部替换只处理当前笔记，一次撤销恢复。见[查找契约](../spec/client/search.md)。

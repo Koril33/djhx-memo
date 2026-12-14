@@ -1411,7 +1411,7 @@
             "const": 2
           },
           "capabilities": {
-            "description": "可选能力名。仅对符合启用范围的调用方广告 bootstrap_snapshot_v1、attachments_v1 或 note_share_v1。未知值忽略。",
+            "description": "可选能力名。仅对符合启用范围的调用方广告 bootstrap_snapshot_v1、attachments_v1、note_share_v1 或暂停期间只读和撤销用的 note_share_manage_v1。未知值忽略。",
             "type": "array",
             "uniqueItems": true,
             "items": {"type": "string"}

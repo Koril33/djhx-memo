@@ -1,4 +1,11 @@
 import {
+  appearance,
+  inviteNav,
+  alerts as warnings,
+  alertPanel,
+  bell,
+} from './experience.js';
+import {
   h,
   t,
   labels,
@@ -86,12 +93,12 @@ export function frame(page, d) {
   const L = labels();
   const group = Object.keys(menu).find((k) => menu[k].includes(page));
   return h`<div class="shell">
- <aside id="sidebar">${brand()}<nav aria-label="${t('主导航', 'Main navigation')}">
+ <aside id="sidebar">${brand(d.site)}<nav aria-label="${t('主导航', 'Main navigation')}">
  ${Object.entries(menu).map(([key, items]) => h`<a href="#${items[0]}" aria-current="${group === key ? 'page' : 'false'}">${icon(key)}${L[key]}</a>`)}
  </nav>
  <div class="identity"><a href="#access">${icon('accounts')}<span>${d.username}</span></a>${tool('logout', t('退出登录', 'Sign out'))}</div></aside>
  <div class="work">
- <header class="bar"><div>${tool('menu', t('导航', 'Navigation'))}<strong>${d.policy.name}</strong><span>${location.host}</span></div>${tools()}</header>
+ <header class="bar"><div>${tool('menu', t('导航', 'Navigation'))}<strong>${d.policy.name}</strong><span>${location.host}</span></div><div class="tools" id="right-tools">${bell(d)}${tools()}</div></header>
  <main>${warning()}<div class="line"><h1 tabindex="-1">${L[group]}</h1>
  <div class="tools refresh"><small>${t('更新于 ', 'Updated ')}${time(d.now, true)}</small>${tool('refresh', t('刷新', 'Refresh'))}</div></div>
  ${menu[group].length > 1 && h`<nav class="tabs" aria-label="${L[group]}">${menu[group].map((k) => h`<a href="#${k}" aria-current="${page === k ? 'page' : 'false'}">${L[k]}</a>`)}</nav>`}
@@ -113,57 +120,17 @@ const scoped = (on, n) =>
     : t('未部署', 'Not deployed');
 function jobState(d, k) {
   const report = d.jobs.find((j) => j.job === k);
-  if (!report) return t('暂无回执', 'No report');
+  if (d.incidents[k] === 'overdue')
+    return h`<b class="warn">${t('未按时报告', 'Overdue')}</b>`;
+  if (!report)
+    return d.notify.form[k]
+      ? t('等待首次报告', 'Waiting for first report')
+      : ['backup', 'offsite'].includes(k)
+        ? t('未接入', 'Not connected')
+        : t('尚未执行', 'No report yet');
   if (report.status === 'failed')
     return h`<b class="bad">${t('失败', 'Failed')}</b>`;
-  if (
-    ['backup', 'offsite'].includes(k) &&
-    new Date(d.now) - new Date(report.time) > d.policy.backupHours * 3600000
-  )
-    return h`<b class="warn">${t('已逾期', 'Overdue')}</b>`;
   return h`<b class="good">${t('成功', 'Success')}</b>`;
-}
-function warnings(d) {
-  const list = [];
-  if (d.stats.invalid)
-    list.push([
-      'images',
-      t('存在不可用的图片对象', 'Unavailable image objects detected'),
-    ]);
-  if (d.stats.bytes >= (d.capacity * d.policy.warning) / 100)
-    list.push([
-      'images',
-      t('图片用量达到告警阈值', 'Image usage reached its threshold'),
-    ]);
-  if (d.host.free != null && d.host.free < 256 * 1024 * 1024)
-    list.push([
-      'resources',
-      t(
-        '数据库所在磁盘可用空间低于 256 MiB',
-        'Database disk has less than 256 MiB free',
-      ),
-    ]);
-  if (d.history.slice(-5).some((b) => b.errors))
-    list.push([
-      'status',
-      t('最近 5 分钟有服务端错误', 'Server errors in the last 5 minutes'),
-    ]);
-  for (const job of ['backup', 'offsite', 'restore', 'gc']) {
-    const r = d.jobs.find((j) => j.job === job);
-    const due = job === 'backup' || job === 'offsite';
-    if (
-      r?.status === 'failed' ||
-      (due &&
-        (!r ||
-          new Date(d.now) - new Date(r.time) > d.policy.backupHours * 3600000))
-    ) {
-      list.push([
-        due ? 'backup' : 'tasks',
-        h`${labels()[job]} / ${jobState(d, job)}`,
-      ]);
-    }
-  }
-  return list;
 }
 function chart(d) {
   const history = d.history,
@@ -305,8 +272,10 @@ export function screen(k, d) {
       return h`${title(L.status)}${serviceTable(d)}${title(t('请求统计', 'Request statistics'))}${traffic(d, Object.keys(d.groups))}`;
     case 'resources':
       return h`${chart(d)}${title(t('资源使用', 'Resource usage'))}${disk()}${title(t('外部监控', 'External monitoring'))}${pairs([['Prometheus', state(f.metrics)]])}<p>${t('主机可配置 --metrics-token-file，供本机采集器访问 /admin/metrics。', 'Set --metrics-token-file on the host for a local collector at /admin/metrics.')}</p>`;
+    case 'site':
+      return appearance(d);
     case 'alerts':
-      return h`${title(t('站内告警', 'Instance alerts'))}${notices(d)}${settings(num(t('全局图片用量告警 (%)', 'Global image warning (%)'), 'warning', p.warning, 1, 100), num(t('备份与异地验证时限（小时）', 'Backup and offsite deadline (hours)'), 'backupHours', p.backupHours, 1, 720))}<p>${t('站外告警由外部监控系统发送。', 'Use an external monitor for off-site notifications.')}</p>`;
+      return alertPanel(d, notices, settings);
     case 'backup':
     case 'tasks': {
       const keys =
@@ -323,6 +292,7 @@ export function screen(k, d) {
  ${
    k === 'backup'
      ? h`<p>${t('时间来自主机任务报告。创建了本机备份并不能证明异地副本可用。', 'Times come from host reports. Local backups cannot establish off-site recoverability.')}</p>
+ ${jump('alerts?tab=rules', t('配置任务报告时限', 'Configure expected reports'))}
  ${title(t('在主机执行恢复', 'Recover on the host'))}
  <ol><li>${t('核对部署租约，停写并保全当前数据。', 'Check the deployment lease, stop writes and preserve the current data.')}</li>
  <li>${t('将已验证的数据库和图片成套恢复至独立位置，轮换恢复代次。', 'Restore the verified database and images together to an isolated target. Rotate the recovery epoch.')}</li>
@@ -447,7 +417,7 @@ export function screen(k, d) {
   }
 }
 const idText = (id) => h`<code class="identifier">${id}</code>`;
-export function list(k, d, result, query, offset) {
+export function list(k, d, result, query, offset, filter) {
   const L = labels(),
     now = new Date(result.now);
   const user = t('用户', 'User'),
@@ -524,7 +494,9 @@ export function list(k, d, result, query, offset) {
           state,
           r.username || '—',
           time(r.expires),
-          valid ? control('cancel', 'quiet danger') : '—',
+          valid
+            ? control('cancel', 'quiet danger')
+            : control('forget', 'quiet danger'),
         ];
       case 'shares':
         return [
@@ -543,7 +515,7 @@ export function list(k, d, result, query, offset) {
         ];
     }
   }
-  return h`${k === 'shares' && h`<p>${t('这里只列出尚未到期、未撤销的授权。暂停分享可暂时阻止访问。暂停后可批量永久撤销。', 'Lists unexpired grants. Pause sharing to block access temporarily or to revoke all links.')} ${jump('features')}</p>`}
+  return h`${k === 'invites' && inviteNav(d, filter)}${k === 'shares' && !d.flags.share && h`<p>${t('本实例未部署公开分享。请在主机配置 HTTPS 公开地址和 --share-origin，并授权相应账号。', 'Public sharing is not deployed. Configure HTTPS, --share-origin and account access on the host.')}</p>`}${k === 'shares' && h`<p>${t('这里只列出尚未到期、未撤销的授权。暂停分享可暂时阻止访问。暂停后可批量永久撤销。', 'Lists unexpired grants. Pause sharing to block access temporarily or to revoke all links.')} ${jump('features')}</p>`}
  <div class="line filters"><form id="search"><input aria-label="${find[k]}" name="query" type="search" maxlength="64" placeholder="${find[k]}" value="${query}"><button>${t('查找', 'Search')}</button></form>
  ${k === 'invites' && btn('issue', L.issue, 'primary', 'add')}
  ${k === 'shares' && d.policy.sharesPaused && d.stats.shares > 0 && btn('revokeAll', L.revokeAll, 'danger')}
@@ -558,6 +530,15 @@ export function list(k, d, result, query, offset) {
 export function confirmation(key, r, d) {
   const L = labels();
   const what = {
+    forget: t(
+      '仅移除这条历史邀请记录，不影响已注册账号与管理审计。',
+      'Remove only this historical invitation. Accounts and audit entries stay intact.',
+    ),
+    prune:
+      t(
+        '将删除过期或撤销已满 90 天的未使用邀请，数量为 ',
+        'Delete unused invitations expired or revoked for 90 days. Count ',
+      ) + d.cleanup.prunable,
     issue: num(
       t('有效期（小时）', 'Lifetime (hours)'),
       'value',
@@ -604,7 +585,7 @@ export function confirmation(key, r, d) {
       ) + d.stats.shares,
   };
   return h`<form id="confirm"><h2 id="dialog-title">${L[key]}</h2>
- ${r && h`<p>${r.username} ${r.name || ''} ${['cancel', 'revoke'].includes(key) && idText(r.id)}</p>`}
+ ${r && h`<p>${r.username} ${r.name || ''} ${['cancel', 'forget', 'revoke'].includes(key) && idText(r.id)}</p>`}
  <div>${what[key]}</div><div role="alert"></div>
  <div class="actions">${btn('close', t('取消', 'Cancel'))}<button class="${['quota', 'issue', 'resume'].includes(key) ? 'primary' : 'danger'}">${L[key]}</button></div></form>`;
 }

@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -58,6 +61,7 @@ internal fun SourceEditor(
     findQuery: String = "",
     onFindQueryChange: (String) -> Unit = {},
     onFindClose: () -> Unit = {},
+    onFindOpen: () -> Unit = {},
     onBlur: () -> Unit = {
     },
     onComposition: (Boolean) -> Unit = {},
@@ -81,6 +85,8 @@ internal fun SourceEditor(
     val compositionCallback = rememberUpdatedState(onComposition)
     val findHost = remember { mutableStateOf<SourceFindHost?>(null) }
     val host = findHost.value
+    val openFind = rememberUpdatedState(onFindOpen)
+    var replacing by remember { mutableStateOf(false) }
     val composing = remember { mutableStateOf(false) }
 
     // 宿主离开组合时取消在途的查找计算，避免向已销毁的视图应用过期结果。
@@ -90,7 +96,12 @@ internal fun SourceEditor(
 
     // 查询/开关/宿主就绪时，重新执行字面查找；关闭时清空高亮。
     LaunchedEffect(findOpen, findQuery, host) {
-        if (findOpen) host?.search(findQuery) else host?.clear()
+        if (findOpen) {
+            host?.search(findQuery)
+        } else {
+            replacing = false
+            host?.clear()
+        }
     }
 
     // 目录跳转目标：宿主就绪时滚动定位，不移动选区/光标；目标已按当前笔记作用域作废。
@@ -103,6 +114,9 @@ internal fun SourceEditor(
         if (findOpen && visible) {
             FindBar(
                 query = findQuery,
+                enabled = enabled,
+                replacing = replacing,
+                toggle = { replacing = !replacing },
                 host = host,
                 onQueryChange = onFindQueryChange,
                 onNext = { host?.next() },
@@ -118,6 +132,17 @@ internal fun SourceEditor(
             factory = { context ->
                 val editor = object : EditText(context) {
                     private var enterHandled = false
+
+                    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+                        val searchKey = keyCode == KeyEvent.KEYCODE_F || keyCode == KeyEvent.KEYCODE_H
+                        val canSearch = isEnabled && !composing.value
+                        if (canSearch && event.isCtrlPressed && searchKey) {
+                            replacing = keyCode == KeyEvent.KEYCODE_H
+                            openFind.value()
+                            return true
+                        }
+                        return super.onKeyShortcut(keyCode, event)
+                    }
 
                     override fun onTextContextMenuItem(id: Int): Boolean {
                         if (id == android.R.id.paste && isEnabled && hasFocus()) {
@@ -334,6 +359,9 @@ private fun consumeClipboardImage(clip: android.content.ClipData, consume: ((and
 @Composable
 private fun FindBar(
     query: String,
+    enabled: Boolean,
+    replacing: Boolean,
+    toggle: () -> Unit,
     host: SourceFindHost?,
     onQueryChange: (String) -> Unit,
     onNext: () -> Unit,
@@ -365,7 +393,6 @@ private fun FindBar(
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
             singleLine = true,
             placeholder = { Text(stringResource(R.string.find_hint)) },
-            leadingIcon = { MemoIcon(R.drawable.ic_ui_search) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onNext() })
         )
@@ -400,6 +427,85 @@ private fun FindBar(
                 contentDescription = stringResource(R.string.find_close),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+    val opts = host?.options ?: FindOptions()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FindSwitch("Aa", R.string.find_case, opts.matchCase) {
+            host?.configure(opts.copy(matchCase = !opts.matchCase))
+        }
+        FindSwitch("ab", R.string.find_word, opts.whole) {
+            host?.configure(opts.copy(whole = !opts.whole))
+        }
+        FindSwitch(".*", R.string.find_regex, opts.regex) {
+            host?.configure(opts.copy(regex = !opts.regex))
+        }
+        TextButton(onClick = toggle, enabled = enabled) {
+            Text(stringResource(R.string.replace_one))
+            Icon(
+                painterResource(R.drawable.ic_ui_chevron_down),
+                contentDescription = null,
+                modifier = Modifier.rotate(if (replacing) 180f else 0f)
+            )
+        }
+    }
+    if (replacing) {
+        ReplaceRow(
+            enabled && !computing && host?.query == value.text && value.composition == null && total > 0
+        ) { text, all -> host?.replace(text, all) }
+    }
+    host?.problem?.let {
+        Text(
+            stringResource(it),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun FindSwitch(label: String, description: Int, active: Boolean, onClick: () -> Unit) {
+    val hint = stringResource(description)
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = hint },
+        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+            containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent
+        )
+    ) {
+        Text(
+            label,
+            textDecoration = if (label == "ab") androidx.compose.ui.text.style.TextDecoration.Underline else null
+        )
+    }
+}
+
+@Composable
+private fun ReplaceRow(enabled: Boolean, apply: (String, Boolean) -> Unit) {
+    var value by remember { mutableStateOf(TextFieldValue("")) }
+    val ready = enabled && value.composition == null
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { value = it },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.replace_hint)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (ready) apply(value.text, false) })
+        )
+        TextButton(enabled = ready, onClick = { apply(value.text, false) }) {
+            Text(stringResource(R.string.replace_one))
+        }
+        TextButton(enabled = ready, onClick = { apply(value.text, true) }) {
+            Text(stringResource(R.string.replace_all))
         }
     }
 }

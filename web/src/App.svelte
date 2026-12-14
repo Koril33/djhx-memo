@@ -107,8 +107,15 @@
   const positions = new Map<string, { rev: string; position: Position }>();
 
   function rememberPosition(position = editor?.capturePosition()): void {
-    if (!position || !doc || doc.rev === '0' || doc.note?.deleted || needsRecovery ||
-        doc.content !== doc.confirmed) return;
+    if (
+      !position ||
+      !doc ||
+      doc.rev === '0' ||
+      doc.note?.deleted ||
+      needsRecovery ||
+      doc.content !== doc.confirmed
+    )
+      return;
     positions.delete(doc.id);
     positions.set(doc.id, { rev: doc.rev, position });
     if (positions.size > 3) positions.delete(positions.keys().next().value!);
@@ -116,8 +123,14 @@
 
   function savedPosition(target: Document): Position | undefined {
     const saved = positions.get(target.id);
-    if (!needsRecovery && !query.trim() && !target.note?.deleted &&
-        target.content === target.confirmed && saved?.rev === target.rev) return saved.position;
+    if (
+      !needsRecovery &&
+      !query.trim() &&
+      !target.note?.deleted &&
+      target.content === target.confirmed &&
+      saved?.rev === target.rev
+    )
+      return saved.position;
   }
 
   async function returnToList(): Promise<void> {
@@ -126,7 +139,7 @@
     const id = target?.id;
     const position = editor?.capturePosition();
     mobileEditor = false;
-    if (await flush() && target === doc && doc?.id === id && doc?.content === content && position)
+    if ((await flush()) && target === doc && doc?.id === id && doc?.content === content && position)
       rememberPosition(position);
   }
 
@@ -180,13 +193,18 @@
 
   $: language = resolveLanguage(preferences.language, systemLanguage);
   $: t = createTranslator(language);
-  $: mark = brandNames[language];
+  let publicName = '';
+  let publicIcon = brandIcon;
+  $: mark = publicName || brandNames[language];
   $: theme = resolveTheme(preferences.theme, systemDark);
   $: document.documentElement.dataset.theme = theme;
   $: document.documentElement.lang = language;
   $: document.title = mark;
   $: allowImages = capabilities.includes('attachments_v1');
   $: allowShare = capabilities.includes('note_share_v1');
+  $: manageShare = allowShare || capabilities.includes('note_share_manage_v1');
+  $: menuNote = doc?.id;
+  $: if (menuNote || !profile) closePopovers();
   $: labels = new Map(notes.map((item) => [item.id, item.title]));
   $: isDirty = !!doc && (doc.content !== doc.confirmed || !!doc.frozen);
   $: currentTitle = doc ? titleFrom(doc.content) : '';
@@ -486,13 +504,22 @@
   }
 
   function canRefresh(target: Document): boolean {
-    return !needsRecovery && !noteOpening && !composing && !saving &&
-      !pendingChange(target.id) && !target.frozen && target.content === target.confirmed;
+    return (
+      !needsRecovery &&
+      !noteOpening &&
+      !composing &&
+      !saving &&
+      !pendingChange(target.id) &&
+      !target.frozen &&
+      target.content === target.confirmed
+    );
   }
 
   function sessionFailure(error: unknown): boolean {
-    return error instanceof ApiError &&
-      (error.code === 'AUTH_REQUIRED' || error.code === 'WEB_SESSION_CHANGED');
+    return (
+      error instanceof ApiError &&
+      (error.code === 'AUTH_REQUIRED' || error.code === 'WEB_SESSION_CHANGED')
+    );
   }
 
   async function refreshStatus(manual = false): Promise<void> {
@@ -752,8 +779,7 @@
     const content = target.compositionBase ?? target.content;
     const fromId = target.moveDraftFrom;
     const clear =
-      !target.frozen &&
-      (content === target.confirmed || (target.rev === '0' && !content.trim()));
+      !target.frozen && (content === target.confirmed || (target.rev === '0' && !content.trim()));
     try {
       await drafts.update(
         account.user_id,
@@ -912,7 +938,10 @@
       }
     } catch {
       if (profile === active)
-        actionError = words('草稿清理失败，请重新核对。', 'Could not remove this draft. Check it again.');
+        actionError = words(
+          '草稿清理失败，请重新核对。',
+          'Could not remove this draft. Check it again.',
+        );
     }
   }
 
@@ -934,7 +963,10 @@
       settled = true;
       return result.rev;
     } catch (error) {
-      settled = error instanceof ApiError && error.status === 409 && error.retryable === false &&
+      settled =
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.retryable === false &&
         (op.kind === 'purge'
           ? error.code === 'PURGE_CONFLICT'
           : error.code === 'WEB_NOTE_CHANGED' || error.code === 'NOTE_PURGED');
@@ -985,8 +1017,14 @@
     const opened = doc;
     const serial = editSerial;
     const current = () =>
-      profile === active && doc === opened && editSerial === serial &&
-      !needsRecovery && !composing && !saving && !noteOpening && !pendingChange(draft.id);
+      profile === active &&
+      doc === opened &&
+      editSerial === serial &&
+      !needsRecovery &&
+      !composing &&
+      !saving &&
+      !noteOpening &&
+      !pendingChange(draft.id);
     const navigation = noteAbort;
     if (!active || !(await flush()) || noteAbort !== navigation || !current()) return;
     showDrafts = false;
@@ -1395,8 +1433,36 @@
     if (doc?.id === noteId && profile) void openSettings('share', true);
   }
 
+  function closePopovers(inside?: EventTarget | null, restore = false): void {
+    for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.popover[open]')) {
+      if (inside instanceof Node && menu.contains(inside)) continue;
+      menu.open = false;
+      if (restore) menu.querySelector('summary')?.focus();
+    }
+  }
+
   function keys(event: KeyboardEvent): void {
-    if (!profile || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+    if (!profile || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' && document.querySelector('details.popover[open]')) {
+      event.preventDefault();
+      closePopovers(null, true);
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey)) return;
+    if (
+      !event.shiftKey &&
+      !event.altKey &&
+      ['f', 'h'].includes(event.key.toLowerCase()) &&
+      editor &&
+      doc &&
+      !settings &&
+      !document.querySelector('dialog[open]')
+    ) {
+      event.preventDefault();
+      mobileEditor = true;
+      void editor.findTerm('', event.key.toLowerCase() === 'h');
+      return;
+    }
     if (event.key.toLowerCase() === 's') {
       event.preventDefault();
       void flush();
@@ -1420,6 +1486,22 @@
   }
 
   onMount(() => {
+    // Older proxies may serve only /app and /web-api. The built-in brand works
+    // independently of a welcome page and never needs an official service.
+    void fetch('/instance/brand.json', {
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+    })
+      .then(async (response) => {
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/json'))
+          return;
+        const data = await response.json();
+        if (typeof data?.name === 'string') publicName = data.name.slice(0, 128);
+        if (data?.logo === true) publicIcon = '/instance/logo';
+      })
+      .catch(() => {});
+
     try {
       preferences = loadPreferences(localStorage);
     } catch {
@@ -1473,14 +1555,23 @@
   });
 </script>
 
-<svelte:window on:keydown={keys} on:beforeunload={beforeClose} />
+<svelte:window
+  on:pointerdown={(event) => closePopovers(event.target)}
+  on:focusin={(event) => closePopovers(event.target)}
+  on:click={(event) => {
+    if (event.target instanceof Element && event.target.closest('.popover-menu button'))
+      closePopovers();
+  }}
+  on:keydown={keys}
+  on:beforeunload={beforeClose}
+/>
 <svelte:document on:visibilitychange={visibility} />
 
 {#if !profile}
   <main class="auth-shell">
     <section class="auth-sheet" aria-labelledby="auth-title">
       <header class="auth-brand">
-        <img src={brandIcon} alt="" width="48" height="48" /><span>{mark}</span>
+        <img src={publicIcon} alt="" width="48" height="48" /><span>{mark}</span>
       </header>
       <h1 id="auth-title">{registerMode ? t('registerInvite') : words('登录账号', 'Sign in')}</h1>
       {#if authLoading}<p class="quiet" role="status">
@@ -1549,7 +1640,7 @@
     <header class="app-header">
       <div class="app-header-inner">
         <div class="app-brand">
-          <img src={brandIcon} alt="" width="32" height="32" /><span>{mark}</span>
+          <img src={publicIcon} alt="" width="32" height="32" /><span>{mark}</span>
         </div>
         <div class="account-actions">
           <button
@@ -1570,17 +1661,35 @@
                   : words('检查连接', 'Checking')}</span
             >
           </button>
-          <button
-            class="account-button"
-            type="button"
-            data-testid="account-settings"
-            aria-label={t('settings')}
-            on:click={() => void openSettings()}
-            ><Icon name="user" size={18} /><span>{profile.username}</span><Icon
-              name="chevron-down"
-              size={14}
-            /></button
-          >
+          <details class="popover account-popover">
+            <summary
+              class="account-button"
+              data-testid="account-settings"
+              aria-label={words('账号菜单', 'Account menu')}
+            >
+              <Icon name="user" size={18} /><span>{profile.username}</span><Icon
+                name="chevron-down"
+                size={14}
+              />
+            </summary>
+            <div class="popover-menu">
+              <div class="account-origin">
+                <strong>{profile.username}</strong><small>{location.origin}</small>
+              </div>
+              <button type="button" data-testid="account-open" on:click={() => void openSettings()}
+                ><Icon name="user" size={17} />{words('账号与设备', 'Account & devices')}</button
+              >
+              <button type="button" on:click={() => void openSettings('share')}
+                ><Icon name="globe" size={17} />{t('shareManage')}</button
+              >
+              <button type="button" on:click={() => void openSettings('appearance')}
+                ><Icon name="settings" size={17} />{words('偏好设置', 'Preferences')}</button
+              >
+              <button type="button" class="danger" on:click={() => void signOut()}
+                ><Icon name="log-out" size={17} />{t('logout')}</button
+              >
+            </div>
+          </details>
         </div>
       </div>
     </header>
@@ -1888,6 +1997,17 @@
                 {#if sendImageBusy}<span>{words('正在上传图片…', 'Uploading image…')}</span>{/if}
               </div>
             </div>
+            {#if allowShare && !doc.note?.deleted && doc.rev !== '0'}
+              <button
+                data-testid="share-note"
+                class="small-button share-action"
+                aria-label={t('shareNote')}
+                title={t('shareNote')}
+                type="button"
+                on:click={() => void openSettings('share', true)}
+                ><Icon name="globe" size={17} /><span>{words('分享', 'Share')}</span></button
+              >
+            {/if}
             <details class="popover note-popover">
               <summary
                 class="icon-button"
@@ -1905,12 +2025,6 @@
                 <button type="button" on:click={() => doc && void copyText(doc.content)}
                   ><Icon name="copy" size={17} />{t('copyText')}</button
                 >
-                {#if allowShare && !doc.note?.deleted && doc.rev !== '0'}<button
-                    data-testid="share-note"
-                    type="button"
-                    on:click={() => void openSettings('share', true)}
-                    ><Icon name="globe" size={17} />{t('shareNote')}</button
-                  >{/if}
                 {#if doc.note?.deleted}<button
                     data-testid="restore-note"
                     type="button"
@@ -2033,6 +2147,7 @@
         noteTitle={currentTitle}
         noteTitles={labels}
         {allowShare}
+        {manageShare}
         {allowImages}
         {shareAnchor}
         onOpenShareNote={openShareNote}
