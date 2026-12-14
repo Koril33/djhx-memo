@@ -29,8 +29,15 @@
             $zip = Join-Path $stage ([IO.Path]::GetRandomFileName())
             try {
                 Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri $uri -OutFile $zip
-                $valid = (Get-Item -LiteralPath $zip).Length -eq @SIZE@ -and
-                    (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -eq '@SHA256@'
+                # Windows PowerShell may be launched without its optional hash cmdlet.
+                $stream = [IO.File]::OpenRead($zip)
+                try {
+                    $sha = [Security.Cryptography.SHA256]::Create()
+                    try {
+                        $valid = $stream.Length -eq @SIZE@ -and
+                            [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') -eq '@SHA256@'
+                    } finally { $sha.Dispose() }
+                } finally { $stream.Dispose() }
             } catch {
                 $valid = $false
             }
