@@ -200,6 +200,9 @@ func TestDeviceRemovalRacesLogin(t *testing.T) {
 	}
 }
 
+// Reconstruct historical fixtures before exercising the real migration chain.
+const dropAdminFixture = "DROP TABLE instance_preferences; DROP TABLE admin_reports; DROP TABLE admin_audit; DROP TABLE account_limits; DROP TABLE instance_policy; DROP TABLE admin_claim; DROP TABLE instance_admin; "
+
 func TestDeviceRecordMigrationPreservesIdentity(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "memo.db")
 	s, err := Open(path)
@@ -207,7 +210,7 @@ func TestDeviceRecordMigrationPreservesIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Reconstruct schema7 before testing the actual appended migration.
-	if _, err = s.db.Exec("ALTER TABLE devices DROP COLUMN hidden_at; DELETE FROM schema_migrations WHERE version=8; PRAGMA user_version=7"); err != nil {
+	if _, err = s.db.Exec(dropAdminFixture + "ALTER TABLE devices DROP COLUMN hidden_at; DELETE FROM schema_migrations WHERE version IN(8,9,10); PRAGMA user_version=7"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec("INSERT INTO users VALUES('fixture','fixture','unused','stamp'); INSERT INTO devices(id,user_id,name,token_hash,created_at,expires_at,revoked_at) VALUES('device','fixture','fixture','hash','stamp','stamp','revoked')"); err != nil {
@@ -230,7 +233,7 @@ func TestDeviceRecordMigrationPreservesIdentity(t *testing.T) {
 	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 {
+	if version != 10 {
 		t.Fatal(version)
 	}
 }

@@ -1214,6 +1214,17 @@ export const messages = {
     'zh-CN': '空白页',
     en: 'Welcome screen',
   },
+  findWord: { 'zh-CN': '全字匹配', en: 'Match whole word' },
+  findRegex: { 'zh-CN': '使用正则表达式', en: 'Regular expression' },
+  invalidPattern: { 'zh-CN': '正则表达式无效', en: 'Invalid regular expression' },
+  toggleReplace: { 'zh-CN': '展开或收起替换', en: 'Toggle replace' },
+  replacePlaceholder: { 'zh-CN': '替换为', en: 'Replace with' },
+  replaceOne: { 'zh-CN': '替换', en: 'Replace' },
+  replaceEvery: { 'zh-CN': '全部替换', en: 'Replace all' },
+  replaceTooLong: {
+    'zh-CN': '替换后超过 1 MiB，正文未变更。',
+    en: 'Replacement exceeds 1 MiB. No changes made.',
+  },
   findPlaceholder: {
     'zh-CN': '查找文字',
     en: 'Find text',

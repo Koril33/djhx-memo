@@ -2,11 +2,19 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
-## 0.3.6 设计与实施准备
+## 0.3.7 发行准备
 
-本次范围为 [Linux DEB 跨发行版更新](spec/linux-deb-updates.md)和 [#89 的发布后修正与测试](docs/reviews/0.3.5-boundaries.md)。前者尚未编码或验证，后者已有独立分支实现和部分实测。两者均待整合验收。见[实施计划与验收标准](docs/client-0.3.6-development.md)、[决策依据](docs/adr/0037-deb-update-capabilities.md)和[独立交叉评审](docs/reviews/client-0.3.6-scope-review.md)。
+候选范围包含站长初始化、日常配置、账号及服务管理、通知和运维回执，见[产品计划](docs/instance-admin-plan.md)、[行为规范](spec/instance-admin.md)与[自托管指南](docs/instance-admin-guide.md)。同时整合[四端笔记内替换](spec/client/search.md)与 [Web 交互修正](spec/web-client.md)。同步纳入[官网 CLI 下载](spec/website-home.md)和[生产跨版本迁移授权](docs/production-release.md)。实际结果以发行记录为准。
+
+计划纳入[原生 Linux 编辑器选区修复](spec/client/editor.md#linux-光标绘制)。发行验收需用候选安装包核对源码与分屏的跨行选择、换行标记和切换笔记后的光标，见[桌面选区回归](docs/verification/linux-editor-selection.md)。
 
 ## 历史发行范围
+
+### 0.3.6
+
+实际交付见[发行记录](docs/releases/0.3.6-validation.md)。以下为当时计划。
+
+本次范围为 [Linux DEB 跨发行版更新](spec/linux-deb-updates.md)和 [#89 的发布后修正与测试](docs/reviews/0.3.5-boundaries.md)。前者尚未编码或验证，后者已有独立分支实现和部分实测。两者均待整合验收。见[实施计划与验收标准](docs/client-0.3.6-development.md)、[决策依据](docs/adr/0037-deb-update-capabilities.md)和[独立交叉评审](docs/reviews/client-0.3.6-scope-review.md)。
 
 ### 0.3.5
 

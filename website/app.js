@@ -1,4 +1,5 @@
 import brand from './brand.json';
+import { initCli } from './cli.js';
 import { initDownloads } from './download-menu.js';
 import { initDemo } from './note-demo.js';
 
@@ -12,6 +13,15 @@ const I18N = {
     'nav.lang': '切换语言',
     'nav.theme': '切换深浅模式',
     'hero.sub': '本地优先，按需云同步。',
+    'cli.label': '命令行 mxm',
+    'cli.copy': '复制命令',
+    'cli.copied': '已复制',
+    'cli.selected': '已选中，请手动复制',
+    'cli.script': '查看脚本 ↗',
+    'cli.get': '下载',
+    'cli.backup': 'GitHub 备用',
+    'cli.primary': '切回官网',
+    'cli.update': '已安装？',
     'download.platform': '下载 {os} 版',
     'download.pick': '选择平台下载',
     'download.current': '当前系统',
@@ -36,6 +46,15 @@ const I18N = {
     'nav.lang': 'Switch language',
     'nav.theme': 'Toggle theme',
     'hero.sub': 'Local-first, with sync when you want it.',
+    'cli.label': 'CLI · mxm',
+    'cli.copy': 'Copy command',
+    'cli.copied': 'Copied',
+    'cli.selected': 'Selected · Copy manually',
+    'cli.script': 'View script ↗',
+    'cli.get': 'Download',
+    'cli.backup': 'Use GitHub',
+    'cli.primary': 'Use official site',
+    'cli.update': 'Already installed?',
     'download.platform': 'Download for {os}',
     'download.pick': 'Choose a platform',
     'download.current': 'Your system',
@@ -113,11 +132,13 @@ function initTheme() {
 
 const setDownloadLanguage = initDownloads();
 const setDemoLanguage = initDemo();
+const setCliLanguage = initCli();
 
 function setLanguage(lang) {
   applyLang(lang);
   setDownloadLanguage(I18N[lang]['download.platform']);
   setDemoLanguage(lang);
+  setCliLanguage(I18N[lang]);
 }
 
 const lang = detectLang();

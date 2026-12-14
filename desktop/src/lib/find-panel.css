@@ -1,0 +1,147 @@
+/* Shared by browser and desktop, including narrow split views. */
+.cm-editor .cm-panels:has(.memo-find-panel) {
+  background: var(--canvas);
+  color: var(--ink);
+  border-color: var(--border);
+}
+.cm-panel.memo-find-panel {
+  container-type: inline-size;
+  background: var(--canvas);
+  color: var(--ink);
+  padding: 6px 10px;
+  font: 13px/1.45 var(--font-main, system-ui);
+}
+.memo-find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.memo-find-row[hidden] {
+  display: none;
+}
+.memo-find-box,
+.memo-find-panel .memo-replace-row input {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 2px;
+  border-radius: 6px;
+}
+.memo-find-box:focus-within,
+.memo-find-panel .memo-replace-row input:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.cm-panel.memo-find-panel input:not([type='checkbox']) {
+  font: inherit;
+  min-width: 0;
+  width: 0;
+  height: 29px;
+  min-height: 0;
+  flex: 1;
+  padding: 0 8px;
+  color: var(--ink);
+  margin: 0;
+  box-shadow: none;
+}
+.cm-panel.memo-find-panel .memo-find-box input:not([type='checkbox']) {
+  background: transparent;
+  outline: 0;
+  border: none;
+}
+.cm-panel.memo-find-panel .memo-replace-row input:not([type='checkbox']) {
+  height: 35px;
+  background: var(--surface);
+  border-radius: 6px;
+}
+.memo-replace-row {
+  margin-top: 6px;
+  padding-inline-start: 32px;
+}
+.memo-find-panel button {
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  min-width: 28px;
+  min-height: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+.memo-find-panel .memo-find-row > button {
+  font-size: 17px;
+}
+.memo-find-panel .memo-replace-row button {
+  font-size: 13px;
+  border: 1px solid var(--border);
+  padding-inline: 9px;
+  height: 33px;
+}
+.memo-find-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.memo-find-panel button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.memo-find-panel button:hover:not(:disabled),
+.memo-find-panel button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.memo-find-word {
+  text-decoration: underline;
+}
+.memo-find-panel .memo-replace-toggle {
+  font-size: 21px;
+}
+.memo-replace-toggle[aria-expanded='true'] {
+  transform: rotate(90deg);
+}
+.memo-find-count {
+  font: 12px/1.4 var(--font-main, system-ui);
+  color: var(--muted);
+  white-space: nowrap;
+  min-width: 4.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.memo-find-message:not(:empty) {
+  margin: 5px 0 0 32px;
+  color: var(--danger, var(--ink));
+}
+@container (max-width:425px) {
+  .memo-find-row {
+    flex-wrap: wrap;
+  }
+  .memo-find-box {
+    flex-basis: calc(100% - 36px);
+  }
+  .memo-find-count {
+    margin-inline-start: 32px;
+    margin-inline-end: auto;
+  }
+  .memo-replace-row {
+    padding-inline-start: 0;
+  }
+}
+.cm-searchMatch {
+  background-color: color-mix(in srgb, var(--accent) 28%, transparent) !important;
+}
+.cm-searchMatch-selected {
+  background-color: color-mix(in srgb, var(--accent) 58%, transparent) !important;
+}
+.cm-selectionMatch {
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent) !important;
+}
+.cm-searchMatch .cm-selectionMatch {
+  background-color: transparent !important;
+}

@@ -24,19 +24,27 @@
     $tls = [Net.ServicePointManager]::SecurityProtocol
     try {
         [Net.ServicePointManager]::SecurityProtocol = $tls -bor [Net.SecurityProtocolType]::Tls12
-        $zip = Join-Path $stage 'package.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri '@ARCHIVE_URL@' -OutFile $zip
-        $stream = [IO.File]::OpenRead($zip)
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try {
-            if ($stream.Length -ne @SIZE@ -or
-                [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') -ne '@SHA256@') {
-                throw 'mxm archive verification failed'
+        $valid = $false
+        foreach ($uri in @('@MIRROR_URL@', '@ARCHIVE_URL@')) {
+            $zip = Join-Path $stage ([IO.Path]::GetRandomFileName())
+            try {
+                Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri $uri -OutFile $zip
+                # Windows PowerShell may be launched without its optional hash cmdlet.
+                $stream = [IO.File]::OpenRead($zip)
+                try {
+                    $sha = [Security.Cryptography.SHA256]::Create()
+                    try {
+                        $valid = $stream.Length -eq @SIZE@ -and
+                            [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') -eq '@SHA256@'
+                    } finally { $sha.Dispose() }
+                } finally { $stream.Dispose() }
+            } catch {
+                $valid = $false
             }
-        } finally {
-            $stream.Dispose()
-            $sha.Dispose()
+            if ($valid) { break }
+            if ($uri -eq '@MIRROR_URL@') { Write-Warning 'mxm: Mirror unavailable or invalid. Trying GitHub.' }
         }
+        if (-not $valid) { throw 'mxm archive download or verification failed' }
         $app = Join-Path $stage 'app'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)

@@ -9,6 +9,8 @@ export function downloads(file = new URL('../downloads.json', import.meta.url)) 
   const repository = 'https://github.com/Koril33/djhx-memo';
   const values = {
     MEMO_VERSION: data.version,
+    MEMO_CLI_LINUX: `https://memo.djhx.site/downloads/releases/v${data.version}/mxm-${data.version}-linux-x64.tar.gz`,
+    MEMO_CLI_WINDOWS: `https://memo.djhx.site/downloads/releases/v${data.version}/mxm-${data.version}-windows-x64.zip`,
     MEMO_REPOSITORY_URL: repository,
     MEMO_RELEASE_URL: `${repository}/releases/tag/v${data.version}`,
   };

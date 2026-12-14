@@ -297,6 +297,7 @@ summary:active {
   flex-direction: column;
 }
 .app-header {
+  z-index: 6;
   flex: none;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
@@ -679,6 +680,9 @@ summary:active {
   font-size: 0.92rem;
 }
 .sheet-body {
+  /* CodeMirror panels have their own high stacking level. Keep them within the
+     sheet so that account and note menus can always be dismissed or used. */
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex: 1;
@@ -1137,4 +1141,64 @@ summary:active {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.popover summary.account-button {
+  display: inline-flex;
+  cursor: pointer;
+  border: 1px solid var(--border);
+}
+.account-popover[open] summary {
+  background: var(--selected);
+}
+.account-popover[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.account-popover .popover-menu {
+  min-width: 0;
+  width: min(16rem, 90vw);
+  z-index: 12;
+}
+.account-origin {
+  padding: 0.55rem 0.7rem 0.8rem;
+  display: grid;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.3rem;
+  overflow-wrap: anywhere;
+}
+.account-origin small {
+  color: var(--muted);
+}
+.account-popover .popover-menu .danger {
+  border-top: 1px solid var(--border);
+  margin-top: 0.3rem;
+}
+.popover summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.share-action {
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .share-action span {
+    display: none;
+  }
+  .share-action {
+    padding-inline: 0.4rem;
+  }
+}
+
+.app-brand img,
+.auth-brand img {
+  object-fit: contain;
+  flex: none;
+}
+.app-brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auth-brand span {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }

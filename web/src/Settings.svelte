@@ -17,7 +17,7 @@
     getShare,
     listDevices,
     listShares,
-    manageShare,
+    manageShare as writeShare,
     revokeDevice,
     forgetDevice,
     ApiError,
@@ -34,6 +34,7 @@
   export let preferences: Preferences;
   export let tab: Tab = "account";
   export let allowShare = false;
+  export let manageShare = false;
   export let allowImages = false;
   export let noteId: string | null = null;
   export let noteTitle = "";
@@ -101,7 +102,7 @@
         const next = await listDevices();
         if (alive && call === generation && owner === session.session_tag)
           devices = next;
-      } else if (current === "share" && allowShare) {
+      } else if (current === "share" && manageShare) {
         const pending = shareWrites.get(session);
         if (pending) {
           await pending.catch(() => {});
@@ -243,7 +244,7 @@
     unknown = new Set(unknown).add(row.note_id);
     const owner = session;
     try {
-      const writing = manageShare(row.note_id, session.epoch, {
+      const writing = writeShare(row.note_id, session.epoch, {
         action,
         expected_version: row.version,
         request_id: crypto.randomUUID(),
@@ -335,7 +336,7 @@
       type="button"
       on:click={() => select("editor")}>{t("editorSettings")}</button
     >
-    {#if allowShare}<button
+    <button
         data-testid="shares-tab"
         class:chosen={tab === "share"}
         type="button"
@@ -343,7 +344,7 @@
           noteId = null;
           select("share");
         }}>{t("shareManage")}</button
-      >{/if}
+      >
   </nav>
   <div class="settings-content" aria-busy={busy}>
     {#if failure}<p class="error-message" role="alert">
@@ -530,7 +531,11 @@
           />{t("outlineTitle")}</label
         >
       </div>
+    {:else if tab === "share" && !manageShare}
+      <h3>{t("shareManage")}</h3>
+      <p class="quiet">{words("当前实例或账号未开放公开分享。你仍可在笔记菜单中导出文件。","Public sharing is unavailable for this instance or account. You can still export notes.")}</p>
     {:else if tab === "share"}
+      {#if !allowShare}<p class="quiet">{words("本站已暂停公开分享。你仍可撤销已有链接。","Public sharing is paused. You can still revoke existing links.")}</p>{/if}
       <div class="setting-heading">
         <h3>{noteId ? noteTitle : t("shareManage")}</h3>
         <button
@@ -572,7 +577,7 @@
                 >
               {/if}
               <div class="inline-actions">
-                <label
+                {#if allowShare}<label
                   >{t("shareExpires")}
                   <select bind:value={expiration}
                     ><option value={86400}>{t("shareDays", { days: 1 })}</option
@@ -583,8 +588,9 @@
                     ></select
                   ></label
                 >
+                {/if}
                 {#if row.share}
-                  <button
+                  {#if allowShare}<button
                     class="small-button"
                     type="button"
                     disabled={unknown.has(row.note_id)}
@@ -603,7 +609,7 @@
                         ? void share(row, "rotate")
                         : onOpenShareNote(row.note_id)}
                     >{t("shareRotate")}</button
-                  >
+                  >{/if}
                   <button
                     class="small-button danger"
                     type="button"
@@ -611,7 +617,7 @@
                     on:click={() => void share(row, "revoke")}
                     >{t("shareRevoke")}</button
                   >
-                {:else}<button
+                {:else if allowShare}<button
                     class="primary-button"
                     data-testid="create-share"
                     type="button"

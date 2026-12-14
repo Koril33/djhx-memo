@@ -47,8 +47,13 @@ def names(tag):
     if not re.fullmatch(r"v0\.\d+\.\d+", tag):
         raise ValueError("Expected a stable client tag")
     version = tag[1:]
-    return [f"djhx-memo-{version}-{suffix}" for suffix in
+    files = [f"djhx-memo-{version}-{suffix}" for suffix in
             ("windows-x64-setup.exe", "windows-x64-setup.exe.sig", "android.apk", "linux-amd64.deb")]
+    # Do not expand the requirements of an older frozen deployment.
+    if tuple(map(int, version.split("."))) >= (0, 3, 7):
+        files.extend(("install.sh", "install.ps1", f"mxm-{version}-linux-x64.tar.gz",
+                      f"mxm-{version}-windows-x64.zip"))
+    return files
 
 
 def digest(path):
@@ -91,7 +96,8 @@ def stage(tag, assets, output):
         if digest(assets / name) != checksums.get(name):
             raise ValueError("Release artifact checksum mismatch")
     alias = 'djhx-memo-linux-amd64.deb'
-    if digest(assets / alias) != checksums[required[-1]] or checksums.get(alias) != checksums[required[-1]]:
+    deb = f"djhx-memo-{tag[1:]}-linux-amd64.deb"
+    if digest(assets / alias) != checksums[deb] or checksums.get(alias) != checksums[deb]:
         raise ValueError("Latest DEB alias does not match its versioned file")
     destination = output / 'releases' / tag
     destination.mkdir(parents=True, exist_ok=False)

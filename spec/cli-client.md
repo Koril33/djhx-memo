@@ -67,7 +67,7 @@ Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密�
 
 ### 阶段 5 命令与安装契约
 
-公开 Release 同时提供 `install.sh` 与 `install.ps1`，稳定入口为该项目的 `releases/latest/download/`。脚本由通过发行验签的目录生成，固定版本、平台归档 URL、大小与 SHA-256。以普通用户下载到私有临时目录，校验后解包并核对启动器版本，最后提交到独立目录。既有安装用明确路径运行 `mxm update`；安装脚本不得替换已有目录或同名命令。发现 PATH 冲突时保留原命令的优先级，输出双方的调用路径。Linux 使用用户 bin 目录的符号链接，Windows 将新目录追加到用户 PATH。首发公开后这两个在线入口才可使用。
+公开 Release 同时提供 `install.sh` 与 `install.ps1`，从 0.3.7 起，首选 `https://memo.djhx.site/install.sh` 和 `https://memo.djhx.site/install.ps1`，同一脚本还可从 GitHub Release 的 `releases/latest/download/` 获取。脚本由通过发行验签的目录生成，固定版本、平台归档、大小与 SHA-256。安装包优先从官网 `/downloads/releases/v{version}/` 下载，传输或完整性检查失败时重新向 GitHub 同版本取包。每次单独下载，两个来源使用相同的大小与摘要，均失败时不解包或安装。安装入口不改变 `mxm update` 的签名目录、信任根和防回放约束。以普通用户下载到私有临时目录，校验后解包并核对启动器版本，最后提交到独立目录。既有安装用明确路径运行 `mxm update`；安装脚本不得替换已有目录或同名命令。发现 PATH 冲突时保留原命令的优先级，输出双方的调用路径。Linux 使用用户 bin 目录的符号链接，Windows 将新目录追加到用户 PATH。首发公开后这两个在线入口才可使用。
 
 `doctor` 离线检查固定登记、有效存储根的读写权限、凭据后端与账号空间的本地待发总数及首次同步状态。加密凭据只检查解锁输入是否可用。报告不读取解锁口令、不打印账号或笔记内容；程序和 PATH 同名候选保留完整调用路径，存储路径以用户主目录、XDG 或显式根目录代号代替个人前缀，另选位置仅显示类别。机器输出用 `--json`。未建库、无账号、无法读取账号状态和待发为零分别表示。
 

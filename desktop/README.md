@@ -29,6 +29,8 @@ npm run build
 npm run tauri dev
 ```
 
+修改 Linux 编辑器绘制时，另跑[选区浏览器回归与 WebKitGTK 验收](../docs/verification/linux-editor-selection.md)。浏览器回归复用 Web 端的 Playwright 测试工具。
+
 原生检查在 `desktop/src-tauri/` 执行 `cargo fmt --check`、`cargo check --locked`、`cargo clippy --locked -- -D warnings` 和 `cargo test --locked --release --bin djhx-memo`。Linux 打包：`npm run tauri build -- --config src-tauri/tauri.linux.conf.json --bundles deb`；Windows 原生环境打包：`npm run tauri build -- --bundles nsis`。生成物在 Cargo target 的 `release/bundle/deb/` 或 `release/bundle/nsis/`。Windows 安装器嵌入 WebView2 引导程序，缺失运行时时需要网络下载微软运行库。
 
 Linux 包名为 `djhx-memo`，桌面按系统语言显示“阳墨随记”或“DJHX MEMO”；GNOME 托盘需启用 AppIndicator 扩展。托盘宿主无法确认时，窗口明确提示“关闭后退出”，不会隐藏到无法恢复的位置。
@@ -86,3 +88,7 @@ Windows 安装器使用 `src-tauri/windows/installer.nsi`，基于已锁定版�
 无需安装工具即可按偏好检查和取包。包身份验证使用系统 `dpkg-deb`。核验通过后可以另存。只有系统具备安装条件且用户明确选择「重启并更新」才申请系统授权。[打包配置](src-tauri/tauri.linux.conf.json)把 `apt`、`pkexec` 和 `acl` 列为推荐包。检查制品时同时核对自动追加的运行依赖、助手、计划检查器与 PolicyKit 策略。
 
 [验收范围](../docs/client-0.3.6-development.md#本版验收范围) · [下载源运行手册](../docs/download-mirror-deployment.md)
+
+## 笔记内查找和替换
+
+在源码视图打开查找，展开替换行。键盘可用 `Ctrl+F` 查找和 `Ctrl+H` 替换。支持区分大小写、整词、正则和数字捕获组（如 `$1`）。默认按字面匹配，替换内容留空可删除命中。全部替换只处理当前笔记，一次撤销恢复。见[查找契约](../spec/client/search.md)。

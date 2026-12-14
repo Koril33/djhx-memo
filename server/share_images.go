@@ -73,7 +73,7 @@ func (s *Server) publishedShareImages(ctx context.Context, token, user, source s
 }
 
 func (s *Server) publicImage(ctx context.Context, w http.ResponseWriter, r *http.Request, token, key string, fail func(int)) {
-	if s.cfg.ShareTextOnly || s.attachments == nil {
+	if s.cfg.ShareTextOnly || s.policy.Load().TextOnly || s.attachments == nil {
 		fail(404)
 		return
 	}

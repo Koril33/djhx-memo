@@ -5,6 +5,7 @@
 ## 页面与交互
 
 - 左栏为衬线标题与拆分下载按钮，右栏展示可编辑的桌面和手机界面示例。窗口之间可切换前后顺序，编辑、计数、预览和笔记选中项共享。宽度 ≤ 880px 时为可滚动的单列布局，保留桌面示例和笔记切换。
+- 「命令行 mxm」按平台显示 Linux 和 Windows 安装命令、脚本及归档链接。官网与 GitHub 来源可以切换。构建使用统一发行清单，根路径安装脚本由部署控制器从发行镜像核验后装入站点。
 - 语言提供简体中文和英文，语言和主题选择保存在 `localStorage`。主题默认跟随系统，窗口和菜单动画遵循减少动态效果偏好。
 - 下载按钮默认匹配当前系统。三端安装包通过个人源直接下载，菜单底部链接到当前版本的 GitHub Release。Vite 从 `downloads.json` 生成页面中的版本、地址及同名静态清单。关闭 JavaScript 时可直接访问菜单链接。
 - 产品行为见[首页契约](../spec/website-home.md)。标题使用 [Google Fonts 的 Noto Serif SC](https://fonts.google.com/noto/specimen/Noto+Serif+SC) 2.003，600 字重。随站提供 Google Fonts 生成的 1640 字节 WOFF2 子集（`text=DJHX%20MEMO`），按 [OFL 1.1](fonts/OFL.txt) 分发。该文件的 SHA-256 为 `bef28b93fc81a3662f03f15af9f532f70310d19664324f292b4ae5b04926466d`。

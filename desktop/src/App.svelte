@@ -2301,13 +2301,13 @@
   function openGlobalSearch(): void {
     globalSearchOpen = true;
   }
-  async function openInNoteFind(): Promise<void> {
+  async function openInNoteFind(replace = false): Promise<void> {
     if (!editor.note) return;
     if (mode !== 'source') {
       setEditorMode('source', false);
       await tick();
     }
-    findApi?.open();
+    findApi?.open(replace);
   }
   async function openGlobalSearchHit(hit: SearchHit, term: string): Promise<void> {
     await run(() => openSearchResult(hit, term));
@@ -2529,9 +2529,9 @@
         else void run(closeCurrentDocument);
         return;
       }
-      if (key === 'f' && !event.shiftKey) {
+      if ((key === 'f' || key === 'h') && !event.shiftKey) {
         event.preventDefault();
-        if (!modalOpen) void openInNoteFind();
+        if (!modalOpen) void openInNoteFind(key === 'h');
         return;
       }
       if (key === 'f' && event.shiftKey) {

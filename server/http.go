@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -45,6 +46,12 @@ type Config struct {
 	WebOrigin string
 	// WebDir is the directory containing the built browser assets.
 	WebDir string
+	// AdminOrigin explicitly enables instance administration. HTTP requires an IP literal.
+	AdminOrigin string
+	// MetricsFile is a host-only file containing a separate read-only scrape credential.
+	MetricsFile string
+	// Build identifies the server binary in the private system panel.
+	Build string
 }
 type rateEntry struct {
 	count   int
@@ -74,6 +81,10 @@ type Server struct {
 	shares      *shareService
 	webOrigin   *url.URL
 	webQueries  chan struct{}
+	admin       *adminConsole
+	policy      atomic.Pointer[instancePolicy]
+	traffic     *serviceTraffic
+	transport   *noticeTransport
 }
 
 // New validates configuration and initializes request limiting and SSE coordination.
@@ -99,6 +110,14 @@ func New(store *Store, cfg Config) (*Server, error) {
 		s.proxy = append(s.proxy, block)
 	}
 	var err error
+	p, err := loadPolicy(context.Background(), store.db)
+	if err != nil {
+		return nil, err
+	}
+	s.policy.Store(p)
+	if err = s.initAdmin(); err != nil {
+		return nil, err
+	}
 	s.webOrigin, err = parseWebOrigin(cfg.WebOrigin, cfg.DevHTTP)
 	if err != nil {
 		return nil, err
@@ -226,6 +245,9 @@ func httpStatus(code string) int {
 }
 func writeError(w http.ResponseWriter, r *http.Request, e error) {
 	a := internal(e)
+	if recorder, ok := w.(*trafficWriter); ok {
+		recorder.reason = a.Code
+	}
 	if r.Method == http.MethodHead && attachmentPath(strings.TrimPrefix(r.URL.Path, webPrefix)) {
 		w.Header().Set("X-Memo-Error-Code", a.Code)
 		w.Header().Set("X-Memo-Error-Retryable", strconv.FormatBool(a.Retryable))
@@ -255,6 +277,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", requestID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if s.serveSite(w, r) {
+		return
+	}
+	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
+		s.serveAdmin(w, r)
+		return
+	}
+	if s.traffic != nil {
+		recorder := &trafficWriter{ResponseWriter: w, status: 200}
+		defer s.traffic.finish(recorder, routeGroup(r.URL.Path), time.Now())
+		w = recorder
+	}
 	if r.URL.Path == "/s" || strings.HasPrefix(r.URL.Path, "/s/") {
 		s.publicShare(w, r)
 		return
@@ -360,7 +394,9 @@ func (s *Server) serveAuthenticated(w http.ResponseWriter, r *http.Request, a id
 			if s.attachments.enabled(a) {
 				capabilities = append(capabilities, "attachments_v1")
 			}
-			if s.shares.enabled(a.UserID) {
+			if s.shares.enabled(a.UserID) && s.policy.Load().SharesPaused {
+				capabilities = append(capabilities, "note_share_manage_v1")
+			} else if s.shares.enabled(a.UserID) {
 				capabilities = append(capabilities, shareCapability)
 			}
 			if len(capabilities) > 0 {
@@ -446,12 +482,20 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request, register, web bool) (Session, bool) {
 	ip := s.clientIP(r)
+	p := s.policy.Load()
+	loginLimit, registerLimit := p.Login, p.Register
+	if loginLimit == 0 {
+		loginLimit = s.cfg.LoginFailures
+	}
+	if registerLimit == 0 {
+		registerLimit = s.cfg.RegisterAttempts
+	}
 	if register {
-		if s.cfg.RegistrationDisabled {
+		if s.cfg.RegistrationDisabled || p.RegistrationPaused {
 			writeError(w, r, apiError("INVITE_INVALID"))
 			return Session{}, false
 		}
-		if limited, retry := s.limited("register:"+ip, s.cfg.RegisterAttempts, time.Hour, true); limited {
+		if limited, retry := s.limited("register:"+ip, registerLimit, time.Hour, true); limited {
 			w.Header().Set("Retry-After", strconv.Itoa(retry))
 			writeError(w, r, apiError("RATE_LIMITED"))
 			return Session{}, false
@@ -495,7 +539,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, register, web
 	keys := []string{"login-ip:" + ip, "login-user:" + a.Username}
 	if !register {
 		for _, key := range keys {
-			if limited, retry := s.limited(key, s.cfg.LoginFailures, 15*time.Minute, false); limited {
+			if limited, retry := s.limited(key, loginLimit, 15*time.Minute, false); limited {
 				w.Header().Set("Retry-After", strconv.Itoa(retry))
 				writeError(w, r, apiError("RATE_LIMITED"))
 				return Session{}, false
@@ -522,7 +566,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, register, web
 	if e != nil {
 		if !register && internal(e).Code == "AUTH_INVALID_CREDENTIALS" {
 			for _, key := range keys {
-				_, _ = s.limited(key, s.cfg.LoginFailures, 15*time.Minute, true)
+				_, _ = s.limited(key, loginLimit, 15*time.Minute, true)
 			}
 		}
 		writeError(w, r, e)
@@ -747,11 +791,10 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, a identity,
 		}
 		s.mu.Unlock()
 	}()
-	if web {
-		if err := validIdentity(r.Context(), s.store.db, a, stamp(s.store.now())); err != nil {
-			writeError(w, r, err)
-			return
-		}
+	// A suspension may have interrupted the gap between auth and registration.
+	if err := validIdentity(r.Context(), s.store.db, a, stamp(s.store.now())); err != nil {
+		writeError(w, r, err)
+		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")

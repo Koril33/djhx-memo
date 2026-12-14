@@ -1,10 +1,12 @@
 # 图片附件 HTTP 契约
 
+新增的[站长设置](instance-admin.md)可在部署允许的范围内暂停上传、调整默认与单账号额度。存量超额仍可读，不扩大全局上限。
+
 公开分享不调用下述私有设备端点。匿名图片使用独立的 [分享授权路由](share.md)，按当前分享、笔记及对象代次判权；不能用裸摘要读图，公开传输不占用私有附件名额。
 
 ## 1. 能力与认证
 
-- 使用 `GET /v1/sync/status` 的可选 `capabilities` 字符串数组。服务端按已认证账号和会话类型分别判断 `bootstrap_snapshot_v1`、`attachments_v1` 与 `note_share_v1`，组合去重，不能相互覆盖。Web 会话不提供首次引导快照。暂停上传时继续广告附件能力；全面撤回时不再广告。
+- 使用 `GET /v1/sync/status` 的可选 `capabilities` 字符串数组。服务端按已认证账号和会话类型分别判断 `bootstrap_snapshot_v1`、`attachments_v1` 与 `note_share_v1`（暂停时为 `note_share_manage_v1`），组合去重，不能相互覆盖。Web 会话不提供首次引导快照。暂停上传时继续广告附件能力；全面撤回时不再广告。
 - 客户端仅在身份、协议与 epoch 核对成功且看到 `attachments_v1` 后调用附件接口。缺字段、空数组或无此能力均表示附件未开放，不探测路由。忽略未知能力；类型错误不是确认未开放。登录注册响应、`protocol_version=2`、Note、Push/Pull 与 SSE 的格式及语义保持，此决定不承诺支持旧客户端。只暂停上传时仍可读取、校验、导出已有云端附件，是否接收新上传由 `limits.uploads_enabled` 表达。
 - 所有附件端点使用现有 TLS、Bearer 认证、请求 ID 和账号隔离。目录、数据库和配额主体一律由已认证设备的 `user_id` 推导。URL、参数、请求正文均不接受 `space_id`、`user_id`、用户名或文件路径。设备换名、客户端切换显示名称均不改变归属。
 - 每个请求包含且只包含一个 `X-Memo-Protocol: 2` 和一个 `X-Memo-Epoch: <当前 epoch>`。epoch 是小写规范 UUID v4，来自本轮有效的 `sync/status`。先验证认证，再检查协议、epoch 与端点可用性。缺失或格式不合法的 epoch 返回 `400 INVALID_REQUEST`，合法但不匹配返回 `409 SYNC_EPOCH_MISMATCH`。成功响应回显 `X-Memo-Epoch`。出现 409 时通过现有协商与恢复流程读取新状态，不能仅替换头后重放旧任务。恢复不得在旧实例仍服务时切换数据库或 epoch。参见 [同步协议](sync-protocol.md#6-epoch-与备份恢复) 与 [认证规范](auth.md)。

@@ -19,7 +19,7 @@ python scripts/release.py publish
 
 版本准备仍用 `scripts/manage-version.py set`；发行入口不会替你改版本、提交或合并。当前源码若已准备好目标版本及Android code，不要再递增一次。dry-run只检查；publish同步审核后的main和本次tag到GitHub，等待构建、Go/Web部署、正式Release及官网/current推广完成。`--no-wait`仅表示已调度，不能作为部署成功证据。
 
-初次发行会在维护窗口把既有Web实体目录保留为 `web.pre-automation-<release-id>`，再切换到版本链接；Go参数、epoch、附件范围及数据库保留。后续同schema发行自动执行。schema变化会在停服前拒绝并要求专项评审与授权；当前入口不提供隐式批准迁移的参数。
+初次发行会在维护窗口把既有Web实体目录保留为 `web.pre-automation-<release-id>`，再切换到版本链接；Go参数、epoch、附件范围及数据库保留。后续同schema发行自动执行。schema 变化在停服前要求专项评审与本机授权。发布命令和 CI 不能批准迁移。
 
 ## 本机网络与代理
 
@@ -63,6 +63,23 @@ python scripts/release.py resume --release v0.2.15-5a78d87785d1653edc2f737ccdd38
 此命令不再运行publish、不增加Android code、不重新构建四端。它继续完成目录签名、Go/Web部署、公开Release及官网/current推广，默认等待COMPLETE。
 
 签名后尚未形成持久部署包就中断时，下一轮废弃旧预留序号，再分配新序号。如果 GitHub 留下空的 `starter` 部署包，恢复流程会复核同一份清单、未公开草稿和处于 `RESERVED` 的空闲租约。确认没有固定部署包摘要，并取得更大的序号后，才按原有资产 ID 补传。已冻结包中的签名字节保持原样；过期目录会被校验器拒绝，不能重新签名覆盖同名包。
+
+## 跨 schema 发行
+
+1. 先独立审阅增量 SQL、旧版数据与鉴权边界、控制器、配对恢复和失败处置。准备旧版及候选 Linux 服务程序。在隔离 Ubuntu 上以普通用户执行 `python3 scripts/tests/run-schema-upgrade.py --previous "$OLD_BIN" --candidate "$NEW_BIN"`。此脚本固定演练 0.3.6 到 0.3.7，不接触线上文件。另跑 `python3 -m unittest discover -s scripts/tests`。核对恢复密钥在服务器外可用，并为维护窗口保留恢复时间。
+2. 在经审阅合并的 main 上更新生产部署工具并核对摘要。首次执行 `publish` 仍需生成固定标签与发行草稿。未取得本机许可时，控制器会在预留、停服和公开之前返回 `MIGRATION_APPROVAL_REQUIRED`。确认构建和草稿完成，逐项检查本次原始 `deployment-manifest.json` 的标签、完整提交、原构建 run、制品摘要、协议及本地 SQL 校验和。核对生产机当前服务程序和旧版发行包二进制一致。此次授权仅限审核过的一份清单。
+3. 在主机上由 root 执行以下命令。`RELEASE` 为 `v版本-完整提交`，`FILE_SHA` 为原清单文件的 SHA-256，含结尾换行。`OLD_SHA` 为上一步核验的旧程序摘要。数字 8 和 10 仅适用于这次升级。许可有效期 1 至 24 小时，默认 2 小时。不得向受限 SSH 账户或工作流开放此操作。
+
+```sh
+python3 -I /usr/local/lib/djhx-memo-deploy/deploy/migration.py authorize \
+  --release "$RELEASE" --manifest-file-sha256 "$FILE_SHA" \
+  --from-schema 8 --to-schema 10 --binary-sha256 "$OLD_SHA" --hours 2 \
+  < deployment-manifest.json
+```
+
+4. 在干净的本地主线执行 `python scripts/release.py resume --release "$RELEASE"`，保持原标签和制品。停服后重新创建并核对配对恢复点，启动候选时才由新程序迁移。旧程序未切换时，持锁的管理员可移走 `state_root/migrations/<RELEASE>.json` 撤销许可，或重复本机授权为同一发行续期。保留 `.issued` 和 `.consumed` 记录。禁止直接修改部署账本、迁移表或切回旧程序。
+5. 出现 `MIGRATION_RECOVERY_REQUIRED`，或在 `SWITCH_STARTED` 后意外退出（含许可尚未改名的中断）时，先核查 worker、进程、维护标志与备份代次，阻断外部写入。停止普通重试。保全现有数据库、对象、旧程序和两套加密恢复材料，确认是否存在新写入。需要旧版恢复时按[成套恢复规程](operations/image-attachments-offline-operations.md)在新隔离位置验证旧程序、完整快照和新 epoch，核对新旧差异，不直接覆盖活动库。部分迁移、使用旧版恢复和有增量写入的情况都需针对现场重新评审。
+6. 若已核实并修复到本次完整目标，先确认实际运行程序、Web、迁移摘要、epoch 与配置均匹配，且恢复点完整、worker 结束并完成中断核对。由主机管理员以相同清单执行 `python3 -I /usr/local/lib/djhx-memo-deploy/deploy/migration.py confirm-forward --release "$RELEASE" --manifest-file-sha256 "$FILE_SHA" < deployment-manifest.json`，成功后再执行 `resume`。此命令只接受已健康运行的目标，不启动服务、不恢复库、不直接公开版本。
 
 ## 一次性设施与维护
 

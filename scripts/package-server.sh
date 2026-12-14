@@ -19,6 +19,8 @@ cp scripts/backup-pull.sh "$memo_package/deploy/"
 cp server/THIRD_PARTY_NOTICES.txt LICENSE "$memo_package/"
 cp docs/operations.md docs/server-validation.md docs/cloud-deployment.md \
   docs/backup-local.md server/README.md "$memo_package/"
+sed 's|(\.\./server/deploy/|(deploy/|g' \
+  docs/instance-admin-guide.md > "$memo_package/instance-admin-guide.md"
 printf '%s\n' "version=$memo_version" "source_commit=$memo_revision" > "$memo_package/BUILD.txt"
 tar -C dist/server -czf "dist/server/$memo_name.tar.gz" "$memo_name"
 (

@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 
+from deploy import migration
 from deploy.common import (DeployError, MAX_BUNDLE, VERSION, atomic_bytes, atomic_json,
                            canonical, check_publication_inventory, checked_file, copy_tree, deployed_asset_names, digest, extract,
                            identity, loads, public_tree, require, sync_dir, valid_id)
@@ -143,8 +144,7 @@ class Controller:
                     self.save(state, "UNFROZEN_SEQUENCE_BURNED")
                 return self.view(state)
             version, prefix = self.schema()
-            require(prefix == manifest["server_migrations"][:version], "MIGRATION_PREFIX_MISMATCH")
-            require(version == len(manifest["server_migrations"]), "MIGRATION_APPROVAL_REQUIRED")
+            approval = migration.check(self, manifest, version, prefix)
             live = loads(base64.b64decode(loads(Path(self.c["feed_root"], "stable/current.json").read_bytes())["payload_base64"]))
             versions = [target["version"] for target in live["targets"].values()]
             require(versions and all(isinstance(v, str) and re.fullmatch(VERSION, v) for v in versions), "INVALID_LIVE_RELEASE_VERSION")
@@ -158,6 +158,8 @@ class Controller:
             state = {"release": release, "phase": "RESERVED", "sequence": sequence,
                      "manifest": manifest, "manifest_sha256": mh, "source_run": manifest["source_run"],
                      "busy": False, "error": None}
+            if approval:
+                state["migration"] = approval
             self.save(state, "RESERVED")
             self.ensure_reservation(state)
             return self.view(state)
@@ -306,12 +308,21 @@ class Controller:
             mirror = loads((target / "downloads/manifest.json").read_bytes())
             require(mirror["tag"] == state["manifest"]["tag"] and
                     all(files.get(name) == item for name, item in mirror["files"].items()), "MIRROR_RELEASE_MISMATCH")
+        if tuple(map(int, version.split("."))) >= (0, 3, 7):
+            # The stable bootstrap URLs move atomically with the homepage.
+            for name in ("install.sh", "install.ps1"):
+                script = target / "downloads/releases" / state["manifest"]["tag"] / name
+                checked_file(script, files[name])
+                require(files[name]["size"] <= 65536, "INVALID_INSTALLER_SIZE")
+                atomic_bytes(target / "site" / name, script.read_bytes(), 0o644)
         run(["python3", "-I", tools / "check-deploy-site.py", target / "site", state["manifest"]["tag"]])
         self.validate_catalog(state)
-        version_db, prefix = self.schema()
-        require(prefix == state["manifest"]["server_migrations"][:version_db], "MIGRATION_PREFIX_MISMATCH")
-        require(version_db == len(state["manifest"]["server_migrations"]), "MIGRATION_APPROVAL_REQUIRED")
+        self.check_source(state)
         require(shutil.disk_usage(self.root).free > Path(self.c["database"]).stat().st_size * 4 + state["bundle_size"] * 2, "INSUFFICIENT_SPACE")
+
+    def check_source(self, state):
+        approval = migration.check(self, state["manifest"], *self.schema(), state.get("migration"))
+        require(approval == state.get("migration"), "MIGRATION_SOURCE_CHANGED")
 
     def candidate(self, state):
         version = state["manifest"]["version"]
@@ -349,6 +360,7 @@ class Controller:
     def runtime(self):
         pid = int(run(["systemctl", "show", self.c["service"], "--property=MainPID", "--value"]).strip())
         require(pid > 0, "SERVICE_NOT_RUNNING")
+        require(os.path.samefile(f"/proc/{pid}/exe", self.c["binary"]), "RUNNING_BINARY_MISMATCH")
         return hashlib.sha256(Path(f"/proc/{pid}/cmdline").read_bytes()).hexdigest()
 
     def link(self, destination, target):
@@ -373,7 +385,8 @@ class Controller:
         fetch(self.c["public_origin"] + "/healthz")
         if state:
             require(digest(self.c["binary"]) == digest(self.candidate(state)), "LIVE_BINARY_MISMATCH")
-            require(self.schema()[1] == state["manifest"]["server_migrations"], "LIVE_SCHEMA_MISMATCH")
+            rows = state["manifest"]["server_migrations"]
+            require(self.schema() == (len(rows), rows), "LIVE_SCHEMA_MISMATCH")
             require(self.runtime() == state["runtime_sha256"], "RUNTIME_CONFIG_CHANGED")
             require(digest(self.c["epoch"]) == state["epoch_sha256"], "EPOCH_CHANGED")
             # release.json is deliberately outside the server's public asset allowlist.
@@ -384,17 +397,32 @@ class Controller:
                 if path.is_file():
                     fetch(self.c["public_origin"] + "/app/assets/" + path.relative_to(self.tree(state) / "web/assets").as_posix(), {"size": path.stat().st_size, "sha256": digest(path)})
 
+    def verify_recovery(self, state):
+        recovery = self.root / "recovery" / state["release"]
+        attempt = recovery / f"attempt-{state['backup_generation']:06d}"
+        receipt = loads((attempt / "complete.json").read_bytes())
+        require(digest(recovery / "server") == state["original_binary_sha256"]
+                and receipt == {"paired_sha256": digest(attempt / "paired.cms"),
+                                "runtime_sha256": digest(attempt / "runtime.cms")},
+                "RECOVERY_DIGEST_MISMATCH")
+
     def upgrade_service(self, state):
         self.validate_catalog(state)
         if state.get("service_installed"):
             self.health(state)
             self.end_maintenance(state)
             return
+        # A killed worker may have left the database on any migration, including
+        # the target with new writes. Only a local forward confirmation can resume.
+        require(not (state.get("migration") and state.get("switch_started")),
+                "MIGRATION_RECOVERY_REQUIRED")
+        self.check_source(state)
         require(self.active_unit(self.c["service"]) or state.get("maintenance"), "SERVICE_ALREADY_STOPPED")
         require(not self.active_unit(self.c["backup_service"]), "BACKUP_BUSY")
         recovery = self.root / "recovery" / state["release"]
         recovery.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if state.get("backup_complete") and self.active_unit(self.c["service"]) and digest(self.c["binary"]) == state["original_binary_sha256"]:
+        if state.get("backup_complete") and (state.get("migration") or (
+                self.active_unit(self.c["service"]) and digest(self.c["binary"]) == state["original_binary_sha256"])):
             # Old service may have accepted writes after a failed maintenance window.
             state["backup_complete"] = False
             self.save(state, "PREVIOUS_BACKUP_RETAINED_FRESH_GENERATION_REQUIRED")
@@ -403,10 +431,16 @@ class Controller:
                          original_binary_sha256=digest(self.c["binary"]),
                          timer_active=self.active_unit(self.c["backup_timer"]), maintenance=True)
             self.save(state, "MAINTENANCE_ENTERED")
+        elif state.get("migration"):
+            require(digest(self.c["epoch"]) == state["epoch_sha256"], "EPOCH_CHANGED")
+            if self.active_unit(self.c["service"]):
+                require(self.runtime() == state["runtime_sha256"], "RUNTIME_CONFIG_CHANGED")
+            state["maintenance"] = True
+            self.save(state, "MAINTENANCE_REENTERED")
         atomic_json(self.root / "maintenance.json", {"release": state["release"]})
-        run(["systemctl", "stop", self.c["backup_timer"]])
         changed = False
         try:
+            run(["systemctl", "stop", self.c["backup_timer"]])
             # A timer already queued before maintenance is blocked by the shared guard.
             require(not self.active_unit(self.c["backup_service"]), "BACKUP_BUSY")
             require(digest(self.c["binary"]) in {state["original_binary_sha256"], digest(self.candidate(state))}, "INTERRUPTED_BINARY_CONFLICT")
@@ -432,6 +466,7 @@ class Controller:
                         sync_dir(self.releases)
                     state["old_web"] = str(old_web)
                 self.save(state)
+            self.check_source(state)
             run(["systemctl", "stop", self.c["service"]])
             if not state.get("backup_complete"):
                 attempts = [int(p.name[8:]) for p in recovery.glob("attempt-*") if p.name[8:].isdigit()]
@@ -443,7 +478,16 @@ class Controller:
                 day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
                 source = Path(self.c["backup_export"]) / f"memo-paired-daily-{day}.cms"
                 require(source.is_file() and not source.is_symlink() and source.stat().st_size > 0, "MISSING_ENCRYPTED_BACKUP")
-                atomic_bytes(attempt / "paired.cms", source.read_bytes())
+                # Recovery archives may exceed the worker's entire memory budget.
+                with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+                    info = os.fstat(src.fileno())
+                    require(stat.S_ISREG(info.st_mode) and info.st_size > 0, "MISSING_ENCRYPTED_BACKUP")
+                    with (attempt / "paired.cms").open("xb") as out:
+                        os.fchmod(out.fileno(), 0o600)
+                        shutil.copyfileobj(src, out, 1024 * 1024)
+                        out.flush()
+                        os.fsync(out.fileno())
+                        require(out.tell() == info.st_size, "BACKUP_TRUNCATED")
                 run(["openssl", "cms", "-cmsout", "-inform", "DER", "-in", attempt / "paired.cms", "-noout"])
                 # Encrypt epoch, service unit/drop-ins and configured runtime material separately.
                 import tarfile
@@ -460,9 +504,14 @@ class Controller:
                 state["backup_generation"] = generation
                 state["backup_complete"] = True
                 self.save(state, "BACKED_UP")
-            require(self.schema()[1] == state["manifest"]["server_migrations"], "MIGRATION_APPROVAL_REQUIRED")
+            self.verify_recovery(state)
+            require(digest(self.c["epoch"]) == state["epoch_sha256"], "EPOCH_CHANGED")
+            self.check_source(state)
             state["switch_started"] = True
             self.save(state, "SWITCH_STARTED")
+            if state.get("migration"):
+                migration.consume(self, state)
+                self.save(state, "MIGRATION_APPROVAL_CONSUMED")
             self.install_binary(self.candidate(state))
             changed = True
             if web.exists() and not web.is_symlink():
@@ -475,11 +524,19 @@ class Controller:
             state["service_installed"] = True
             self.save(state, "SERVICE_INSTALLED")
         except Exception:
+            if state.get("migration") and state.get("switch_started"):
+                state["service_installed"] = False
+                try:
+                    run(["systemctl", "stop", self.c["service"]])
+                finally:
+                    self.save(state, "MIGRATION_RECOVERY_REQUIRED")
+                raise DeployError("MIGRATION_RECOVERY_REQUIRED") from None
             state["backup_complete"] = False
             state["service_installed"] = False
             if changed:
                 run(["systemctl", "stop", self.c["service"]])
-                require(self.schema()[1] == state["manifest"]["server_migrations"], "SCHEMA_CHANGED_NO_AUTOMATIC_ROLLBACK")
+                rows = state["manifest"]["server_migrations"]
+                require(self.schema() == (len(rows), rows), "SCHEMA_CHANGED_NO_AUTOMATIC_ROLLBACK")
                 self.install_binary(recovery / "server")
                 self.link(self.c["web"], state["old_web"])
                 run(["systemctl", "start", self.c["service"]])
@@ -487,10 +544,16 @@ class Controller:
                 state["rolled_back"] = True
                 self.save(state, "ROLLED_BACK_SAME_SCHEMA")
             elif not self.active_unit(self.c["service"]):
+                if state.get("migration"):
+                    m = state["migration"]
+                    require(self.schema() == (m["source"], state["manifest"]["server_migrations"][:m["source"]])
+                            and digest(self.c["binary"]) == m["binary_sha256"], "MIGRATION_SOURCE_CHANGED")
                 run(["systemctl", "start", self.c["service"]])
             raise
         finally:
-            self.end_maintenance(state)
+            if not state.get("migration") or state.get("service_installed") or (
+                    not state.get("switch_started") and self.active_unit(self.c["service"])):
+                self.end_maintenance(state)
 
     def end_maintenance(self, state):
         if state.get("timer_active"):
@@ -564,6 +627,9 @@ class Controller:
                 try:
                     require(fetch(self.c["public_origin"] + "/downloads.json") == (self.tree(state) / "site/downloads.json").read_bytes(), "PUBLIC_SITE_MISMATCH")
                     require(fetch(self.c["public_origin"] + "/") == (self.tree(state) / "site/index.html").read_bytes(), "PUBLIC_SITE_INDEX_MISMATCH")
+                    if tuple(map(int, version.split("."))) >= (0, 3, 7):
+                        for name in ("install.sh", "install.ps1"):
+                            fetch(self.c["public_origin"] + "/" + name, state["manifest"]["files"][name])
                     deb = f"djhx-memo-{version}-linux-amd64.deb"
                     fetch(self.c["public_origin"] + "/downloads/latest/djhx-memo-linux-amd64.deb", state["manifest"]["files"][deb])
                     require(fetch(self.c["public_origin"] + "/updates/stable/current.json") == (Path(self.c["feed_root"]) / "stable/current.json").read_bytes(), "SITE_FEED_ROUTE_BROKEN")

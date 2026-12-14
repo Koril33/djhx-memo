@@ -127,7 +127,7 @@ func (s *Store) register(ctx context.Context, a authRequest, epoch string) (Sess
 	}
 	defer func() { _ = tx.Rollback() }()
 	var invitation string
-	e = tx.QueryRowContext(ctx, "SELECT id FROM invitations WHERE code_hash=? AND used_by IS NULL AND revoked_at IS NULL AND expires_at>?", hash(a.InviteCode), now).Scan(&invitation)
+	e = tx.QueryRowContext(ctx, "SELECT id FROM invitations WHERE code_hash=? AND used_by IS NULL AND revoked_at IS NULL AND expires_at>? AND (SELECT registration_paused FROM instance_policy WHERE singleton=1)=0", hash(a.InviteCode), now).Scan(&invitation)
 	if errors.Is(e, sql.ErrNoRows) {
 		return session, apiError("INVITE_INVALID")
 	}
@@ -193,10 +193,11 @@ func (s *Store) login(ctx context.Context, a authRequest, epoch, dummyHash strin
 	}
 	defer func() { _ = tx.Rollback() }()
 	var latest string
-	if e = tx.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=?", userID).Scan(&latest); e != nil {
+	var suspended bool
+	if e = tx.QueryRowContext(ctx, "SELECT password_hash,COALESCE(l.suspended,0) FROM users u LEFT JOIN account_limits l ON l.user_id=u.id WHERE u.id=?", userID).Scan(&latest, &suspended); e != nil {
 		return session, e
 	}
-	if latest != phc {
+	if latest != phc || suspended {
 		return session, apiError("AUTH_INVALID_CREDENTIALS")
 	}
 	var owner string

@@ -200,6 +200,9 @@ func (s *Server) shareHTTP(w http.ResponseWriter, r *http.Request, a identity) e
 			}
 			var op shareWrite
 			if err = readJSON(w, r, 2048, &op); err == nil {
+				if s.policy.Load().SharesPaused && op.Action != "revoke" {
+					return apiError("NOT_FOUND")
+				}
 				body, err = s.store.shareApply(ctx, a, id, epoch, s.shares.base, op)
 			}
 		default:
@@ -247,7 +250,7 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(publicErrorPage(lang, code))
 		}
 	}
-	if !s.secure(r) || s.shares == nil {
+	if !s.secure(r) || s.shares == nil || s.policy.Load().SharesPaused {
 		fail(http.StatusNotFound)
 		return
 	}
@@ -307,7 +310,7 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 			<-a.render
 		}()
 		paths := map[string]string{}
-		if !s.cfg.ShareTextOnly && s.attachments != nil && s.attachments.enabled(identity{UserID: user}) && !shareComplexityExceeded(source) {
+		if !s.cfg.ShareTextOnly && !s.policy.Load().TextOnly && s.attachments != nil && s.attachments.enabled(identity{UserID: user}) && !shareComplexityExceeded(source) {
 			images, e := s.publishedShareImages(ctx, match[1], user, source)
 			if e != nil {
 				finished <- nil

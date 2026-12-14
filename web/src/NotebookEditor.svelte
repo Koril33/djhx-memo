@@ -106,11 +106,11 @@
     view?.focus();
   }
 
-  export async function findTerm(term = ''): Promise<void> {
+  export async function findTerm(term = '', replace = false): Promise<void> {
     if (mode === 'preview') onPreference('editorMode', 'source');
     await tick();
     if (term) findApi?.run(term);
-    else findApi?.open();
+    else findApi?.open(replace);
   }
 
   function selection() {

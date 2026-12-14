@@ -130,19 +130,19 @@ mxm backup restore "$archive" --target "$target" --expect-sha256 "$sha" \
 
 ### 一行安装
 
-首个包含 CLI 的公开 Release 上线后，普通用户可在对应终端执行以下命令。Linux x86_64（含无桌面环境）使用 sh：
+使用普通用户在对应终端执行以下命令。Linux x86_64（含无桌面环境）使用 sh：
 
 ```sh
-curl -fLsS https://github.com/Koril33/djhx-memo/releases/latest/download/install.sh | sh
+curl -fsSL https://memo.djhx.site/install.sh | sh
 ```
 
 Windows x64 使用 Windows PowerShell：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/Koril33/djhx-memo/releases/latest/download/install.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://memo.djhx.site/install.ps1 | iex"
 ```
 
-脚本提供方为项目 GitHub Release。可以先下载脚本检查其中固定的版本、下载地址和 SHA-256，再运行。Linux 默认安装到 `~/.local/share/djhx-memo-cli`，通过 `~/.local/bin/mxm` 调用；若当前 shell 尚未包含该目录，可执行 `export PATH="$HOME/.local/bin:$PATH"`。Windows 默认安装到 `%LOCALAPPDATA%\Programs\djhx-memo-cli`，新终端从用户 PATH 发现命令。可设置 `MXM_INSTALL_DIR` 指定新的绝对目录，`MXM_NO_MODIFY_PATH=1` 可跳过创建命令链接或修改用户 PATH。
+脚本和安装包首选项目官网。安装包下载或校验失败时，脚本尝试 GitHub 同版本包，仍须满足相同的大小和 SHA-256。若官网脚本不可达，可在上面的命令中改用 GitHub 的 [install.sh](https://github.com/Koril33/djhx-memo/releases/latest/download/install.sh) 或 [install.ps1](https://github.com/Koril33/djhx-memo/releases/latest/download/install.ps1)。可以先下载脚本检查其中固定的版本、下载地址和 SHA-256，再运行。Linux 默认安装到 `~/.local/share/djhx-memo-cli`，通过 `~/.local/bin/mxm` 调用；若当前 shell 尚未包含该目录，可执行 `export PATH="$HOME/.local/bin:$PATH"`。Windows 默认安装到 `%LOCALAPPDATA%\Programs\djhx-memo-cli`，新终端从用户 PATH 发现命令。可设置 `MXM_INSTALL_DIR` 指定新的绝对目录，`MXM_NO_MODIFY_PATH=1` 可跳过创建命令链接或修改用户 PATH。
 
 已有同名命令时，脚本保留其优先级，并打印新安装的完整调用路径。手动解压后也可先在安装目录执行 `./mxm doctor` 或 `.\mxm.exe doctor`。用绝对路径执行 `mxm update` 可更新已安装的独立包。
 

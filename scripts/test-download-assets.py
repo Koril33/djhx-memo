@@ -17,6 +17,27 @@ publish_spec.loader.exec_module(publisher)
 
 
 class MirrorTests(unittest.TestCase):
+    def test_bootstrap_and_both_cli_archives_are_pinned_from_037(self):
+        cli = {"install.sh", "install.ps1", "mxm-0.3.7-linux-x64.tar.gz", "mxm-0.3.7-windows-x64.zip"}
+        self.assertTrue(cli.isdisjoint(mirror.names("v0.3.6")))
+        self.assertTrue(cli.issubset(mirror.names("v0.3.7")))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = mirror.names("v0.3.7")
+            for name in files:
+                (root / name).write_bytes(name.encode())
+            alias = "djhx-memo-linux-amd64.deb"
+            (root / alias).write_bytes(b"djhx-memo-0.3.7-linux-amd64.deb")
+            (root / "SHA256SUMS").write_text("".join(
+                f"{mirror.digest(root / name)}  {name}\n" for name in files + [alias]))
+            mirror.stage("v0.3.7", root, root / "stage")
+            publisher.publish(root / "stage", root / "dist")
+            for name in cli:
+                self.assertEqual((root / "dist/releases/v0.3.7" / name).read_bytes(), name.encode())
+            (root / "install.sh").write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                mirror.stage("v0.3.7", root, root / "tampered")
+
     def test_immutable_bundle_and_alias_are_verified(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

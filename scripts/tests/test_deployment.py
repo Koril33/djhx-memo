@@ -22,6 +22,7 @@ from deploy.manifest import build
 from deploy.client import Remote
 if os.name == "posix":
     import pwd
+    from deploy import migration
     from deploy.controller import Controller
 
 
@@ -502,6 +503,139 @@ class StateMachine(unittest.TestCase):
             with self.assertRaisesRegex(DeployError, error):
                 self.ctrl.reserve(reserve_request(m))
         self.assertIsNone(self.ctrl.active())
+
+    def migration_fixture(self):
+        binary = self.root / "server"
+        binary.write_bytes(b"old")
+        self.c["binary"] = str(binary)
+        self.m["server_migrations"].extend([{"version": 2, "sha256": "d" * 64},
+                                           {"version": 3, "sha256": "e" * 64}])
+        migration.authorize(self.ctrl, self.m, 1, digest(binary), 1)
+        return binary
+
+    def test_host_approval_binds_source_run_artifacts_binary_and_prefix(self):
+        binary = self.migration_fixture()
+        for name in ("source_run", "files", "server_migrations"):
+            m = copy.deepcopy(self.m)
+            if name == "source_run":
+                m[name] = "124"
+            elif name == "files":
+                next(iter(m[name].values()))["size"] += 1
+            else:
+                m[name][-1]["sha256"] = "f" * 64
+            with self.assertRaisesRegex(DeployError, "APPROVAL_MISMATCH"):
+                self.ctrl.reserve(reserve_request(m))
+        binary.write_bytes(b"changed")
+        with self.assertRaisesRegex(DeployError, "APPROVAL_MISMATCH"):
+            self.reserve()
+        self.assertIsNone(self.ctrl.active())
+        with self.assertRaisesRegex(DeployError, "REQUEST_FIELDS"):
+            self.ctrl.reserve(reserve_request(self.m, approve=True))
+        with self.assertRaisesRegex(DeployError, "UNKNOWN_OPERATION"):
+            self.ctrl.request({"op": "authorize"})
+
+    def test_approval_expires_or_is_revoked_before_maintenance(self):
+        binary = self.migration_fixture()
+        state = self.ctrl.read(self.reserve()["release"])
+        with patch("deploy.migration.time.time", return_value=1e11):
+            with self.assertRaisesRegex(DeployError, "EXPIRED"):
+                self.ctrl.check_source(state)
+        migration.permit_path(self.ctrl, state["release"]).unlink()
+        with self.assertRaisesRegex(DeployError, "APPROVAL_REQUIRED"):
+            self.ctrl.check_source(state)
+        migration.authorize(self.ctrl, self.m, 1, digest(binary), 1)
+        self.ctrl.check_source(state)
+        with sqlite3.connect(self.database) as db:
+            db.execute("PRAGMA user_version=2")
+        with self.assertRaisesRegex(DeployError, "PREFIX"):
+            self.ctrl.check_source(state)
+
+    def test_interrupted_migration_requires_verified_local_forward_confirmation(self):
+        self.migration_fixture()
+        state = self.ctrl.read(self.reserve()["release"])
+        state.update(phase="CATALOG_READY", switch_started=True, backup_complete=True,
+                     backup_generation=1, maintenance=True)
+        self.ctrl.save(state)
+        migration.consume(self.ctrl, state)
+        with patch.object(self.ctrl, "validate_catalog"), patch("deploy.controller.run") as command:
+            with self.assertRaisesRegex(DeployError, "RECOVERY_REQUIRED"):
+                self.ctrl.upgrade_service(state)
+            command.assert_not_called()
+            with self.assertRaisesRegex(DeployError, "NOT_PENDING"):
+                migration.confirm_forward(self.ctrl, state["release"], "different")
+            with patch.object(self.ctrl, "verify_recovery", side_effect=DeployError("BAD_RECEIPT")):
+                with self.assertRaisesRegex(DeployError, "BAD_RECEIPT"):
+                    migration.confirm_forward(self.ctrl, state["release"], state["manifest_sha256"])
+            with patch.object(self.ctrl, "verify_recovery"), patch.object(self.ctrl, "health") as health:
+                migration.confirm_forward(self.ctrl, state["release"], state["manifest_sha256"])
+                health.assert_called_once()
+                with self.assertRaisesRegex(DeployError, "NOT_PENDING"):
+                    migration.confirm_forward(self.ctrl, state["release"], state["manifest_sha256"])
+        result = self.ctrl.read(state["release"])
+        self.assertTrue(result["service_installed"])
+        self.assertFalse(result["maintenance"])
+
+    def test_failed_cross_schema_switch_keeps_new_binary_and_maintenance(self):
+        for failure in ("partial", "health", "receipt"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                # Reset the isolated deployment state for each injected cut point.
+                self.c.update(state_root=tmp, releases_root=tmp + "/releases", upload_root=tmp + "/stage")
+                self.ctrl = Controller(self.c)
+                self.m = manifest()
+                with sqlite3.connect(self.database) as db:
+                    db.execute("PRAGMA user_version=1")
+                    db.execute("DELETE FROM schema_migrations WHERE version>1")
+                binary = self.migration_fixture()
+                state = self.ctrl.read(self.reserve()["release"])
+                state.update(phase="CATALOG_READY", maintenance=True, backup_complete=True,
+                             original_binary_sha256=digest(binary), runtime_sha256="oldargs", timer_active=True)
+                recovery = self.ctrl.root / "recovery" / state["release"]
+                (recovery / "attempt-000001").mkdir(parents=True)
+                epoch = Path(tmp) / "epoch"
+                epoch.write_bytes(b"identity")
+                state["epoch_sha256"] = digest(epoch)
+                web = Path(tmp) / "web"
+                web.symlink_to(self.ctrl.releases / "old-web")
+                self.c.update(service="test.service", backup_service="backup.service", backup_timer="backup.timer",
+                              web=str(web), backup_script="snapshot", backup_export=tmp,
+                              epoch=str(epoch), recovery_paths=[str(epoch)], recipient="test", service_user="test")
+                candidate = self.ctrl.candidate(state)
+                candidate.parent.mkdir(parents=True)
+                candidate.write_bytes(b"candidate")
+                calls = []
+                def execute(args, **kwargs):
+                    calls.append(args)
+                    if args[0] == "runuser":
+                        from datetime import datetime, timezone
+                        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                        (Path(tmp) / f"memo-paired-daily-{day}.cms").write_bytes(b"fresh")
+                    if args == ["systemctl", "start", "test.service"]:
+                        end = 2 if failure == "partial" else 3
+                        with sqlite3.connect(self.database) as db:
+                            db.execute(f"PRAGMA user_version={end}")
+                            db.executemany("INSERT INTO schema_migrations VALUES(:version,:sha256)",
+                                           self.m["server_migrations"][1:end])
+                    return b"encrypted fixture"
+                original = self.ctrl.save
+                def save(s, event=None):
+                    if failure == "receipt" and event == "SERVICE_INSTALLED":
+                        raise OSError("injected state write failure")
+                    original(s, event)
+                with patch.object(self.ctrl, "validate_catalog"), patch.object(self.ctrl, "save", side_effect=save), \
+                        patch.object(self.ctrl, "active_unit", return_value=False), \
+                        patch.object(self.ctrl, "wait_health", side_effect=None if failure == "receipt" else DeployError("UNHEALTHY")), \
+                        patch("deploy.controller.run", side_effect=execute):
+                    with self.assertRaisesRegex(DeployError, "RECOVERY_REQUIRED"):
+                        self.ctrl.upgrade_service(state)
+                self.assertEqual(calls[-1], ["systemctl", "stop", "test.service"])
+                self.assertEqual(binary.read_bytes(), b"candidate")
+                self.assertTrue((self.ctrl.root / "maintenance.json").exists())
+                self.assertFalse(state.get("service_installed"))
+                self.assertEqual(state["backup_generation"], 2)
+                self.ctrl.verify_recovery(state)
+                (recovery / "attempt-000002/paired.cms").write_bytes(b"tampered")
+                with self.assertRaisesRegex(DeployError, "RECOVERY_DIGEST_MISMATCH"):
+                    self.ctrl.verify_recovery(state)
 
     def test_unknown_operation_and_extra_fields(self):
         with self.assertRaisesRegex(DeployError, "UNKNOWN_OPERATION"):

@@ -1,0 +1,226 @@
+/* Hallmark | DJHX MEMO (by request) | instance entry | inherited design */
+/* Critique: the public address is the connection point, kept separate from navigation. */
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  overflow-x: clip;
+}
+body {
+  margin: auto;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 91%);
+  background: var(--canvas);
+  color: var(--ink);
+  font: 16px/1.6 var(--body);
+}
+a,
+button {
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  border: none;
+  background: none;
+  border-radius: var(--radius);
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+a:hover,
+button:hover {
+  color: var(--accent);
+}
+button:not([hidden]),
+header,
+nav,
+footer,
+.actions,
+.address {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+button {
+  padding: 0.5rem;
+  gap: 0.4rem !important;
+  color: var(--accent);
+}
+button:hover,
+.download:hover {
+  background: var(--hover);
+}
+svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+[data-theme='dark'] #moon,
+[data-theme='light'] #sun {
+  display: none;
+}
+header,
+footer {
+  padding: 1.5rem 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  flex-wrap: wrap;
+}
+header {
+  justify-content: flex-end;
+}
+main {
+  width: min(610px, 100%);
+  margin: auto;
+  padding: 2rem 0 4.5rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+img {
+  object-fit: contain;
+  border-radius: 18%;
+}
+h1 {
+  font-size: clamp(2rem, 5vw, 2.8rem);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  margin: 1rem 0 0.7rem;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+p {
+  color: var(--muted);
+  margin: 0;
+  white-space: pre-line;
+}
+.actions {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin: 2rem 0 0.9rem;
+  gap: 0.75rem;
+}
+.actions a {
+  padding: 0.65rem 1.35rem;
+  font-weight: 600;
+}
+.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.primary:hover {
+  color: var(--on-accent);
+  filter: brightness(1.08);
+}
+.download {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+small,
+label {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+section {
+  text-align: start;
+  margin: 2.2rem auto 0;
+  max-width: 32rem;
+}
+.address {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0.3rem 0.45rem 0.3rem 1rem;
+  gap: 0.8rem;
+  border-radius: 10px;
+  font-size: 0.93rem;
+}
+.address small {
+  flex: none;
+}
+#origin {
+  flex: 1;
+  min-width: 0;
+  user-select: all;
+  white-space: nowrap;
+  overflow: hidden;
+  font: 1rem/1.7 var(--mono);
+  color: var(--ink);
+  padding: 0;
+  border: none;
+  background: none;
+  text-overflow: ellipsis;
+}
+section > small {
+  margin: 0.7rem 0.6rem;
+  text-align: center;
+}
+aside {
+  margin-top: 1.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+  font-size: 0.96rem;
+}
+aside p {
+  margin-top: 0.25rem;
+}
+footer {
+  border-top: 1px solid var(--border);
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+nav {
+  flex-wrap: wrap;
+}
+@media (max-width: 580px) {
+  .address {
+    padding-left: 0.75rem;
+    gap: 0.4rem;
+  }
+  .address small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  #origin {
+    font-size: 0.9rem;
+  }
+  footer {
+    flex-direction: column-reverse;
+  }
+  main {
+    padding-block: 1rem 3rem;
+  }
+  .actions a {
+    padding-inline: 0.85rem;
+  }
+  nav {
+    justify-content: center;
+  }
+}
+
+button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+a:active,
+button:active {
+  opacity: 0.78;
+}
+button:disabled {
+  cursor: default;
+  color: var(--muted);
+  background: var(--hover);
+}
+h1 {
+  text-wrap: balance;
+}

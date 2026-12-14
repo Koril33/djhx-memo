@@ -105,6 +105,7 @@ test('lists browser devices and returns to sign-in after another device revokes 
   status(info, 200);
   const local = (await info.json()) as Session;
   await page.getByTestId('account-settings').click();
+  await page.getByTestId('account-open').click();
   await page.getByTestId('devices-tab').click();
   await expect(page.getByTestId('device-list')).toBeVisible();
 
@@ -206,4 +207,57 @@ test('uploads a selected picture, previews it privately and exports a single-not
   const download = await downloading;
   expect(download.suggestedFilename()).toMatch(/\.zip$/);
   expect((await readFile(await download.path())).subarray(0, 2).toString()).toBe('PK');
+});
+
+test('uses one dismissible menu at a time and persists one undoable replacement', async ({
+  page,
+  isMobile,
+}) => {
+  await loginUI(page);
+  const accountButton = page.getByTestId('account-settings');
+  await page.locator('.index-popover summary').click();
+  await expect(page.getByTestId('import-note')).toBeVisible();
+  await accountButton.click();
+  await expect(page.getByTestId('import-note')).toBeHidden();
+  await expect(page.getByTestId('account-open')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(accountButton).toBeFocused();
+  await page.getByTestId('new-note').click();
+  const editor = page.getByTestId('editor-source').locator('.cm-content');
+  await page.getByTestId('note-actions').click();
+  await editor.click();
+  await expect(page.getByTestId('export-note')).toBeHidden();
+  await editor.fill('One one stone');
+  await editor.press('Control+h');
+  const panel = page.locator('.memo-find-panel');
+  await expect(panel.locator('.memo-replace-row')).toBeVisible();
+  const find = panel.locator('.memo-find-input');
+  await find.pressSequentially('one');
+  await expect(find).toHaveValue('one');
+  await expect(panel.locator('.memo-find-count')).toContainText('1 / 3');
+  await find.press('Enter');
+  await expect(panel.locator('.memo-find-count')).toContainText('2 / 3');
+  await find.press('ArrowLeft');
+  await find.press('Backspace');
+  await expect(find).toHaveValue('oe');
+  await find.pressSequentially('n');
+  await expect(find).toHaveValue('one');
+  expect(
+    await find.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]),
+  ).toEqual([2, 2]);
+  await panel.locator('.memo-find-word').click();
+  await expect(panel.locator('.memo-find-count')).toContainText('/ 2');
+  await panel.locator('.memo-replace-row input').fill('two');
+  await accountButton.click();
+  await page.locator('.account-popover button').last().click({ trial: true });
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeVisible();
+  const saved = nextSave(page, 'two two stone');
+  await panel.locator('.memo-replace-row button').last().click();
+  await expect(editor).toHaveText('two two stone');
+  expect((await saved).status()).toBe(200);
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await editor.press(isMobile ? 'Meta+z' : 'Control+z');
+  await expect(editor).toHaveText('One one stone');
 });

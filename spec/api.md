@@ -30,7 +30,7 @@
 
 首次初始化：status 增加可选 `capabilities`；只有广告 `bootstrap_snapshot_v1` 才能调用 `POST /v1/sync/bootstrap` 和 `GET /v1/sync/bootstrap/{snapshot_id}/pages/{page}?epoch={epoch}`。相应的会话绑定、分页、临时预算和错误见[首次引导 §2](sync-bootstrap.md#2-http能力创建与分页)。
 
-笔记分享：status 广告 `note_share_v1` 后，设备会话可以调用 `GET/POST /v1/notes/{note_id}/share` 和 `GET /v1/shares`。管理请求携带预期 epoch，公开访客路由 `GET/HEAD /s/{token}` 使用持有者凭据，自成认证边界。请求、回执、失效和公开响应见[分享契约](share.md)。
+笔记分享：暂停期间 `note_share_manage_v1` 仅允许查询本人授权和撤销。status 广告 `note_share_v1` 后，设备会话可以调用 `GET/POST /v1/notes/{note_id}/share` 和 `GET /v1/shares`。管理请求携带预期 epoch，公开访客路由 `GET/HEAD /s/{token}` 使用持有者凭据，自成认证边界。请求、回执、失效和公开响应见[分享契约](share.md)。
 
 客户端常用导出来自本地 core，离线可用；云端导出只是额外救援接口。云导出默认不含墓碑，include_deleted=true 时包含普通墓碑，始终排除彻底删除的笔记。使用 ID 文件名、manifest 和一致读取事务。导出过大或失败不得把不完整 ZIP 当成功文件；客户端先写临时文件，验证成功后改名。
 

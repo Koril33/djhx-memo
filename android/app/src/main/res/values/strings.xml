@@ -330,6 +330,15 @@
     <string name="search_start_hint">Enter a keyword to search</string>
     <string name="search_hits">%1$d matches</string>
     <string name="find_in_note">Find in note</string>
+    <string name="replace_hint">Replace with</string>
+    <string name="replace_one">Replace</string>
+    <string name="replace_all">Replace all</string>
+    <string name="find_invalid">Invalid regular expression</string>
+    <string name="replace_limit">Replacement exceeds 1 MiB. No changes made.</string>
+    <string name="find_case">Match case</string>
+    <string name="find_word">Whole word</string>
+    <string name="find_regex">Regular expression</string>
+    <string name="find_replace">Find and replace</string>
     <string name="find_hint">Find in note</string>
     <string name="find_close">Close find</string>
     <string name="find_previous">Previous</string>
