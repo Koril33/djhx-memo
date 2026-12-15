@@ -4,7 +4,7 @@
 
 ## 下一统一发行
 
-2026-12-15 确认 [0.3.8 范围与验收](docs/client-0.3.8-development.md)包含四端看图与同篇翻图、Windows 窗口缩放白边、[mxm 11 项修复](docs/mxm-stability-plan.md)。已完成 [CLI 设计交叉评审](docs/reviews/mxm-0.3.8-design-review.md)，发布前仍需核准白边修复来源、完成实现、代码评审、联调与候选验收。
+2026-12-15 确认 [0.3.8 范围与验收](docs/client-0.3.8-development.md)包含四端看图与同篇翻图、Windows 窗口缩放白边、[mxm 11 项修复](docs/mxm-stability-plan.md)。已完成 [CLI 设计交叉评审](docs/reviews/mxm-0.3.8-design-review.md)，已补齐原调查分支缺失的白边实现。[代码评审与修订](docs/reviews/0.3.8-release.md)和[CLI 验证](docs/verification/mxm-0.3.8.md)跟踪候选结果。
 
 ## 历史发行范围
 
