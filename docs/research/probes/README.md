@@ -1,6 +1,44 @@
 # 隔离实验复核材料
 
-这些文件仅用于复核调研中的原型实验，**不是正式实现补丁，也不应直接应用到产品分支**。完整边界见[设备删除方案](../revoked-device-removal-0.2.13.md)和[笔记切换方案](../note-switch-flash-0.2.13.md)。不包含真实凭据、正文或数据库。
+这些文件仅用于复核调研中的原型实验，请勿直接应用到产品分支。各实验边界见[设备删除方案](../revoked-device-removal-0.2.13.md)、[笔记切换方案](../note-switch-flash-0.2.13.md)和[窗口缩放白边调查](../windows-resize-background.md)。不包含真实凭据、正文或数据库。
+
+## Windows 窗口缩放白边
+
+[Rust 探针](windows-resize.rs.txt)用 Tao 创建原生窗口，用 Wry 承载 WebView2。它加载内嵌的双色页面，自动调整窗口大小并读取屏幕像素。只输出颜色编号、宽度和计数，不保存截图，不启动笔记客户端。请使用无遮挡的 Windows 交互桌面，留空主屏左上方区域，运行期间不要移动窗口、切换显示缩放或锁屏。
+
+按 [Windows 开发环境](../../dev-setup-windows.md)准备 Rust MSVC 工具链、Windows SDK 和 WebView2。以下命令在仓库根目录的 PowerShell 7 执行。Cargo 在独立目录内调整锁文件副本，首次运行可能需要下载依赖。
+
+```powershell
+$probe = Join-Path $env:TEMP ("memo-window-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path "$probe/src" -ErrorAction Stop | Out-Null
+Copy-Item -LiteralPath docs/research/probes/windows-resize.rs.txt -Destination "$probe/src/main.rs"
+Copy-Item -LiteralPath desktop/src-tauri/Cargo.lock -Destination "$probe/Cargo.lock"
+@'
+[package]
+name = "memo-window-probe"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+tao = "=0.37.2"
+wry = { version = "=0.57.1", default-features = false, features = ["os-webview", "linux-body", "x11"] }
+
+[profile.dev]
+debug = 0
+'@ | Set-Content -LiteralPath "$probe/Cargo.toml" -Encoding utf8
+Write-Output $probe
+cargo run --manifest-path "$probe/Cargo.toml" -- busy
+```
+
+在同一终端运行 `cargo run --locked --manifest-path "$probe/Cargo.toml"` 可去掉模拟负载。再次运行带负载的版本用 `cargo run --locked --manifest-path "$probe/Cargo.toml" -- busy`。WebView2 使用探针可执行文件旁的 `wv-probe` 目录。退出后只需清理本次打印的临时工程及其构建产物。
+
+### 读数
+
+例如 `sample 1 near 4: x (1, 19), y (1, 14)` 表示第 1 轮、接近第 4 个尺寸步时，右侧有 19 像素、底部有 14 像素的米白条。轮次从 0 开始。每轮最多打印 4 条明细，完整计数见末尾 6 行汇总。
+
+- 每行先列原生窗口与 WebView2 的 RGBA，再列 `moving`（扩张）和 `settled`（停稳）两组数据。每组的两个数组依次为右侧、底部，按同一时刻采样，分别统计。
+- 数组下标 0～6 依次表示编辑区底色或未检出边条、米白、橙色、蓝色、纯白、深色画布、无法分类。比如 `[9, 1, 0, 0, 0, 26, 0]` 为 36 次采样，其中 1 次米白、26 次深色画布。
+- 如出现 `Incomplete probe`、任何一轮缺少扩张或停稳样本、画面被遮挡，先排除环境问题再测。若所有对照轮次都没捕获标记色，记录为未复现。结果与后续排查见[实验记录](../windows-resize-background.md)。
 
 ## 设备事务实验
 

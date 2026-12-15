@@ -477,4 +477,20 @@
     <string name="backup_schedule_secret_unavailable">需要重新授权备份口令</string>
     <string name="backup_schedule_recovery">需要核验上一次输出。已有备份已保留。</string>
     <string name="backup_schedule_retention_pending">新备份已核验。定期任务暂停，等待处理旧副本保留问题。</string>
+    <string name="viewer_previous">上一张</string>
+    <string name="viewer_next">下一张</string>
+    <string name="viewer_zoom_in">放大</string>
+    <string name="viewer_zoom_out">缩小</string>
+    <string name="viewer_fit">适应窗口</string>
+    <string name="viewer_original">原始尺寸</string>
+    <string name="viewer_copy">复制图片</string>
+    <string name="viewer_copied">图片已复制</string>
+    <string name="viewer_copy_failed">无法复制图片，请重试或另存图片。</string>
+    <string name="viewer_info">图片信息</string>
+    <string name="viewer_dimensions">尺寸</string>
+    <string name="viewer_format">格式</string>
+    <string name="viewer_size">文件大小</string>
+    <string name="viewer_bytes">%1$,d 字节</string>
+    <string name="viewer_retry">重试</string>
+    <string name="viewer_view">查看大图</string>
 </resources>

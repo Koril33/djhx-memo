@@ -2,6 +2,8 @@
 
 本文规定命令、数据归属和安装更新行为。CLI 首版纳入 [0.3.3 候选](../docs/releases/0.3.3-validation.md)，随 [0.3.4](../docs/releases/0.3.4-validation.md) 首次公开。阶段与平台实测见[开发与验收计划](../docs/cli-development-plan.md)。
 
+> **0.3.8 候选变更。** [11 项行为修订](cli-stability.md)覆盖输入、凭据、搜索、主动吊销、跨进程状态与命令参数。下文保留首版契约，涉及上述差异时按目标规范开发。现有制品限制见 [0.3.7 实测](../docs/verification/mxm-0.3.7.md)。
+
 ## 1. 平台、数据与身份
 
 可执行文件为 `mxm`，Windows 为 `mxm.exe`。最低支持 Windows 10 22H2 x64 和 Ubuntu 24.04 LTS x86_64，Linux 包覆盖桌面及无桌面环境。Windows 11 25H2 和 Debian 13 x86_64 纳入实测矩阵。ARM64 暂缓。发行包以项目品牌区分，安装遇到其他软件的同名文件须保留原文件，显示冲突路径和本程序的调用路径。
@@ -71,7 +73,7 @@ Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密�
 
 `doctor` 离线检查固定登记、有效存储根的读写权限、凭据后端与账号空间的本地待发总数及首次同步状态。加密凭据只检查解锁输入是否可用。报告不读取解锁口令、不打印账号或笔记内容；程序和 PATH 同名候选保留完整调用路径，存储路径以用户主目录、XDG 或显式根目录代号代替个人前缀，另选位置仅显示类别。机器输出用 `--json`。未建库、无账号、无法读取账号状态和待发为零分别表示。
 
-四种 shell 的补全脚本由 clap 命令树生成。`mxm completions powershell` 在所有平台输出带 UTF-8 BOM 的脚本，供 Windows PowerShell 5.1 识别含中文的补全提示。Bash、Zsh、Fish 的脚本使用无 BOM 的 UTF-8。
+四种 shell 的补全脚本由 clap 命令树生成。`mxm completions powershell` 在所有平台输出带 UTF-8 BOM 的脚本，供 Windows PowerShell 5.1 识别含中文的补全提示。以原字节保存的脚本应能被 Windows PowerShell 5.1 和 PowerShell 7 直接加载。管道加载示例临时以 UTF-8 解码，只在命令成功时移除脚本起始的 BOM 并加载，随后恢复原控制台编码。Bash、Zsh、Fish 的脚本使用无 BOM 的 UTF-8。
 
 独立包由用户通过 `mxm` 调用。`mxm --help` 和 `mxm update --help` 的用法提示均使用命令名 `mxm`，退出码为 0。`mxm update --not-an-option` 报告用法错误并退出 2。三种输出都不得出现带摘要的内部文件名。该要求不改变 `doctor` 对真实调用路径和同名冲突的诊断。
 

@@ -139,17 +139,29 @@ export function renderMarkdown(
         const alt = escapeHtml(node.alt);
         const unavailable = escapeHtml(t('attachmentUnavailable'));
         if (!node.url)
-          return `<span class="blocked-image">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
+          return `<span class="blocked-image" data-attachment-missing data-attachment-alt="${alt}">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
         const width = Math.max(1, Math.min(2048, Math.floor(node.width ?? 1)));
         const height = Math.max(1, Math.min(2048, Math.floor(node.height ?? 1)));
-        return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
+        return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" data-attachment-view="${escapeHtml(t('viewImage'))}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
       },
       link({ href, tokens }: Tokens.Link) {
-        const label = this.parser.parseInline(tokens);
         const url = safeUrl(href);
-        return url
-          ? `<a href="${escapeHtml(url)}" rel="noreferrer noopener">${label}</a>`
-          : `<span class="blocked-link">${label}</span>`;
+        if (!url) return `<span class="blocked-link">${this.parser.parseInline(tokens)}</span>`;
+        const target = escapeHtml(url);
+        const anchor = (label: string) =>
+          `<a href="${target}" rel="noreferrer noopener">${label}</a>`;
+        const label = this.parser.parseInline(tokens);
+        if (!label.includes('<span class="attachment-image"')) return anchor(label);
+        // Keep the image's load and viewer actions out of the surrounding
+        // anchor, while retaining the original link for surrounding text.
+        return tokens
+          .map((token) => {
+            const part = this.parser.parseInline([token]);
+            return part.includes('<span class="attachment-image"')
+              ? `<span data-attachment-link="${target}">${part}</span>`
+              : anchor(part);
+          })
+          .join('');
       },
       listitem(item: Tokens.ListItem) {
         const checkbox = ownCheckbox(item);

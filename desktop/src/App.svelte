@@ -38,8 +38,10 @@
     decodeCore,
     InvokeError,
   } from './lib/bridge';
-  import type { ImageNode } from './lib/attachment-preview';
+  import { previewFrameKey, type ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
+  import { imageActions } from './lib/image-actions';
+  import { nativePictures } from './lib/native-pictures';
   import { EditorSession } from './lib/editor-session';
   import { NoteNavigation } from './lib/note-navigation';
   import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './lib/draft-focus';
@@ -147,6 +149,7 @@
   const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
   let browserDark = colorScheme.matches;
   let nativeSystemDark: boolean | null = null;
+  let presentationReady = false;
   let queryingAppearance = false;
   $: systemDark = nativeSystemDark ?? browserDark;
   async function refreshSystemAppearance(): Promise<void> {
@@ -168,11 +171,13 @@
     document.title = brandNames[language === 'zh-CN' ? 'zh-CN' : 'en'];
     document.documentElement.dataset.theme = activeTheme;
     document.documentElement.style.colorScheme = activeTheme;
-    void native('set_presentation', {
-      language,
-      theme: preferences.theme,
-      systemDark: nativeSystemDark,
-    }).catch(() => {});
+    if (presentationReady)
+      void native('set_presentation', {
+        language,
+        activeTheme,
+        theme: preferences.theme,
+        systemDark: nativeSystemDark,
+      }).catch(() => {});
   }
   function updatePreferences(): void {
     preferences = { ...preferences };
@@ -239,6 +244,8 @@
       applyNativePresentation(await native<NativePresentation>('read_presentation'));
     } catch {
       failure = new LocalizedError('preferencesFailed');
+    } finally {
+      presentationReady = true;
     }
   }
   function applyNativePresentation(display: NativePresentation): void {
@@ -755,6 +762,7 @@
   type ImageReceipt = { committed: boolean; note?: Note | null; may_shift_color?: boolean };
   let imageFrame: { key: string; nodes: ImageNode[]; carriedFrom?: string } | null = null;
   let imageFrameKey = '';
+  let openedImageKey = '';
   let imageSerial = 0;
   let imageInFlight = false;
 
@@ -809,10 +817,18 @@
     editor.note &&
     editor.note.content === editor.content &&
     editor.content.includes('![')
-      ? `${previewSnapshot.version}:${state.profile.id}:${editor.note.generation}:${state.attachments?.revision ?? '0'}`
+      ? previewFrameKey(
+          previewSnapshot.version,
+          state.profile.id,
+          editor.note.generation,
+          state.attachments?.selection_revision ?? '0',
+          state.attachments?.revision ?? '0',
+          openedImageKey,
+        )
       : '';
   $: preserveImageFrame =
-    activeTaskLayout?.attachmentRevision === state?.attachments?.revision
+    activeTaskLayout?.attachmentRevision === state?.attachments?.revision &&
+    activeTaskLayout?.selectionRevision === state?.attachments?.selection_revision
       ? activeTaskLayout?.imageKey
       : undefined;
   $: void updateImageFrame(
@@ -834,6 +850,7 @@
     before: string;
     scrollVersion: string;
     attachmentRevision: string | undefined;
+    selectionRevision: string | undefined;
     imageKey: string;
   } | null = null;
   $: activeTaskLayout =
@@ -1604,6 +1621,7 @@
             before: before.source,
             scrollVersion,
             attachmentRevision: state?.attachments?.revision,
+            selectionRevision: state?.attachments?.selection_revision,
             imageKey,
           };
           if (highlighted?.source === before.source.replace(/\r\n?/g, '\n'))
@@ -3187,6 +3205,14 @@
               <article
                 class="markdown"
                 use:previewEvents
+                use:imageActions={{
+                  provider: nativePictures,
+                  language,
+                  snapshot: imageKey,
+                  markup: preview,
+                  enabled: !!imageKey && imageFrame?.key === imageKey,
+                  onViewerChange: (key) => (openedImageKey = key),
+                }}
                 use:previewContent={{
                   markup: preview,
                   documentKey,

@@ -149,18 +149,34 @@ class CoreGateway(context: Context) : CoreBridge {
     /** One full-resolution bitmap for the actively viewed, bounded Core object only. */
     internal suspend fun loadViewerImage(grant: LocalPreviewObject): ViewerImage = withContext(Dispatchers.IO) {
         val image = core.readLocalPreviewObject(grant)
-        ViewerImage(checkNotNull(BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size)), image.mime)
+        val bitmap = checkNotNull(BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size))
+        check(bitmap.width == image.width.toInt() && bitmap.height == image.height.toInt())
+        ViewerImage(bitmap, image.mime, image.bytes.size)
+    }
+
+    internal suspend fun copyViewerImage(grant: LocalPreviewObject) {
+        val epoch = ImageClip.epoch
+        val image = withContext(Dispatchers.IO) { core.readLocalPreviewObject(grant) }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        check(epoch === ImageClip.epoch)
+        ImageClip.publish(appContext, image.mime, image.bytes)
     }
 
     internal suspend fun saveViewerImage(grant: LocalPreviewObject, mime: String, destination: Uri) = withContext(
         Dispatchers.IO
     ) {
         require(destination.scheme == "content")
+        val epoch = ImageClip.epoch
         // Revalidate the original grant after SAF returns. Never encode the displayed bitmap.
         val image = core.readLocalPreviewObject(grant)
         check(image.mime == mime)
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        checkNotNull(appContext.contentResolver.openOutputStream(destination, "wt")).use { it.write(image.bytes) }
+        check(epoch === ImageClip.epoch)
+        checkNotNull(appContext.contentResolver.openOutputStream(destination, "wt")).use {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            check(epoch === ImageClip.epoch)
+            it.write(image.bytes)
+        }
     }
 
     private fun resultData(raw: String): Any {

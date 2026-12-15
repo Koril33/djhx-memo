@@ -3,6 +3,9 @@
   import type { EditorView } from '@codemirror/view';
   import Editor from '../../desktop/src/Editor.svelte';
   import Icon from '../../desktop/src/Icon.svelte';
+  import { describePreview } from '../../desktop/src/lib/attachment-preview';
+  import { imageActions } from '../../desktop/src/lib/image-actions';
+  import { browserPictures } from './browser-pictures';
   import type { CodeHighlights } from '../../desktop/src/lib/code-highlights';
   import { locateHeadings, type Heading } from '../../desktop/src/lib/headings';
   import { createTranslator, type Language } from '../../desktop/src/lib/i18n';
@@ -33,6 +36,14 @@
   ) => void;
   export let fetchImage: (digest: string, signal: AbortSignal) => Promise<Blob>;
   export let imageSerial = 0;
+  export let imageSession: string;
+
+  const previewFiles = new WeakMap<HTMLElement, Blob>();
+  const pictures = browserPictures(
+    previewFiles,
+    (digest, signal) => fetchImage(digest, signal),
+    () => imageSession,
+  );
 
   let view: EditorView | undefined;
   let outlineApi: { jump: (line: number) => void } | undefined;
@@ -166,7 +177,10 @@
     }
   }
 
-  function previewImages(node: HTMLElement, _stamp: string) {
+  function previewImages(
+    node: HTMLElement,
+    stamp: { markup: string; session: string; serial: number },
+  ) {
     let scanner: IntersectionObserver | undefined;
     let abort = new AbortController();
     const rendered = new Map<HTMLElement, string>();
@@ -179,6 +193,7 @@
       const url = rendered.get(target);
       if (url) URL.revokeObjectURL(url);
       rendered.delete(target);
+      previewFiles.delete(target);
       target.querySelector('img')?.remove();
       target.classList.remove('attachment-ready');
     }
@@ -197,13 +212,17 @@
           const image = document.createElement('img');
           const url = URL.createObjectURL(blob);
           image.className = 'attachment-image-content';
-          image.alt = target.dataset.attachmentAlt ?? '';
-          image.src = url;
           rendered.set(target, url);
+          image.onload = () => {
+            if (signal.aborted || rendered.get(target) !== url) return;
+            describePreview(image, target);
+            previewFiles.set(target, blob);
+            target.classList.add('attachment-ready');
+          };
           image.addEventListener(
             'error',
             () => {
-              if (signal.aborted) return;
+              if (signal.aborted || rendered.get(target) !== url) return;
               remove(target);
               failed.add(target);
               target.classList.add('attachment-failed');
@@ -212,7 +231,7 @@
             { once: true },
           );
           target.append(image);
-          target.classList.add('attachment-ready');
+          image.src = url;
         })
         .catch(() => {
           if (signal.aborted) return;
@@ -273,7 +292,15 @@
     node.addEventListener('click', clickPreview);
     mount();
     return {
-      update: mount,
+      update(next: typeof stamp) {
+        if (
+          next.markup !== stamp.markup ||
+          next.serial !== stamp.serial ||
+          next.session !== stamp.session
+        )
+          mount();
+        stamp = next;
+      },
       destroy() {
         node.removeEventListener('click', retry);
         node.removeEventListener('click', clickPreview);
@@ -404,7 +431,14 @@
           class="preview-pane"
           data-testid="note-preview"
           bind:this={preview}
-          use:previewImages={`${titleVersion}-${imageSerial}-${language}`}
+          use:previewImages={{ markup: previewHtml, serial: imageSerial, session: imageSession }}
+          use:imageActions={{
+            provider: pictures,
+            language,
+            snapshot: `${titleVersion}-${imageSerial}-${imageSession}`,
+            markup: previewHtml,
+            enabled: allowImages,
+          }}
         >
           <article class="markdown-preview" aria-label={title}>
             {#if value.trim()}

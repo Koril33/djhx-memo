@@ -7,6 +7,7 @@ pub mod backup;
 pub mod backup_jobs;
 mod bootstrap;
 mod cli_operations;
+mod cli_sync;
 mod dataset;
 mod db;
 pub mod desktop_handoff;
@@ -26,6 +27,7 @@ mod storage_paths;
 mod sync;
 mod update_barrier;
 mod update_catalog;
+pub use dataset::cli_bindings::{CliBinding, inspect_cli_binding};
 pub use dataset::{
     AccountQueueInspection, StorageInspection, inspect_account_queues, inspect_storage,
 };
@@ -174,7 +176,13 @@ impl MemoApp {
             Arc::from(credentials),
             cfg!(debug_assertions) && allow_http,
         )
-        .map_err(|_| "STORAGE_OPEN_FAILED")?;
+        .map_err(|e| {
+            if e.code == "CLI_DEVICE_STATE_INVALID" {
+                "CLI_DEVICE_STATE_INVALID"
+            } else {
+                "STORAGE_OPEN_FAILED"
+            }
+        })?;
         engine.cli_mode = true;
         if let Some(space) = space {
             let target = engine
@@ -193,20 +201,154 @@ impl MemoApp {
         Ok(Arc::new(Self { inner: engine }))
     }
 
-    /// Returns the opaque credential key of a known login target so a CLI provider
-    /// can verify readability before a new login rotates the remote token.
-    pub fn cli_login_binding(&self, server: &str, username: &str) -> Option<String> {
-        if !self.inner.cli_mode {
-            return None;
-        }
-        let server = self.inner.normalized_server(server).ok()?;
-        let registry = self.inner.registry.lock().ok()?;
+    /// Resolve the exact login candidate without loading secrets or considering the current default.
+    pub fn cli_login_binding(
+        &self,
+        server: &str,
+        username: &str,
+    ) -> std::result::Result<CliBinding, &'static str> {
+        let server = self
+            .inner
+            .normalized_server(server)
+            .map_err(|_| "INVALID_SERVER_URL")?;
+        let registry = self
+            .inner
+            .registry
+            .lock()
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
         let profile = registry.profiles.iter().find(|p| {
             p.kind == "account"
                 && p.server_url.as_deref() == Some(&server)
                 && p.username.as_deref() == Some(username)
-        })?;
-        self.inner.dataset.credential_key(profile)
+        });
+        self.inner
+            .dataset
+            .cli_binding(profile)
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")
+    }
+
+    /// Read only CLI target registration, never a credential value.
+    pub fn cli_binding(&self, space: &str) -> std::result::Result<CliBinding, &'static str> {
+        let profile = self
+            .inner
+            .fixed_profile(space)
+            .map_err(|_| "SPACE_UNAVAILABLE")?;
+        self.inner
+            .dataset
+            .cli_binding(Some(&profile))
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")
+    }
+
+    /// Pin this command to its verified provider. Legacy entries may be adopted only after
+    /// the matching credential has actually loaded. New grants still require a successful POST.
+    pub fn cli_provider(
+        &self,
+        binding: &CliBinding,
+        provider: &str,
+    ) -> std::result::Result<(), &'static str> {
+        if !self.inner.cli_mode || !matches!(provider, "system" | "encrypted") {
+            return Err("CLI_DEVICE_STATE_INVALID");
+        }
+        if let Some(reference) = &binding.reference {
+            let profile = {
+                let reg = self
+                    .inner
+                    .registry
+                    .lock()
+                    .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+                reg.profiles
+                    .iter()
+                    .find(|p| {
+                        self.inner.dataset.credential_key(p).as_ref() == Some(reference)
+                            && reg.persistent_bindings.contains(&p.id)
+                            && !reg.logged_out.contains(&p.id)
+                    })
+                    .cloned()
+                    .ok_or("CLI_DEVICE_STATE_INVALID")?
+            };
+            let actual = self.cli_binding(&profile.id)?;
+            if binding.session_id != actual.session_id || binding.backend != actual.backend {
+                return Err("CLI_DEVICE_STATE_INVALID");
+            }
+            self.inner.token(&profile).map_err(|_| "AUTH_REQUIRED")?;
+            self.inner
+                .dataset
+                .cli_adopt(&profile, provider)
+                .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+        }
+        *self
+            .inner
+            .cli_backend
+            .lock()
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")? = Some(provider.into());
+        Ok(())
+    }
+
+    /// Retire a binding only after the provider(s) positively reported the credential absent.
+    pub fn cli_missing_credential(
+        &self,
+        binding: &CliBinding,
+    ) -> std::result::Result<(), &'static str> {
+        let Some(reference) = &binding.reference else {
+            return Err("CLI_DEVICE_STATE_INVALID");
+        };
+        let mut reg = self
+            .inner
+            .registry
+            .lock()
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+        let profile = reg
+            .profiles
+            .iter()
+            .find(|p| self.inner.dataset.credential_key(p).as_ref() == Some(reference))
+            .cloned()
+            .ok_or("CLI_DEVICE_STATE_INVALID")?;
+        let actual = self
+            .inner
+            .dataset
+            .cli_binding(Some(&profile))
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+        if !self.inner.cli_mode
+            || actual.session_id != binding.session_id
+            || actual.reference != binding.reference
+        {
+            return Err("CLI_DEVICE_STATE_INVALID");
+        }
+        reg.persistent_bindings.remove(&profile.id);
+        reg.logged_out.insert(profile.id.clone());
+        self.inner
+            .persist_cli(&reg, true, None)
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")
+    }
+
+    /// Return a retired reference only for explicit cleanup. It cannot be used to
+    /// establish a session. A newer grant discards the retirement under the same lock.
+    pub fn cli_cleanup(
+        &self,
+        space: &str,
+        finish: bool,
+    ) -> std::result::Result<Option<CliBinding>, &'static str> {
+        if !self.inner.cli_mode {
+            return Err("CLI_DEVICE_STATE_INVALID");
+        }
+        let profile = self
+            .inner
+            .fixed_profile(space)
+            .map_err(|_| "SPACE_UNAVAILABLE")?;
+        self.inner
+            .dataset
+            .cli_retirement(&profile, finish)
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")
+    }
+
+    /// Only recovery spaces originating from a backup require online copy verification.
+    pub fn cli_copy_requires_token(&self, source: &str) -> bool {
+        self.inner.cli_mode
+            && self.inner.registry.lock().ok().is_some_and(|reg| {
+                reg.origins
+                    .get(source)
+                    .is_some_and(|origin| origin.reason == "archive_restore")
+            })
     }
 
     fn start_engine(engine: Engine) -> std::result::Result<Arc<Self>, CoreError> {
@@ -245,6 +387,7 @@ pub(crate) struct Engine {
     cli_mode: bool,
     cli_receipts: Mutex<Vec<Value>>,
     cli_default: Option<String>,
+    cli_backend: Mutex<Option<String>>,
     activity: Arc<update_barrier::ActivityGate>,
     backfill_worker: Mutex<Option<db::backfill::Worker>>,
     attachment_worker: Mutex<Option<attachments::TransferWorker>>,
@@ -345,6 +488,7 @@ impl Engine {
             cli_mode: false,
             cli_receipts: Mutex::default(),
             cli_default: None,
+            cli_backend: Mutex::default(),
             activity: Arc::default(),
             backfill_worker: Mutex::new(None),
             attachment_worker: Mutex::new(None),
@@ -378,11 +522,27 @@ impl Engine {
         Ok(this)
     }
 
-    fn persist_device(&self, registry: &Registry) -> Result<()> {
+    fn cli_session_id(&self, profile: &Profile) -> Result<Option<String>> {
+        Ok(self.dataset.cli_binding(Some(profile))?.session_id)
+    }
+
+    fn persist_cli(
+        &self,
+        registry: &Registry,
+        protect: bool,
+        grant: Option<(&Profile, &str, String)>,
+    ) -> Result<()> {
         if let Some(selected) = &self.cli_default {
             let mut saved = registry.clone();
             saved.selected.clone_from(selected);
-            return self.dataset.save_device(&saved);
+            return self.dataset.cli_save_device(&saved, protect, grant);
+        }
+        self.dataset.cli_save_device(registry, protect, grant)
+    }
+
+    fn persist_device(&self, registry: &Registry) -> Result<()> {
+        if self.cli_mode {
+            return self.persist_cli(registry, false, None);
         }
         self.dataset.save_device(registry)
     }
@@ -444,7 +604,30 @@ impl Engine {
         let registry = lock(&self.registry)?.clone();
         let kind = request["scope"]["kind"].as_str().unwrap_or("current");
         let mut targets: Vec<Profile> = Vec::new();
-        if kind == "local_and_current_account" {
+        let mut scope = Vec::new();
+        if kind == "cli_logged_in" {
+            if !self.cli_mode || request["scope"].get("space_ids").is_some() {
+                return Err(AppError::new(
+                    "INVALID_REQUEST",
+                    "该范围仅用于 CLI 固定集合",
+                ));
+            }
+            let root = text(request, "profile_id")?;
+            if self.profile_key(&root) != registry.selected {
+                return Err(AppError::new(
+                    "PROFILE_CHANGED",
+                    "当前空间已变化，请重新搜索",
+                ));
+            }
+            scope = self.cli_search_scope(&registry)?;
+            targets.extend(
+                registry
+                    .profiles
+                    .iter()
+                    .filter(|p| scope.iter().any(|(id, _)| *id == p.id))
+                    .cloned(),
+            );
+        } else if kind == "local_and_current_account" {
             // 0.1.13 fixed scope: all local spaces plus the selected account when
             // the selection is an account, resolved from one registry snapshot.
             if !request["scope"]["space_ids"].is_null() {
@@ -536,7 +719,13 @@ impl Engine {
         let truncated = hits.len() > 50;
         hits.truncate(50);
         let mut result = json!({"hits": hits, "truncated": truncated});
-        if !initializing.is_empty() {
+        if kind == "cli_logged_in" {
+            let current = lock(&self.registry)?;
+            if current.selected != registry.selected || self.cli_search_scope(&current)? != scope {
+                return Err(AppError::new("PROFILE_CHANGED", "授权已变化，请重新搜索"));
+            }
+        }
+        if kind == "cli_logged_in" || !initializing.is_empty() {
             result["initializing_profile_ids"] = json!(initializing);
         }
         Ok(result)
@@ -722,6 +911,9 @@ impl Engine {
         if self.cli_mode && action == "resolve_conflict" {
             return self.resolve_conflict(&profile, request);
         }
+        if self.cli_mode && action == "sync" && request["wait"] == true {
+            return self.cli_round(&profile);
+        }
         if action == "sync" {
             lock(&self.auto_blocked)?.remove(&profile.id);
             if request["wait"].as_bool().unwrap_or(false) {
@@ -730,15 +922,11 @@ impl Engine {
                 let result = self.synchronize(&profile);
                 let mut info = self.sync_info(&profile)?;
                 if let Err(error) = result
-                    && (self.cli_mode || error.code == "SESSION_CHANGED")
+                    && error.code == "SESSION_CHANGED"
                 {
                     info.error = Some(error);
                 }
-                let mut response = json!(info);
-                if self.cli_mode {
-                    response["receipts"] = json!(std::mem::take(&mut *lock(&self.cli_receipts)?));
-                }
-                return Ok(response);
+                return Ok(json!(info));
             } else {
                 lock(&self.manual_requested)?.insert(profile.id.clone());
                 self.changed(&profile);
@@ -768,6 +956,11 @@ impl Engine {
             let target = text(request, "id")?;
             if !valid_id(&target) {
                 return Err(AppError::new("INVALID_REQUEST", "设备标识无效"));
+            }
+            if self.cli_mode && profile.device_id.as_deref() == Some(&target) {
+                let mut result = self.logout(&profile)?;
+                result["revoked"] = result["remote_revoked"].clone();
+                return Ok(result);
             }
             let token = self.token(&profile)?;
             self.api_with_token(
@@ -961,7 +1154,7 @@ impl Engine {
         if status.last_success.is_none() {
             status.last_success = db::get_state(&db, "last_success")?;
         }
-        if profile.kind == "account" && self.token(&profile).is_err() {
+        if profile.kind == "account" && !self.cli_mode && self.token(&profile).is_err() {
             status.state = "auth_required".into();
         } else if status.state == "synced" && status.pending > 0 {
             status.state = "pending".into();
@@ -986,8 +1179,23 @@ impl Engine {
         };
         let redirects = db::redirects(&db)?;
         lock(&self.redirects_seen)?.insert(profile.id.clone(), redirects.clone());
+        let (sync, persistent) = if self.cli_mode {
+            let session = self.cli_active_session(&registry, profile)?;
+            (
+                self.cli_status(profile, session.as_deref())?,
+                session.is_some(),
+            )
+        } else {
+            (
+                json!(self.sync_info(profile)?),
+                lock(&self.persistent)?
+                    .get(&profile.id)
+                    .copied()
+                    .unwrap_or(false),
+            )
+        };
         Ok(
-            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":self.sync_info(profile)?,"share_session":self.share_availability(profile)?,"attachments":self.attachment_state(profile)?,"credential_persistent":lock(&self.persistent)?.get(&profile.id).copied().unwrap_or(false),"local_import_count":import_count,"redirects":redirects}),
+            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":sync,"share_session":self.share_availability(profile)?,"attachments":self.attachment_state(profile)?,"credential_persistent":persistent,"local_import_count":import_count,"redirects":redirects}),
         )
     }
     fn import_count(

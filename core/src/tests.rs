@@ -282,6 +282,26 @@ fn install_account(app: &Engine, server: String) -> Profile {
 }
 
 #[test]
+fn only_current_account_revocation_invalidates_picture_selection() {
+    let app = engine();
+    let profile = install_account(&app, "https://example.org".to_owned());
+    let before = app.attachment_state(&profile).unwrap();
+    assert!(
+        !app.forget_token_if_current(&profile, Some("old-session"))
+            .unwrap()
+    );
+    assert_eq!(before, app.attachment_state(&profile).unwrap());
+    assert!(
+        app.forget_token_if_current(&profile, Some("test-session"))
+            .unwrap()
+    );
+    let after = app.attachment_state(&profile).unwrap();
+    assert_ne!(after["selection_revision"], before["selection_revision"]);
+    assert_ne!(after["revision"], before["revision"]);
+    assert_eq!(app.profile(&json!({})).unwrap().id, profile.id);
+}
+
+#[test]
 fn damaged_registry_stops_sync_before_network_and_releases_lease() {
     let app = engine();
     let epoch = id();

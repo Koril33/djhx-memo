@@ -1401,9 +1401,20 @@
     }
   }
 
-  function fetchImage(digest: string, signal: AbortSignal): Promise<Blob> {
-    if (!profile) return Promise.reject(Error('session ended'));
-    return getImage(digest, profile.epoch, signal);
+  async function fetchImage(digest: string, signal: AbortSignal): Promise<Blob> {
+    const active = profile;
+    if (!active || needsRecovery) throw Error('session ended');
+    try {
+      return await getImage(digest, active.epoch, signal);
+    } catch (error) {
+      // The viewer can still hold other verified blobs. End that session even
+      // when the first rejection arrives from an offscreen image request.
+      if (!signal.aborted && profile === active && error instanceof ApiError) {
+        if (error.status === 401) handleError(new ApiError('AUTH_REQUIRED', 401));
+        else if (error.code === 'SYNC_EPOCH_MISMATCH') handleError(error);
+      }
+      throw error;
+    }
   }
 
   async function openSettings(tab: Tab = 'account', note = false): Promise<void> {
@@ -2079,7 +2090,8 @@
               {language}
               {preferences}
               {composing}
-              {allowImages}
+              allowImages={allowImages && !needsRecovery}
+              imageSession={profile.session_tag}
               {imageSerial}
               canUploadImages={!!uploadLimit?.uploads_enabled && !sendImageBusy}
               readOnly={!!doc.note?.deleted || needsRecovery || deletingIds.has(doc.id)}

@@ -37,6 +37,22 @@ describe('native image occurrence projection', () => {
     expect(html).toContain('data-task-line="3"');
   });
 
+  it('separates linked image actions from text anchors and retains missing occurrences only for verified nodes', () => {
+    const source = '[See ![x](one)](https://example.org) ![y](two) ![z](https://example.org/pixel)';
+    const html = renderMarkdown(source, true, 'v3', 'en', undefined, [
+      node(source, '![x](one)', 'x'),
+      { ...node(source, '![y](two)', 'y'), url: null },
+    ]);
+    expect(html).toContain('>See </a>');
+    expect(html).toContain('data-attachment-link="https://example.org/"');
+    expect(html).toContain('data-attachment-missing data-attachment-alt="y"');
+    expect(html.match(/data-attachment-(?:url|missing)/g)).toHaveLength(2);
+    const rejected = source.replace('https://example.org)', 'javascript:ignored)');
+    expect(
+      renderMarkdown(rejected, true, 'v4', 'en', undefined, [node(rejected, '![x](one)')]),
+    ).not.toContain('data-attachment-link');
+  });
+
   it('rejects external, file and data locations even if sent with otherwise valid ranges', () => {
     const source = '![x](some-target)';
     for (const target of [

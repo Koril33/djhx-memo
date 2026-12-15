@@ -25,7 +25,12 @@ pub enum Conflict {
         editor: bool,
     },
 }
-pub fn execute(s: Session, paths: &StoragePaths, cmd: &Conflict, wait: bool) -> Result<Value> {
+pub fn execute(
+    s: Session,
+    paths: &StoragePaths,
+    cmd: &Conflict,
+    cli: &crate::Cli,
+) -> Result<Value> {
     if matches!(cmd, Conflict::List) {
         let mut pairs = Vec::new();
         for deleted in [false, true] {
@@ -90,13 +95,13 @@ pub fn execute(s: Session, paths: &StoragePaths, cmd: &Conflict, wait: bool) -> 
                 paths,
                 initial["content"].as_str().ok_or("INVALID_CORE_RESPONSE")?,
                 *editor,
-                true,
+                cli.keep_stdin_bom,
                 |bytes| {
                     let session = reopen()?;
                     let saved=session.call(json!({"action":"resolve_conflict","target_id":target,"copy_id":copy_id,
                     "original_generation":original_generation.to_string(),"copy_generation":copy_generation.to_string(),
                     "content":String::from_utf8(bytes).map_err(|_|"INVALID_UTF8")?}))?;
-                    Ok(account::finish(&session, &saved, wait))
+                    Ok(account::finish(&session, &saved, cli.sync))
                 },
             )
         }

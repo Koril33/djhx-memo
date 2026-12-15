@@ -31,14 +31,71 @@ private class ViewerProbe(private val node: (String) -> AccessibilityNodeInfo?, 
     private fun saveButton() = node("Save image as…") ?: node("图片另存为…")
     fun verify(model: MemoModel) {
         click("QA block")
-        await { saveButton() != null }
+        await { saveButton() != null && node("1 / 2") != null }
+        verifyDoubleTap()
+        click("Next image", "下一张")
+        await { saveButton() != null && node("2 / 2") != null }
+        click("Image information", "图片信息")
+        await { node("File size") != null || node("文件大小") != null }
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { node("File size") == null && node("文件大小") == null && node("2 / 2") != null }
+        click("Previous image", "上一张")
+        await { saveButton() != null && node("1 / 2") != null }
+        val context = inst.targetContext
+        val manager = context.getSystemService(android.content.ClipboardManager::class.java)
+        // A previous instrumentation process can leave an expired URI in the
+        // OS clipboard. Require this click to replace it with a new grant.
+        val before = manager.primaryClip?.getItemAt(0)?.uri
+        click("Copy image", "复制图片")
+        await {
+            val item = manager.primaryClip?.getItemAt(0)
+            item?.uri?.authority == context.packageName + ".clipboard-images" &&
+                item.uri != before && item.text == null && saveButton()?.isEnabled == true
+        }
+        val clip = checkNotNull(manager.primaryClip)
+        val uri = checkNotNull(clip.getItemAt(0).uri)
+        assertTrue(clip.description.hasMimeType("image/*"))
+        assertEquals(1, clip.itemCount)
         inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await { saveButton() == null && node("QA block")?.isVisibleToUser == true }
+        // A copy must still work after dismissing the viewer. The recipient
+        // gets only the current image, never text or a writable file.
+        val resolver = context.contentResolver
+        val bytes = checkNotNull(resolver.openInputStream(uri)).use { it.readBytes() }
+        val digest = java.security.MessageDigest.getInstance(
+            "SHA-256"
+        ).digest(bytes).joinToString("") { "%02x".format(it) }
+        assertTrue(model.content.contains("sha256/" + digest))
+        assertThrows(java.io.FileNotFoundException::class.java) { resolver.openOutputStream(uri)?.close() }
+        assertNull(resolver.getType(uri.buildUpon().appendPath("other").build()))
         ui.waitForIdle(300, 5000)
         tapInlineImage()
-        await { saveButton() != null }
+        await { saveButton() != null && node("2 / 2") != null }
         verifyPinch()
         verifySave(model)
+    }
+
+    private fun verifyDoubleTap() {
+        ui.waitForIdle(250, 4000)
+        val rect = Rect().also { checkNotNull(node("QA block")).getBoundsInScreen(it) }
+        val x = rect.exactCenterX() + rect.width() / 8f
+        val y = rect.exactCenterY()
+        fun doubleTap() {
+            repeat(2) {
+                val start = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val tap = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
+                    tap.source = InputDevice.SOURCE_TOUCHSCREEN
+                    try { assertTrue(ui.injectInputEvent(tap, true)) } finally { tap.recycle() }
+                    SystemClock.sleep(50)
+                }
+            }
+        }
+        assertNull(node("100%"))
+        doubleTap()
+        await { node("100%") != null }
+        doubleTap()
+        await { saveButton() != null && node("100%") == null }
     }
 
     private fun screenshot(): Bitmap = checkNotNull(ui.takeScreenshot()).let { raw ->

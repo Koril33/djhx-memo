@@ -251,6 +251,7 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
         }
         Some("space-transaction.json" | "location-transaction.json") => 8 * 1024 * 1024,
         Some("device-state.json") => 16 * 1024 * 1024,
+        Some("mxm-bindings.json") => 48 * 1024 * 1024,
         _ => 64 * 1024,
     };
     let mut bytes = Vec::new();

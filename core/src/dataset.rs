@@ -17,6 +17,7 @@ use std::{
 };
 use uuid::{Uuid, Variant};
 
+pub(crate) mod cli_bindings;
 pub(crate) mod restore;
 
 pub(crate) fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -565,6 +566,10 @@ fn inspect_with(
 }
 
 impl Dataset {
+    pub(crate) fn cli_summary_path(&self, profile: &Profile) -> PathBuf {
+        self.state
+            .join(format!("mxm-sync-{}-{}.json", self.id, profile.id))
+    }
     pub(crate) fn open(
         paths: &StoragePaths,
         application_id: &str,
@@ -596,7 +601,9 @@ impl Dataset {
             allow_http,
         };
         let journal = this.bootstrap.join("dataset-init.json");
-        if file_exists(&journal)? || locations.active_dataset_id.is_none() {
+        let initializing = file_exists(&journal)? || locations.active_dataset_id.is_none();
+        let cli = application_id == cli_bindings::APP;
+        if initializing {
             let init = if file_exists(&journal)? {
                 read_json::<Init>(&journal)?
             } else {
@@ -612,7 +619,9 @@ impl Dataset {
                 init
             };
             this.finish_init(paths, &context, &init)?;
-            remove_journal(&journal)?;
+            if !cli {
+                remove_journal(&journal)?;
+            }
         }
         let committed = paths.read_locations(&context)?;
         let active = committed.active()?;
@@ -654,6 +663,15 @@ impl Dataset {
                 .collect(),
             persistent_bindings: HashSet::new(),
         };
+        if cli {
+            registry = this
+                .open_cli_state(registry, initializing)
+                .map_err(|_| cli_bindings::invalid_state())?;
+            if initializing {
+                remove_journal(&this.bootstrap.join("dataset-init.json"))?;
+            }
+            return Ok((this, registry, guard));
+        }
         let state = this.state.join("device-state.json");
         match read_json::<DeviceState>(&state) {
             Ok(value) => {
@@ -1310,6 +1328,14 @@ impl Dataset {
     }
 
     pub(crate) fn save_device(&self, registry: &Registry) -> Result<()> {
+        write_json(
+            &self.state.join("device-state.json"),
+            &self.next_device(registry)?,
+        )?;
+        Ok(())
+    }
+
+    fn next_device(&self, registry: &Registry) -> Result<DeviceState> {
         let path = self.state.join("device-state.json");
         let existing = file_exists(&path)?;
         let old = read_json::<DeviceState>(&path)
@@ -1370,19 +1396,15 @@ impl Dataset {
                     })
                 }),
         );
-        write_json(
-            &path,
-            &DeviceState {
-                document_type: "device_state".into(),
-                format_version: 1,
-                context_id: self.context_id,
-                revision: revision.to_string(),
-                selected_dataset_id: Some(self.id.clone()),
-                selections,
-                bindings,
-            },
-        )?;
-        Ok(())
+        Ok(DeviceState {
+            document_type: "device_state".into(),
+            format_version: 1,
+            context_id: self.context_id,
+            revision: revision.to_string(),
+            selected_dataset_id: Some(self.id.clone()),
+            selections,
+            bindings,
+        })
     }
 }
 

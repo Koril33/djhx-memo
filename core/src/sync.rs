@@ -1,6 +1,13 @@
 use super::*;
 use std::io::{BufRead, BufReader, Read};
 
+fn auth_unconfirmed() -> AppError {
+    AppError::new(
+        "CLI_AUTH_UNCONFIRMED",
+        "可能已注册或轮换凭据，请确认后重新登录，不要再次提交邀请码",
+    )
+}
+
 struct SyncLease<'a> {
     engine: &'a Engine,
     profile_id: String,
@@ -40,6 +47,25 @@ impl Engine {
             response
         };
         let response = response.send().map_err(|_| AppError::network())?;
+        if self.cli_mode && (path.starts_with("/v1/sync/") || path == "/v1/notes/purge") {
+            let status = response.status().as_u16();
+            let delay = cli_sync::retry_header(response.headers());
+            let result = self.decode(response);
+            if let Err(error) = &result {
+                if !cli_sync::valid_error(status, &error.code) {
+                    return Err(AppError::new("INVALID_REQUEST", "同步响应无效"));
+                }
+                if status == 401 && !self.forget_token_if_current(profile, Some(token))? {
+                    return Err(session_changed());
+                }
+                if matches!(error.code.as_str(), "RATE_LIMITED" | "SERVER_BUSY")
+                    && let Some(deadline) = delay.and_then(|wait| Instant::now().checked_add(wait))
+                {
+                    lock(&self.retry_after)?.insert(profile.id.clone(), deadline);
+                }
+            }
+            return result;
+        }
         if response.status().as_u16() == 401
             && !self.forget_token_if_current(profile, Some(token))?
         {
@@ -102,6 +128,14 @@ impl Engine {
         }
         let json: Value = serde_json::from_slice(&bytes)?;
         if !status.is_success() {
+            if self.cli_mode
+                && (!json["error"]["code"]
+                    .as_str()
+                    .is_some_and(|code| cli_sync::valid_http(status.as_u16(), code))
+                    || !json["error"]["retryable"].is_boolean())
+            {
+                return Err(AppError::new("INVALID_REQUEST", "服务器错误响应无效"));
+            }
             let code = json["error"]["code"]
                 .as_str()
                 .unwrap_or(if status.as_u16() == 401 {
@@ -157,6 +191,36 @@ impl Engine {
         if register {
             body["invite_code"] = json!(text(request, "invite_code")?);
         }
+        let previous = if self.cli_mode {
+            let backend = lock(&self.cli_backend)?
+                .clone()
+                .ok_or_else(dataset::cli_bindings::invalid_state)?;
+            let mut registry = lock(&self.registry)?;
+            if let Some(profile) = known
+                .as_ref()
+                .filter(|p| registry.persistent_bindings.contains(&p.id))
+            {
+                let binding = self.dataset.cli_binding(Some(profile))?;
+                let generation = binding
+                    .session_id
+                    .ok_or_else(dataset::cli_bindings::invalid_state)?;
+                if binding.backend.as_ref() != Some(&backend)
+                    || !lock(&self.tokens)?.contains_key(&profile.id)
+                {
+                    return Err(dataset::cli_bindings::invalid_state());
+                }
+                let mut protected = registry.clone();
+                protected.persistent_bindings.remove(&profile.id);
+                protected.logged_out.insert(profile.id.clone());
+                self.persist_cli(&protected, true, None)?;
+                *registry = protected;
+                Some((profile, backend, generation))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let response = self
             .http
             .post(format!(
@@ -165,16 +229,65 @@ impl Engine {
             ))
             .json(&body)
             .send()
-            .map_err(|_| AppError::network())?;
+            .map_err(|_| {
+                if self.cli_mode {
+                    auth_unconfirmed()
+                } else {
+                    AppError::network()
+                }
+            })?;
         drop(body);
-        let result = self.decode(response)?;
-        let user = text(&result, "user_id")?;
-        let epoch = text(&result, "epoch")?;
-        let token = text(&result, "token")?;
-        if !valid_id(&user)
+        let status = response.status().as_u16();
+        let result = match self.decode(response) {
+            Ok(result) => result,
+            Err(error) => {
+                if matches!(
+                    (status, error.code.as_str()),
+                    (401, "AUTH_INVALID_CREDENTIALS")
+                        | (403, "INVITE_INVALID")
+                        | (409, "USERNAME_TAKEN")
+                        // Both explicit admission failures precede token rotation.
+                        | (429, "RATE_LIMITED")
+                        | (503, "SERVER_BUSY")
+                ) {
+                    if let Some((profile, backend, generation)) = previous {
+                        let mut registry = lock(&self.registry)?;
+                        registry.logged_out.remove(&profile.id);
+                        registry.persistent_bindings.insert(profile.id.clone());
+                        self.persist_cli(&registry, false, Some((profile, &backend, generation)))?;
+                    }
+                } else if self.cli_mode && (previous.is_some() || !(400..500).contains(&status)) {
+                    return Err(auth_unconfirmed());
+                }
+                return Err(error);
+            }
+        };
+        self.commit_auth(&result, server, username, device_id, known.as_ref())
+            .map_err(|error| {
+                if self.cli_mode {
+                    auth_unconfirmed()
+                } else {
+                    error
+                }
+            })
+    }
+
+    fn commit_auth(
+        &self,
+        result: &Value,
+        server: String,
+        username: String,
+        device_id: String,
+        known: Option<&Profile>,
+    ) -> Result<Value> {
+        let user = text(result, "user_id")?;
+        let epoch = text(result, "epoch")?;
+        let token = text(result, "token")?;
+        if token.is_empty()
+            || !valid_id(&user)
             || !valid_id(&epoch)
             || result["protocol_version"] != 2
-            || text(&result, "device_id")? != device_id
+            || text(result, "device_id")? != device_id
         {
             return Err(AppError::new(
                 "PROTOCOL_UNSUPPORTED",
@@ -182,6 +295,17 @@ impl Engine {
             ));
         }
         let mut registry = lock(&self.registry)?;
+        if self.cli_mode
+            && (known.is_some_and(|p| p.user_id.as_ref() != Some(&user))
+                || registry.profiles.iter().any(|p| {
+                    p.kind == "account"
+                        && p.server_url.as_ref() == Some(&server)
+                        && p.user_id.as_ref() == Some(&user)
+                        && known.is_none_or(|k| k.id != p.id)
+                }))
+        {
+            return Err(dataset::cli_bindings::invalid_state());
+        }
         let mut profile = registry
             .profiles
             .iter()
@@ -222,14 +346,13 @@ impl Engine {
         if bootstrap::pending(&db)? {
             bootstrap::unstage(&mut db)?;
         }
-        let switched = updated.selected != profile.id;
+        // A fresh login also replaces grants held by the same selected account.
         updated.selected.clone_from(&profile.id);
         updated.logged_out.remove(&profile.id);
         let persisted = self.save_session_binding(&mut updated, &profile, &token)?;
         *registry = updated;
-        if switched {
-            self.selection_revision.fetch_add(1, Ordering::SeqCst);
-        }
+        self.selection_revision.fetch_add(1, Ordering::SeqCst);
+        self.attachment_revision.fetch_add(1, Ordering::Release);
         if let Some(old_key) =
             old_key.filter(|old| Some(old) != self.dataset.credential_key(&profile).as_ref())
         {
@@ -260,6 +383,26 @@ impl Engine {
         profile: &Profile,
         token: &str,
     ) -> Result<bool> {
+        if self.cli_mode {
+            let backend = lock(&self.cli_backend)?
+                .clone()
+                .ok_or_else(dataset::cli_bindings::invalid_state)?;
+            let key = self
+                .dataset
+                .credential_key(profile)
+                .ok_or_else(dataset::cli_bindings::invalid_state)?;
+            // Once a new secret can occupy this key a prior cleanup job must not touch it,
+            // even if the process fails before the final device registration.
+            self.dataset.cli_retirement(profile, true)?;
+            if !self.credentials.save(key.clone(), token.to_owned())
+                || self.credentials.load(key).as_deref() != Some(token)
+            {
+                return Err(auth_unconfirmed());
+            }
+            registry.persistent_bindings.insert(profile.id.clone());
+            self.persist_cli(registry, false, Some((profile, &backend, id())))?;
+            return Ok(true);
+        }
         // First remove durable permission to reload an older token. If the
         // app dies during the platform write, the next launch requires login.
         registry.persistent_bindings.remove(&profile.id);
@@ -292,9 +435,18 @@ impl Engine {
         if lock(&self.tokens)?.get(&profile.id).map(String::as_str) != expected {
             return Ok(false);
         }
+        if registry.selected == profile.id {
+            // Invalidate held preview/save grants while preserving offline access via a fresh frame.
+            self.selection_revision.fetch_add(1, Ordering::SeqCst);
+            self.attachment_revision.fetch_add(1, Ordering::Release);
+        }
         registry.logged_out.insert(profile.id.clone());
         registry.persistent_bindings.remove(&profile.id);
-        let saved = self.persist_device(&registry);
+        let saved = if self.cli_mode {
+            self.persist_cli(&registry, true, None)
+        } else {
+            self.persist_device(&registry)
+        };
         lock(&self.tokens)?.remove(&profile.id);
         self.clear_sharing(&profile.id)?;
         lock(&self.persistent)?.remove(&profile.id);
@@ -315,7 +467,82 @@ impl Engine {
         saved?;
         Ok(true)
     }
+    fn cli_logout(&self, profile: &Profile) -> Result<Value> {
+        self.dataset.verify_session(profile)?;
+        let token = self.token(profile).ok();
+        let mut registry = lock(&self.registry)?;
+        if profile.kind != "account"
+            || profile.device_id.is_none()
+            || registry
+                .profiles
+                .iter()
+                .all(|p| p.id != profile.id || p.device_id != profile.device_id)
+            || !registry.persistent_bindings.contains(&profile.id)
+            || registry.logged_out.contains(&profile.id)
+            || lock(&self.tokens)?.get(&profile.id) != token.as_ref()
+        {
+            return Err(AppError::new("AUTH_REQUIRED", "请重新登录"));
+        }
+        let mut protected = registry.clone();
+        protected.logged_out.insert(profile.id.clone());
+        protected.persistent_bindings.remove(&profile.id);
+        let default = self.cli_default.as_ref().unwrap_or(&registry.selected);
+        let switch = default == &profile.id;
+        protected.selected.clone_from(if switch {
+            &self.dataset.local_id
+        } else {
+            default
+        });
+        if self.dataset.cli_save_logout(&protected, profile).is_err() {
+            let mut stages = vec!["protect"];
+            if switch {
+                stages.push("default_switch");
+            }
+            return Ok(
+                json!({"ok":false,"remote_revoked":false,"local_cleared":false,"failure_stages":stages}),
+            );
+        }
+        *registry = protected;
+        lock(&self.tokens)?.remove(&profile.id);
+        lock(&self.persistent)?.remove(&profile.id);
+        self.clear_sharing(&profile.id)?;
+        if let Ok(mut db) = self.open_db(profile)
+            && bootstrap::pending(&db).unwrap_or(false)
+        {
+            let _ = bootstrap::unstage(&mut db);
+        }
+        if switch {
+            self.selection_revision.fetch_add(1, Ordering::SeqCst);
+        }
+        self.event.fetch_add(1, Ordering::SeqCst);
+        // The v1 change is already durable. Avoid the ordinary 401 handler:
+        // it is for passive invalidation and must not repeat our local transition.
+        let remote = token.as_deref().is_some_and(|token| {
+            self.authenticated_request(profile, token, "POST", "/v1/auth/logout")
+                .ok()
+                .and_then(|req| req.json(&json!({})).send().ok())
+                .is_some_and(|r| r.status() == reqwest::StatusCode::NO_CONTENT)
+        });
+        let mut stages = Vec::new();
+        if !remote {
+            stages.push("remote_unconfirmed");
+        }
+        let cleared = if let (Some(key), Some(_)) = (self.dataset.credential_key(profile), token) {
+            self.credentials.remove(key);
+            true
+        } else {
+            stages.push("credential_cleanup");
+            false
+        };
+        Ok(
+            json!({"ok":remote && cleared,"remote_revoked":remote,"local_cleared":cleared,"failure_stages":stages}),
+        )
+    }
+
     pub(crate) fn logout(&self, profile: &Profile) -> Result<Value> {
+        if self.cli_mode {
+            return self.cli_logout(profile);
+        }
         let token = self.token(profile).ok();
         let remote_revoked = token.as_deref().is_some_and(|token| {
             self.api_with_token(profile, token, "POST", "/v1/auth/logout", Some(&json!({})))
@@ -536,6 +763,8 @@ impl Engine {
                 "auth_required"
             } else if error.code == "RECOVERY_REQUIRED" {
                 "recovery_required"
+            } else if self.cli_mode {
+                cli_sync::classification(&error.code)
             } else if error.retryable {
                 "offline"
             } else {
@@ -642,6 +871,13 @@ impl Engine {
                     "服务器确认的操作标识不一致",
                 ));
             }
+            if self.cli_mode
+                && (!results[0]["status"].is_string()
+                    || (results[0]["status"] == "error"
+                        && !cli_sync::valid_item(&results[0]["error"])))
+            {
+                return Err(AppError::new("INVALID_REQUEST", "同步项错误无效"));
+            }
             if results[0]["status"] == "conflict" {
                 self.pull(profile, &epoch)?;
             }
@@ -729,6 +965,13 @@ impl Engine {
         }) {
             info.state = "error".into();
             info.error = Some(error);
+        } else if self.cli_mode
+            && lock(&self.cli_receipts)?
+                .iter()
+                .any(|r| r["sync"] == "conflict")
+        {
+            info.state = "error".into();
+            info.error = Some(AppError::new("SYNC_CONFLICT", "已生成冲突副本"));
         } else if info.pending > 0 {
             info.state = "pending".into();
         } else {
@@ -928,7 +1171,7 @@ pub(crate) fn retry_delay(value: &str) -> Option<Duration> {
     )
 }
 
-fn public_message(code: &str) -> &'static str {
+pub(crate) fn public_message(code: &str) -> &'static str {
     match code {
         "AUTH_INVALID_CREDENTIALS" => "用户名或密码不正确",
         "AUTH_REQUIRED" => "登录已过期或设备已被吊销，请重新登录",

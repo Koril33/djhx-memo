@@ -1,0 +1,291 @@
+// Windows 缩放白边的隔离实验。运行方式和颜色编号见 ../windows-resize-background.md。
+// 只在无遮挡的测试桌面运行。采样读取屏幕像素，不保存图像，也不连接笔记客户端。
+use std::time::{Duration, Instant};
+use tao::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
+    window::{Theme, WindowBuilder},
+};
+use wry::{WebContext, WebViewBuilder};
+
+const PAPER: (u8, u8, u8, u8) = (0xf7, 0xf6, 0xf2, 255);
+const GREEN: (u8, u8, u8, u8) = (0x24, 0x2a, 0x26, 255);
+const NATIVE: (u8, u8, u8, u8) = (176, 77, 30, 255);
+const BROWSER: (u8, u8, u8, u8) = (41, 115, 180, 255);
+
+// 在独立的 HTML 页面上模拟较慢的绘制。此数值与真实客户端的耗时无关。
+const LOAD: &str = "addEventListener('resize', () => {
+    const limit = performance.now() + 37;
+    while (performance.now() < limit) {}
+})";
+
+fn main() {
+    let event_loop = EventLoop::new();
+    let mut ctx = WebContext::new(Some(
+        std::env::current_exe().unwrap().with_file_name("wv-probe"),
+    ));
+    let win = WindowBuilder::new()
+        .with_title("Memo · resize test")
+        .with_inner_size(PhysicalSize::new(326u32, 182u32))
+        .with_position(PhysicalPosition::new(18i32, 70i32))
+        .with_theme(Some(Theme::Dark))
+        .with_background_color(NATIVE)
+        .with_visible(false)
+        .with_skip_taskbar(true)
+        .with_focused(false)
+        .with_focusable(false)
+        .build(&event_loop)
+        .unwrap();
+    println!("WebView2 {}", wry::webview_version().unwrap());
+    let wv = WebViewBuilder::new_with_web_context(&mut ctx)
+        .with_background_color(BROWSER)
+        .with_focused(false)
+        .with_html(
+            r#"<!doctype html><style>
+            html{background:#1d211f;color-scheme:dark}
+            body{margin:0;background:#242a26;height:100vh}
+            b{position:fixed;top:0;bottom:0;width:62px;background:#1d211f}
+            i{position:fixed;bottom:32px;left:62px;right:80%;height:1px;background:#373e38}
+        </style><b></b><i></i>"#,
+        )
+        .build(&win)
+        .unwrap();
+    let h = win.hwnd();
+
+    // SW_SHOWNOACTIVATE 不抢占焦点。
+    unsafe {
+        ShowWindow(h, 4);
+    }
+
+    let start = Instant::now();
+    let mut due = start + Duration::from_millis(400);
+    let mut step = 0;
+    let mut round: usize = 0;
+    // 前五轮仅替换宿主底色，最后一轮同时对齐宿主和 WebView 的底色。
+    let configs = [
+        (NATIVE, BROWSER),
+        (PAPER, BROWSER),
+        (NATIVE, BROWSER),
+        (PAPER, BROWSER),
+        (NATIVE, BROWSER),
+        (GREEN, GREEN),
+    ];
+    // 原子快照编码轮次、目标尺寸步数和阶段。0 暂停，1 退出。
+    // 低字节 1 / 2 / 3 分别表示扩张、停稳、收缩。收缩只用于回到起始尺寸。
+    let vis = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let sensor = vis.clone();
+    let loc = win.inner_position().unwrap();
+    let busy = std::env::args().any(|s| s == "busy");
+
+    // 采样线程不阻塞窗口消息处理。同一轮内屏幕合成可能落后于目标尺寸。
+    let mut job = Some(std::thread::spawn(move || {
+        let mut counts = [[[0; 7]; 2]; 6];
+        let mut still = [[[0; 7]; 2]; 6];
+        let mut shown = [0; 6];
+        loop {
+            let v = sensor.load(std::sync::atomic::Ordering::Relaxed);
+            if v == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            if v == 1 {
+                break;
+            }
+            let k = (v >> 24) as usize;
+            let d = ((v >> 12) & 0xff) as i32;
+            let mode = v & 0xff;
+            let (a, b) = unsafe { measure(loc.x, loc.y, 326 + d * 19, 182 + d * 14) };
+            let v2 = sensor.load(std::sync::atomic::Ordering::Relaxed);
+            if v2 >> 24 != k as u64 || v2 < 2 {
+                continue;
+            }
+            if mode == 2 {
+                still[k][0][a.0] += 1;
+                still[k][1][b.0] += 1;
+            }
+            if mode == 1 {
+                counts[k][0][a.0] += 1;
+                counts[k][1][b.0] += 1;
+                if shown[k] < 4 && ((1..=4).contains(&a.0) || (1..=4).contains(&b.0)) {
+                    println!("sample {k} near {d}: x {:?}, y {:?}", a, b);
+                    shown[k] += 1;
+                }
+            }
+        }
+        for k in 0..6 {
+            println!(
+                "{k} {:?} moving (right,bottom) {:?}, settled {:?}",
+                configs[k], counts[k], still[k]
+            );
+        }
+    }));
+    event_loop.run(move |event, _, cf| {
+        let _keep = &ctx;
+        *cf = ControlFlow::Poll;
+        let close = matches!(
+            event,
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            }
+        );
+        if close || start.elapsed().as_secs() > 24 || round >= configs.len() {
+            vis.store(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(j) = job.take() {
+                j.join().unwrap();
+                if round < configs.len() {
+                    eprintln!("Incomplete probe: {round} of {} rounds", configs.len());
+                }
+            }
+            *cf = ControlFlow::Exit;
+            return;
+        }
+        if !matches!(event, Event::MainEventsCleared) {
+            return;
+        }
+        if Instant::now() < due {
+            std::thread::sleep(Duration::from_millis(1));
+            return;
+        }
+        let mut delay = if step % 24 < 12 {
+            5 + (round % 3) as u64 * 3
+        } else {
+            1
+        };
+        if step == 0 {
+            let (host, bg) = configs[round];
+            if busy && round == 0 {
+                wv.evaluate_script(LOAD).unwrap();
+            }
+            win.set_background_color(Some(host));
+            if round == 5 {
+                wv.set_background_color(bg).unwrap();
+            }
+            vis.store(0, std::sync::atomic::Ordering::Relaxed);
+            delay = 120;
+        } else if step == 121 {
+            vis.store(0, std::sync::atomic::Ordering::Relaxed);
+            delay = 115;
+        } else if step == 122 {
+            vis.store(
+                (round as u64) << 24 | 2,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            delay = 142;
+        } else if step == 123 {
+            vis.store(0, std::sync::atomic::Ordering::Relaxed);
+            round += 1;
+            step = -1;
+            delay = 5;
+        } else {
+            let idx = ((step - 1) % 24) as u32;
+            let d = if idx < 12 { idx + 1 } else { 23 - idx };
+            win.set_inner_size(PhysicalSize::new(326u32 + d * 19, 182u32 + d * 14));
+            let phase = if idx < 12 { 1 } else { 3 };
+            let sample = (round as u64) << 24 | (d as u64) << 12 | phase;
+            vis.store(sample, std::sync::atomic::Ordering::Relaxed);
+        }
+        step += 1;
+        due = Instant::now() + Duration::from_millis(delay);
+    });
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetDC(h: isize) -> isize;
+    fn ReleaseDC(h: isize, d: isize) -> i32;
+    fn ShowWindow(h: isize, mode: u32) -> i32;
+}
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(d: isize) -> isize;
+    fn CreateCompatibleBitmap(d: isize, w: i32, h: i32) -> isize;
+    fn SelectObject(dc: isize, b: isize) -> isize;
+    fn DeleteObject(b: isize) -> i32;
+    fn DeleteDC(dc: isize) -> i32;
+    fn BitBlt(
+        dc: isize,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        dc2: isize,
+        x2: i32,
+        y2: i32,
+        r: u32,
+    ) -> i32;
+    fn GetPixel(dc: isize, x: i32, y: i32) -> u32;
+}
+
+fn bucket(color: u32) -> usize {
+    for (i, (r, g, b, _)) in [
+        GREEN,
+        PAPER,
+        NATIVE,
+        BROWSER,
+        (255, 255, 255, 255),
+        (29, 33, 31, 255),
+    ]
+    .iter()
+    .enumerate()
+    {
+        if color == (*r as u32 | (*g as u32) << 8 | (*b as u32) << 16) {
+            return i;
+        }
+    }
+    6
+}
+
+// 从编辑区向外扫。深色画布外还可能露出另一条宿主色，优先记最外侧标记色。
+fn edge(line: impl Iterator<Item = usize>) -> (usize, i32) {
+    let mut was_dark = 0;
+    let mut found = 6;
+    let mut n = 0;
+    for c in line {
+        if n > 0 && c != found {
+            if found == 5 && (1..=4).contains(&c) {
+                n = 0;
+                found = 6;
+            } else {
+                break;
+            }
+        }
+        if c == 0 {
+            was_dark += 1;
+            continue;
+        }
+        if was_dark >= 4 && (1..=5).contains(&c) {
+            n += 1;
+            found = c;
+        } else if c == 6 || c == 5 {
+            break;
+        }
+    }
+    if n >= 3 {
+        (found, n)
+    } else if was_dark > 5 {
+        (0, 0)
+    } else {
+        (6, 0)
+    }
+}
+
+// 调用者传入初始客户区原点和目标物理尺寸。测试期间不要移动或遮挡窗口。
+// GDI 使用 COLORREF（低字节为红色），位图只存在于这一轮内存采样中。
+unsafe fn measure(x: i32, y: i32, w: i32, h: i32) -> ((usize, i32), (usize, i32)) {
+    let d = GetDC(0);
+    let m = CreateCompatibleDC(d);
+    let bm = CreateCompatibleBitmap(d, w - 170, h - 76);
+    let old = SelectObject(m, bm);
+    let copied = BitBlt(m, 0, 0, w - 170, h - 76, d, x + 170, y + 76, 0x00cc0020);
+    let row = edge((0..w - 170).map(|i| bucket(GetPixel(m, i, 0))));
+    let col = edge((0..h - 76).map(|i| bucket(GetPixel(m, 0, i))));
+    SelectObject(m, old);
+    DeleteObject(bm);
+    DeleteDC(m);
+    ReleaseDC(0, d);
+    assert_ne!(copied, 0, "screen sampling failed");
+    (row, col)
+}

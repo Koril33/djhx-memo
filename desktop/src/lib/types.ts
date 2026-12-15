@@ -62,6 +62,7 @@ export interface AppState {
   attachments?: {
     insert: boolean;
     revision: string;
+    selection_revision?: string;
     uploads?: number;
     downloads?: number;
     stalled?: number;

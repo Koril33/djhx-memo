@@ -1,6 +1,15 @@
 @import './notebook-theme.css';
 @import './settings.css';
 
+/* Before Svelte mounts, follow the scheme seeded by the native window.
+   The explicit data-theme always takes over once presentation is known. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --canvas: #1d211f;
+    --surface: #242a26;
+  }
+}
+
 :root {
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;

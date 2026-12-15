@@ -361,13 +361,24 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
 
     suspend fun flush(): Boolean = editor.flush()
 
+    private fun acceptState(next: JSONObject) {
+        state = next
+        // Revoke before recomposition or a pending clipboard callback can run,
+        // including a 401 which can change the session without switching profiles.
+        ImageClip.bind(
+            next.optJSONObject("profile")?.optString("id"),
+            shareBinding(),
+            next.optJSONObject("attachments")?.optString("selection_revision")
+        )
+    }
+
     private suspend fun refresh() {
         val request = ++stateRequest
         val next = gateway.obj("state")
         if (request != stateRequest) return
         val previousProfileId = currentProfileId()
         val nextProfileId = next.optJSONObject("profile")?.optString("id")
-        state = next
+        acceptState(next)
         if (previousProfileId != nextProfileId) {
             cancelSelection()
             dismissTrashUndo()
@@ -428,7 +439,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         if (profileId.isNotEmpty() && profileId != currentProfileId()) {
             if (!confirmed && !confirmLeaveImages { openSearchResult(hit, term, true) }) return
             gateway.call("switch", "profile_id" to profileId)
-            state = gateway.obj("state")
+            acceptState(gateway.obj("state"))
         }
         editor.openNote(hit.getString("note_id"), profileId.ifEmpty(::currentProfileId), term)
         loadNotes()

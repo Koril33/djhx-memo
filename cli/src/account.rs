@@ -5,7 +5,7 @@ use crate::{
 };
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
-use std::io;
+
 use uuid::Uuid;
 
 #[derive(Args)]
@@ -17,7 +17,7 @@ pub struct Login {
     device_name: String,
     /// 从 stdin 逐行读取密码、注册邀请码
     #[arg(long)]
-    secrets_stdin: bool,
+    pub secrets_stdin: bool,
 }
 #[derive(Subcommand)]
 pub enum Device {
@@ -26,10 +26,14 @@ pub enum Device {
     Forget { id: Uuid },
 }
 
-pub fn authenticate(s: &Session, args: &Login, register: bool) -> Result<Value> {
-    s.access
-        .preflight(s.app.cli_login_binding(&args.server, &args.username))?;
-    let mut input = io::stdin().lock();
+pub fn authenticate(
+    s: &Session,
+    args: &Login,
+    register: bool,
+    keep_stdin_bom: bool,
+) -> Result<Value> {
+    s.prepare_login(&args.server, &args.username, args.secrets_stdin)?;
+    let mut input = crate::credentials::stdin_secrets(keep_stdin_bom);
     let mut read = |label| {
         if args.secrets_stdin {
             secret_line(&mut input)
@@ -43,16 +47,40 @@ pub fn authenticate(s: &Session, args: &Login, register: bool) -> Result<Value> 
     if register {
         request["invite_code"] = json!(read("注册邀请码")?)
     }
-    let result = s.call(request)?;
+    let result = s.call(request).inspect_err(|code| {
+        if code == "CLI_AUTH_UNCONFIRMED" {
+            eprintln!("可能已注册或轮换凭据。请确认账号状态后重新登录，不要再次提交邀请码。");
+        }
+    })?;
     if result["credential_persistent"] != true {
         return Err(s
             .access
             .error()
             .unwrap_or_else(|| "CREDENTIAL_NOT_SAVED".into()));
     }
+    if let Some(id) = result["profile"]["id"].as_str() {
+        s.clear_login_observation(id);
+    }
     Ok(result)
 }
 pub fn sync(s: &Session) -> Value {
+    // A rejected early retry must not unlock the credential backend or extend the deadline.
+    if s.info["sync"]["retry_after_seconds"]
+        .as_u64()
+        .is_some_and(|n| n > 0)
+    {
+        let mut result = s.info["sync"].clone();
+        result["ok"] = json!(false);
+        return result;
+    }
+    if let Err(code) = s.ensure_remote() {
+        let state = if code == "AUTH_REQUIRED" {
+            "auth_required"
+        } else {
+            "credential_error"
+        };
+        return json!({"state":state,"error":{"code":code},"ok":false});
+    }
     if let Some(code) = s.access.error() {
         return json!({"state":"credential_error","error":{"code":code},"ok":false});
     }
@@ -64,6 +92,7 @@ pub fn sync(s: &Session) -> Value {
                 .is_some_and(|rows| rows.iter().any(|r| r["sync"] == "conflict"));
             info["ok"] = json!(
                 info["error"].is_null()
+                    && info["summary_error"].is_null()
                     && info["bootstrap"].is_null()
                     && info["state"] == "synced"
                     && !conflicts
@@ -87,44 +116,66 @@ pub fn receipt(
         "write_receipt"
     };
     let target=s.call(json!({"action":action,"id":id,"generation":g,"purge":purge,"op_id":op_id.map(ToString::to_string)}));
+    let mut outcome = round.clone();
     let exact = match target {
         Ok(value) => value,
+        Err(code) if action == "confirm_observed_purge" => {
+            outcome["state"] = json!(match code.as_str() {
+                "RATE_LIMITED" => "rate_limited",
+                "SERVER_BUSY" => "server_busy",
+                "NETWORK_UNAVAILABLE" => "offline",
+                _ => "error",
+            });
+            outcome["error"] = json!({"code":code});
+            s.call(json!({"action":"write_receipt","id":id,"generation":g,"purge":true,"op_id":op_id.map(ToString::to_string)}))
+                .unwrap_or_else(|code|json!({"sync":"unknown","local":"unknown","error":{"code":code}}))
+        }
         Err(code) => json!({"sync":"unknown","local":"unknown","error":{"code":code}}),
     };
     if let Some(obj) = exact.as_object() {
         for (k, v) in obj {
-            data[k] = v.clone()
+            data[k] = v.clone();
         }
     }
-    if !round["error"].is_null() || !round["bootstrap"].is_null() {
-        if data["sync"] != "conflict" {
-            data["target_sync"] = data["sync"].take();
-            data["sync"] = if round["bootstrap"].is_null() {
-                round["state"].clone()
-            } else {
-                json!("initializing")
-            };
-        }
-        data["error"] = round["error"].clone();
-        data["ok"] = json!(false);
-    } else {
-        data["ok"] = json!(data["sync"] == "synced");
+    if let Some(confirmation) = data.as_object_mut().and_then(|v| v.remove("confirmation")) {
+        outcome = confirmation;
     }
-    if data["ok"] == false
-        && matches!(
-            data["sync"].as_str(),
-            Some(
-                "offline"
-                    | "pending"
-                    | "initializing"
-                    | "credential_error"
-                    | "auth_required"
-                    | "observed_purged"
+    combine(data, &outcome)
+}
+
+fn combine(mut data: Value, round: &Value) -> Value {
+    let pending = data["sync"] == "pending";
+    data["target_sync"] = data["sync"].clone();
+    data["round_state"] = round["state"].clone();
+    data["round_error"] = round["error"].clone();
+    data["retry_after_seconds"] = round["retry_after_seconds"].clone();
+    if !round["summary_error"].is_null() {
+        data["summary_error"] = round["summary_error"].clone();
+    }
+    if pending {
+        if !round["error"].is_null() {
+            data["sync"] = round["state"].clone();
+            data["error"] = round["error"].clone();
+        } else if !round["bootstrap"].is_null() {
+            data["sync"] = json!("initializing");
+        }
+        if round["error"].is_null()
+            || round["error"]["retryable"] == true
+            || matches!(
+                round["state"].as_str(),
+                Some(
+                    "credential_error"
+                        | "auth_required"
+                        | "rate_limited"
+                        | "server_busy"
+                        | "offline"
+                )
             )
-        )
-    {
-        data["retry"] = json!("sync");
+        {
+            data["retry"] = json!("sync");
+        }
     }
+    data["ok"] = json!(data["sync"] == "synced" && data["summary_error"].is_null());
     data
 }
 pub fn finish(s: &Session, n: &Value, wait: bool) -> Value {
@@ -141,4 +192,44 @@ pub fn finish(s: &Session, n: &Value, wait: bool) -> Value {
     out["local"] = json!("saved");
     out["space_id"] = json!(s.space);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrelated_failures_cannot_replace_target_facts() {
+        let busy = json!({"state":"server_busy","error":{"code":"SERVER_BUSY","retryable":true},"retry_after_seconds":8});
+        for target in [
+            "synced",
+            "unknown",
+            "superseded",
+            "observed_purged",
+            "conflict",
+            "rejected",
+        ] {
+            let row = combine(
+                json!({"sync":target,"op_id":"op","error":{"code":"target"}}),
+                &busy,
+            );
+            assert_eq!(row["ok"], target == "synced");
+            assert_eq!(row["sync"], target);
+            assert_eq!(row["error"]["code"], "target");
+            assert_eq!(row["round_error"]["code"], "SERVER_BUSY");
+            assert_eq!(row["retry_after_seconds"], 8);
+            assert!(row["retry"].is_null());
+        }
+        let pending = combine(json!({"sync":"pending"}), &busy);
+        assert_eq!(pending["sync"], "server_busy");
+        assert_eq!(pending["target_sync"], "pending");
+        assert_eq!(pending["retry"], "sync");
+        let failed = combine(
+            json!({"sync":"synced"}),
+            &json!({"state":"synced","summary_error":{"code":"CLI_SYNC_STATE_WRITE_FAILED"}}),
+        );
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["sync"], "synced");
+        assert!(failed["round_error"].is_null() && failed["retry"].is_null());
+    }
 }

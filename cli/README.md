@@ -53,7 +53,13 @@ printf '补充意见\n' | mxm append "$id" --sync --json
 
 ## 凭据保存
 
-Windows 使用 Credential Manager。Linux 桌面使用 Secret Service，需要已解锁的系统密钥环以及 libsecret 的 `secret-tool`。Ubuntu/Debian 的工具包名为 `libsecret-tools`。Linux 可用 `--credential-store system` 或 `--credential-store encrypted` 固定后端；同一设备的后续同步使用登录时的后端。
+管道正文和显式秘密输入默认只去掉流首的一个 UTF-8 BOM。旧密码、备份口令或正文确实以 U+FEFF 开头时加 `--keep-stdin-bom`，例如 `mxm backup verify 归档 --passphrase-stdin --keep-stdin-bom`。Windows PowerShell 5.1 向外部程序写入时须先选择 UTF-8 输出编码。已经被宿主替换为问号的字符无法还原。
+
+`mxm search 关键字 --all-spaces` 在本机及仍有本地登录登记的账号中检索，不联网、不解锁。不能同时指定 `--space`。未完成首次同步的账号会在 `initializing_profile_ids` 列出。主动注销或吊销自己的设备后，默认命中该账号时切回本机。其他设备吊销本机后保留离线空间。
+
+`mxm status --json` 中 `credential_state=saved` 表示已保存登记。`sync.last_attempt` 是同一登录会话最近一轮结果。`rate_limited`、`server_busy` 按 `retry_after_seconds` 等待，断网为 `offline`。写入等待时先看目标 `sync`，再看 `round_state`。`local=saved` 时保留原标识，按 `retry=sync` 重查。仅有 `summary_error` 时先检查本地存储，避免重复提交。详见[行为契约](../spec/cli-stability.md)。
+
+Windows 使用 Credential Manager。Linux 桌面使用 Secret Service，需要已解锁的系统密钥环以及 libsecret 的 `secret-tool`。Ubuntu/Debian 的工具包名为 `libsecret-tools`。首次登录或注册可用 `--credential-store system` 或 `--credential-store encrypted`。桌面密钥环不可用时，交互环境可以确认改用加密文件。自动化须显式选择该后端并提供独立解锁来源。已有登录跟随设备绑定。旧版归属有歧义时，用明确的后端选择核验已有凭据。
 
 无桌面 Linux 默认在 CLI 私有状态目录内保存加密凭据。交互终端隐藏输入解锁口令；自动化用独立 FD（≥3）或 systemd 凭据，正文管道可以照常使用。以下 Bash 例子让用户输入解锁口令，进程参数中只出现 FD 编号。
 
@@ -163,7 +169,22 @@ python scripts/package-mxm.py --bin-dir cli/target/release --output-dir dist
 | Bash | `source <(mxm completions bash)` |
 | Zsh | 将 `mxm completions zsh` 的输出保存为 fpath 中的 `_mxm`，然后运行 `autoload -Uz compinit && compinit` |
 | Fish | `mxm completions fish \| source` |
-| PowerShell | `mxm completions powershell \| Out-String \| Invoke-Expression` |
+| Windows PowerShell 5.1、PowerShell 7 | 在当前会话执行下方代码，或将其加入 `$PROFILE` |
+
+PowerShell 的补全脚本自带 UTF-8 BOM。用管道加载时，PowerShell 7 可能把 BOM 当作 `using` 前的语句。下面的写法兼容两代宿主，保留中文提示，并恢复原编码。
+
+```powershell
+$mxmEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $mxmCompletion = mxm completions powershell | Out-String
+    if ($LASTEXITCODE -eq 0) {
+        Invoke-Expression ($mxmCompletion.TrimStart([char]0xFEFF))
+    }
+} finally {
+    [Console]::OutputEncoding = $mxmEncoding
+}
+```
 
 `mxm update --check --json` 返回已安装版本、候选版本、平台和渠道。`available` 表示有新版，`up_to_date` 表示已达到目录版本，`unavailable` 表示没有适用目标；查询或验签失败会以非零退出码返回错误。`mxm update` 在成功验签并启动候选程序核对版本后切换，下次调用使用新版。签名失败得到 `UPDATE_SIGNATURE`，目录回放得到 `UPDATE_REPLAY`。中断后可再次运行相同命令。源代码构建的散装程序可查询目录，执行自更新需要从完整独立包启动。账号登录和笔记库初始化均可在更新后进行。
 

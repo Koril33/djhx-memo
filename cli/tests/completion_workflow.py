@@ -2,6 +2,7 @@
 import codecs
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,16 +24,32 @@ foreach ($pair in @(@('mxm update --ch','--check'), @('mxm backup re','restore')
 $json = (TabExpansion2 'mxm --js' 8).CompletionMatches | Where-Object CompletionText -eq '--json'
 if ($json.ToolTip -ne '以 JSON 输出业务结果') {exit 1}
 """
-            for load in (". ./mxm.ps1", "mxm completions powershell | Out-String | Invoke-Expression"):
-                cmd = (
-                    "$ErrorActionPreference='Stop'\n"
-                    "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(1252)\n"
-                    + load + checks
-                )
-                subprocess.run(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
-                    cwd=tmp, env=env, check=True,
-                )
+            # Run the documented snippet verbatim. Older hosts need the BOM on disk,
+            # while PowerShell 7 can preserve it as a token in the native pipeline.
+            readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+            example = readme.split("```powershell\n$mxmEncoding = ", 1)[1]
+            loader = "$mxmEncoding = " + example.split("\n```", 1)[0]
+            hosts = ["powershell"]
+            if shutil.which("pwsh"):
+                hosts.append("pwsh")
+            for host in hosts:
+                for page in (1252, 65001, 936):
+                    cases = [". ./mxm.ps1", loader]
+                    if host == "powershell" and page == 1252:
+                        cases.append("mxm completions powershell | Out-String | Invoke-Expression")
+                    for load in cases:
+                        cmd = (
+                            "$ErrorActionPreference='Stop'\n"
+                            f"[Console]::OutputEncoding=[Text.Encoding]::GetEncoding({page})\n"
+                            + load + "\n"
+                            + f"if ([Console]::OutputEncoding.CodePage -ne {page}) {{exit 2}}\n"
+                            + checks
+                        )
+                        subprocess.run(
+                            [host, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+                            cwd=tmp, env=env, check=True, timeout=30,
+                        )
+                    print("PASS", host, page, "stored script, README pipeline and encoding restoration")
         elif shell == "bash":
             cmd = """source bash.inc
 check() { COMP_WORDS=(mxm "$1" "$2"); COMP_CWORD=2; _mxm mxm "$2" "$1"; [[ " ${COMPREPLY[*]} " == *" $3 "* ]]; }

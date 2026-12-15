@@ -14,7 +14,6 @@ use djhx_memo_core::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{self, IsTerminal},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
@@ -71,6 +70,17 @@ pub enum Backup {
         #[arg(long)]
         allow_incomplete: bool,
     },
+}
+
+impl Backup {
+    pub fn accepts_stdin(&self) -> bool {
+        match self {
+            Self::Create {
+                passphrase_stdin, ..
+            } => *passphrase_stdin,
+            Self::Verify(input) | Self::Restore { input, .. } => input.passphrase_stdin,
+        }
+    }
 }
 
 fn code(err: BackupError) -> String {
@@ -133,16 +143,14 @@ pub fn storage(paths: &StoragePaths, command: &Storage, cli: &Cli) -> Result<Val
         }
     }
 }
-fn passphrase(stdin: bool) -> Result<String> {
+fn passphrase(stdin: bool, keep_bom: bool) -> Result<String> {
     if stdin {
-        credentials::secret_line(&mut io::stdin().lock())
-    } else if io::stdin().is_terminal() {
-        credentials::hidden("备份口令")
+        credentials::secret_line(&mut credentials::stdin_secrets(keep_bom))
     } else {
-        Err("STORAGE_SECRET_REQUIRED".into())
+        credentials::hidden("备份口令")
     }
 }
-fn verified(input: &Input, stage: &str) -> Result<Arc<NativeVerifiedBackup>> {
+fn verified(input: &Input, stage: &str, keep_bom: bool) -> Result<Arc<NativeVerifiedBackup>> {
     let file = path_str(&input.file)?;
     let verify = |secret| {
         verify_native_backup(
@@ -153,10 +161,10 @@ fn verified(input: &Input, stage: &str) -> Result<Arc<NativeVerifiedBackup>> {
         )
     };
     if input.passphrase_stdin {
-        return verify(Some(passphrase(true)?)).map_err(code);
+        return verify(Some(passphrase(true, keep_bom)?)).map_err(code);
     }
     match verify(None) {
-        Err(BackupError::Secret) => verify(Some(passphrase(false)?)).map_err(code),
+        Err(BackupError::Secret) => verify(Some(passphrase(false, keep_bom)?)).map_err(code),
         result => result.map_err(code),
     }
 }
@@ -185,7 +193,9 @@ pub fn execute(paths: &StoragePaths, command: &Backup, cli: &Cli) -> Result<Valu
             let safe = external_backup_directory(paths, APP_ID, parent)
                 .map_err(|_| "STORAGE_PATH_UNSAFE")?;
             let destination = safe.join(output.file_name().ok_or("STORAGE_PATH_UNSAFE")?);
-            let secret = encrypt.then(|| passphrase(*passphrase_stdin)).transpose()?;
+            let secret = encrypt
+                .then(|| passphrase(*passphrase_stdin, cli.keep_stdin_bom))
+                .transpose()?;
             if let Some(secret) = &secret
                 && !passphrase_stdin
                 && credentials::hidden("再次输入备份口令")? != *secret
@@ -211,7 +221,7 @@ pub fn execute(paths: &StoragePaths, command: &Backup, cli: &Cli) -> Result<Valu
                 "missing_count":manifest.missing_count().to_string()}),
             )
         }
-        Backup::Verify(input) => report(verified(input, &stage_str)?.as_ref()),
+        Backup::Verify(input) => report(verified(input, &stage_str, cli.keep_stdin_bom)?.as_ref()),
         Backup::Restore {
             input,
             target,
@@ -220,7 +230,7 @@ pub fn execute(paths: &StoragePaths, command: &Backup, cli: &Cli) -> Result<Valu
             no_activate,
             allow_incomplete,
         } => {
-            let archive = verified(input, &stage_str)?;
+            let archive = verified(input, &stage_str, cli.keep_stdin_bom)?;
             let mut result = report(&archive)?;
             if expect_sha256
                 .as_ref()

@@ -2,13 +2,19 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
-## 0.3.7 发行准备
+## 下一统一发行
+
+2026-12-15 确认 [0.3.8 范围与验收](docs/client-0.3.8-development.md)包含四端看图与同篇翻图、Windows 窗口缩放白边、[mxm 11 项修复](docs/mxm-stability-plan.md)。已完成 [CLI 设计交叉评审](docs/reviews/mxm-0.3.8-design-review.md)，已补齐原调查分支缺失的白边实现。[代码评审与修订](docs/reviews/0.3.8-release.md)和[CLI 验证](docs/verification/mxm-0.3.8.md)跟踪候选结果。
+
+## 历史发行范围
+
+### 0.3.7
+
+实际交付见[发行记录](docs/releases/0.3.7-validation.md)。以下为当时计划。
 
 候选范围包含站长初始化、日常配置、账号及服务管理、通知和运维回执，见[产品计划](docs/instance-admin-plan.md)、[行为规范](spec/instance-admin.md)与[自托管指南](docs/instance-admin-guide.md)。同时整合[四端笔记内替换](spec/client/search.md)与 [Web 交互修正](spec/web-client.md)。同步纳入[官网 CLI 下载](spec/website-home.md)和[生产跨版本迁移授权](docs/production-release.md)。实际结果以发行记录为准。
 
 计划纳入[原生 Linux 编辑器选区修复](spec/client/editor.md#linux-光标绘制)。发行验收需用候选安装包核对源码与分屏的跨行选择、换行标记和切换笔记后的光标，见[桌面选区回归](docs/verification/linux-editor-selection.md)。
-
-## 历史发行范围
 
 ### 0.3.6
 

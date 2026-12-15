@@ -65,7 +65,6 @@ import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.ThematicBreak
-import uniffi.djhx_memo_core.LocalPreviewNode
 import org.commonmark.node.Text as TextNode
 
 @Composable
@@ -74,26 +73,30 @@ internal fun MarkdownPreview(
     editable: Boolean,
     codeHighlights: CodeHighlights? = null,
     modifier: Modifier = Modifier,
-    images: List<LocalPreviewNode> = emptyList(),
+    images: PreviewPages? = null,
     imageGateway: CoreGateway? = null,
     onTask: (Int) -> Unit,
     onLink: (String) -> Unit
 ) {
-    val withPositions = images.isNotEmpty()
+    val withPositions = !images?.nodes.isNullOrEmpty()
     val tree = remember(source, withPositions) { MarkdownSafety.parse(source, withPositions) }
     val lines = remember(source) { source.lines() }
     val style = rememberMarkdownStyle(isLargeNote(source))
     val scroll = rememberScrollState()
     val viewport = remember(scroll) { AttachmentViewport(scroll) }
     val attachments = remember(source, images, viewport, imageGateway) {
-        if (!withPositions || imageGateway == null) return@remember null
+        if (!withPositions || images == null || imageGateway == null) return@remember null
         AttachmentRendering(source, images, viewport, imageGateway::decodeImage)
     }
-    val opened = attachments?.opened
-    if (imageGateway != null && opened != null) {
+    val opened = images?.opened
+    if (imageGateway != null && images != null && opened != null) {
         opened.`object`?.let { grant ->
             key(grant) {
-                ImageViewer(grant, opened.alt, imageGateway) { attachments.opened = null }
+                // Every occurrence, including offscreen and repeated references, already
+                // has a source-ordered core node. Never infer authority from the UI tree.
+                ImageViewer(images.nodes, images.nodes.indexOf(opened), imageGateway, images.showActions) {
+                    images.opened = null
+                }
             }
         }
     }
