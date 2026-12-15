@@ -40,8 +40,9 @@
 
 - Windows 和 Linux 使用临时签名目录从 0.3.7 升至 0.3.8。验证错误签名、防回放、架构错配、截断、升级进程被终止、旧进程继续保存，以及笔记、图片、数据集和 PATH 保留。PowerShell、Bash、Fish、Zsh 原生补全均通过。两端安装脚本的损坏包、来源选择、同名冲突与重复安装通过。
 - `backup_account_workflow.py`、`media_account_workflow.py`、`--fill-quota`、`backup_workflow.py` 分别验证只读恢复、旧 epoch 拒绝、加密归档、损坏附件、图片与 ZIP、分享和真实配额。已修复本机图片用量误取密及空输入多留草稿。Windows 首轮并发构建时安装回归超时，同一超时设置复跑通过。
-- Windows 与 Ubuntu 的 CLI、core Clippy 以 `-D warnings` 通过。Windows CLI 单测和进程测试通过。Ubuntu 与 Go 的 15 项联调、回环服务冒烟通过。另跑 Ubuntu 25,000 条合成旧库回填，782 批，批次 P95 为 14.86 ms。未变更服务端 schema 或客户端迁移。
+- Windows 与 Ubuntu 的 CLI、core Clippy 以 `-D warnings` 通过。Windows 和 Ubuntu 均运行 CLI 单测和进程测试，每端 9 项通过。Ubuntu 缺少 rustfmt，格式检查在 Windows 的同版 Rust 上执行。Ubuntu 与 Go 的 15 项联调、回环服务冒烟通过。另跑 Ubuntu 25,000 条合成旧库回填，782 批，批次 P95 为 14.86 ms。未变更服务端 schema 或客户端迁移。
+- 两个平台分别实测桌面与 CLI 共享账号，详见 [Windows 的原生桥](gui-image-native-0.3.8.md#windows-gui-与-mxm-同账号并行)和 [Linux 图形端](gui-image-linux-0.3.8.md#linux-桌面与-cli-并行使用同一账号)。
 
 ## 边界
 
-未把独立控制台等同于 Windows Terminal 全部宿主。真实系统 API 强制恢复失败、所有历史写入中断点、各端 GUI 与 CLI 同账号同时运行的所有组合、正式签名升级均未在此表确认。首次桌面密钥环分支的受控替身测试和独立 GNOME 实测需分开理解。正式发布状态以[发行记录](../releases/)为准。
+Windows 10 上另以 Windows Terminal 1.25.3131.0 新建独占会话，先验证 `WT_SESSION` 存在、控制台内只有探针自身，再执行 `windows_console.py` 的交互与无控制台分支，隐藏输入、取消、溢出、凭据和备份回归通过。未核对所有终端宿主。真实系统 API 强制恢复失败、所有历史写入中断点、各端 GUI 与 CLI 同账号同时运行的所有组合、正式签名升级均未在此表确认。首次桌面密钥环分支的受控替身测试和独立 GNOME 实测需分开理解。正式发布状态以[发行记录](../releases/)为准。

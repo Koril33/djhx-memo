@@ -4,11 +4,11 @@
 
 ## 三个来源与交付条件
 
-| 来源 | 已核实的内容 | 0.3.8 放行前还需要 |
+| 来源 | 范围与依据 | 实施与验证记录 |
 | --- | --- | --- |
-| #97 · `0e30079` | [图片体验设计](research/gui-image-viewer-0.3.8.md)。已确认长图完整显示、双击以局部为中心放大、同篇前后翻图、保持简洁入口 | 实施[四端查看器](../spec/client/image-input.md#笔记图片查看器)，验证真实复制、原字节保存、信息、翻图及权限，不能用原型代替 |
-| #95 · `367264c` | [Windows 白边调查](research/windows-resize-background.md)、复现实验和探针，差异仅在 docs。基线 `1bd273c` 仍以固定浅色建窗，主题更新路径只切换主题。本次已补齐主窗口与 WebView 的[有效主题底色](../spec/product-v1.md#windows-窗口缩放底色) | 检查冷启、跟随系统及快速缩放时的原生合成画面 |
-| #98 · `04142e6` | [mxm 0.3.7 双平台记录](verification/mxm-0.3.7.md)、11 项方案及[设计评审](reviews/mxm-0.3.8-design-review.md) | 实施[CLI 目标规范](../spec/cli-stability.md)，按[开发与验收计划](mxm-stability-plan.md)完成 11 项、29 个入口、跨版本及平台回归，另做独立代码评审 |
+| #97 · `0e30079` | [图片体验设计](research/gui-image-viewer-0.3.8.md)。已确认长图完整显示、双击以局部为中心放大、同篇前后翻图、保持简洁入口 | 已实现[四端查看器](../spec/client/image-input.md#笔记图片查看器)。[Windows 和 Android](verification/gui-image-native-0.3.8.md)、[Linux](verification/gui-image-linux-0.3.8.md) 和 [Web](reviews/0.3.8-release.md#验证边界) 分别记录复制、保存、导航及权限覆盖 |
+| #95 · `367264c` | [Windows 白边调查](research/windows-resize-background.md)、复现实验和探针，差异仅在 docs。基线 `1bd273c` 仍以固定浅色建窗，主题更新路径只切换主题。本次已补齐主窗口与 WebView 的[有效主题底色](../spec/product-v1.md#windows-窗口缩放底色) | 已检查冷启、跟随系统及单屏快速缩放，见[Windows 10 验证](verification/gui-image-native-0.3.8.md#windows-10)。多屏及其他 DPI 尚未验证 |
+| #98 · `04142e6` | [mxm 0.3.7 双平台记录](verification/mxm-0.3.7.md)、11 项方案及[设计评审](reviews/mxm-0.3.8-design-review.md) | 已实现[CLI 规范](../spec/cli-stability.md)，按[计划](mxm-stability-plan.md)验证 [11 项修订与升级演练](verification/mxm-0.3.8.md)、[双平台 29 个入口](verification/mxm-0.3.8-calls.md)，独立代码复核已完成 |
 
 本整合分支保留三个原提交，统一解决工程索引的并行修改。实现和验证分别记录，详见[独立代码评审](reviews/0.3.8-release.md)。优先级只安排工作顺序，三组均需交付。
 
