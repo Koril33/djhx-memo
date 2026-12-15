@@ -347,3 +347,84 @@ test('uses one dismissible menu at a time and persists one undoable replacement'
   await editor.press(isMobile ? 'Meta+z' : 'Control+z');
   await expect(editor).toHaveText('One one stone');
 });
+
+test('fits a tall screenshot, magnifies the clicked region and skips a missing file', async ({
+  page,
+}) => {
+  test.skip(process.env.DJHX_WEB_TEST_EXPECT_SHARING !== '1', 'Enable private attachments');
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'showSaveFilePicker', { value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  await loginUI(page);
+  await page.getByTestId('new-note').click();
+  const original = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 3200;
+    const paint = canvas.getContext('2d')!;
+    paint.fillStyle = '#035';
+    paint.fillRect(0, 0, 256, 1600);
+    paint.fillStyle = '#d52';
+    paint.fillRect(0, 1600, 256, 1600);
+    return canvas.toDataURL().split(',')[1];
+  }), 'base64');
+  // Go through the real upload path. The stored image is scaled and stripped
+  // of canvas metadata. Export must return those exact uploaded bytes.
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByTestId('attach-image').click();
+  const uploading = page.waitForResponse(
+    (r) => r.request().method() === 'PUT' && r.url().includes('/attachments/sha256/'),
+  );
+  await (await chooser).setFiles({ name: 'tall.png', mimeType: 'image/png', buffer: original });
+  const uploaded = await uploading;
+  expect([200, 201]).toContain(uploaded.status());
+  const digest = new URL(uploaded.url()).pathname.split('/').pop()!;
+  expect(digest).toMatch(/^[a-f0-9]{64}$/);
+  await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+  const title = 'tall' + randomBytes(6).toString('hex');
+  const ref = (id: string) => 'djhx:attachment/sha256/' + id + '?h=2048&w=164';
+  const source = [
+    '# ' + title, '![Tall](' + ref(digest) + ')', 'Paragraph\n\n'.repeat(120),
+    '![Missing](' + ref(randomBytes(32).toString('hex')) + ')',
+    '![Again](' + ref(digest) + ')',
+  ].join('\n\n');
+  const saving = nextSave(page, source);
+  await page.getByTestId('editor-source').locator('.cm-content').fill(source);
+  expect((await (await saving).json()).results[0].status).toBe('accepted');
+  await page.getByTestId('preview-mode').click();
+  await page.locator('.attachment-ready img[alt="Tall"]').press('Enter');
+  const viewer = page.getByRole('dialog', { name: /View full image|查看大图/ });
+  const image = viewer.getByRole('img', { name: 'Tall' });
+  await expect(image).toBeVisible();
+  const initial = (await image.boundingBox())!;
+  const stage = (await viewer.locator('.canvas').boundingBox())!;
+  expect(initial.y).toBeGreaterThanOrEqual(stage.y - 1);
+  expect(initial.y + initial.height).toBeLessThanOrEqual(stage.y + stage.height + 1);
+  const x = initial.x + initial.width / 2;
+  const y = initial.y + initial.height * 0.8;
+  await page.mouse.dblclick(x, y);
+  await expect(viewer.locator('.scale')).toHaveText('100%');
+  const detail = (await image.boundingBox())!;
+  expect(detail.height).toBeCloseTo(2048, 0);
+  expect((y - detail.y) / detail.height).toBeCloseTo(0.8, 2);
+  const copy = viewer.getByRole('button', { name: /Copy image|复制图片/ });
+  await copy.click();
+  const fallback = page.waitForEvent('download');
+  await viewer.locator('.feedback').getByRole('button', { name: /Download image|下载图片/ }).click();
+  const stored = await readFile(await (await fallback).path());
+  expect(createHash('sha256').update(stored).digest('hex')).toBe(digest);
+  const next = viewer.getByRole('button', { name: /Next image|下一张/ });
+  await next.click();
+  await expect(viewer.getByRole('button', { name: /Retry|重试/ })).toBeVisible();
+  await expect(viewer.getByRole('img')).toHaveCount(0);
+  await expect(copy).toBeDisabled();
+  await expect(viewer.getByRole('button', { name: /Download image|下载图片/ })).toBeDisabled();
+  await next.click();
+  await expect(viewer.getByRole('img', { name: 'Again' })).toBeVisible();
+  await expect(next).toBeDisabled();
+  await expect(viewer.locator('.scale')).not.toHaveText('100%');
+  const download = page.waitForEvent('download');
+  await viewer.getByRole('button', { name: /Download image|下载图片/ }).click();
+  expect(await readFile(await (await download).path())).toEqual(stored);
+});
