@@ -57,6 +57,8 @@ NoteView 同时带 generation、正文、删除/冲突元数据、本地保存�
 
 ## 搜索目标扩展
 
+**0.3.8 待实施、未验证。** 仅 CLI 会话新增 [`scope.kind=cli_logged_in`](cli-stability.md#05-全空间搜索)。先校验会话类型、根 `profile_id`、禁止出现 `scope.space_ids`（含空数组或 null），再按已登录范围执行召回。缺少或格式无效、越界调用及混用列表返回 `INVALID_REQUEST`，选择或授权快照变化返回 `PROFILE_CHANGED`。沿用下列排序和整批失败语义，显式返回 `initializing_profile_ids`。不改变其他模式。
+
 - `scope.kind` 新增 `local_and_current_account`：从同一 registry 快照取全部 `local` profile，加 selected 恰为 `account` 时的该一个 profile；去重并排除 recovery。selected 为本机/恢复空间时只取 local，不读取上次账号或其他账号。先限定集合，再召回/排序/截断。
 - 新模式要求根 `profile_id` 为非空字符串；缺少或格式不符返回 `INVALID_REQUEST`，与该快照 selected 不同返回 `PROFILE_CHANGED`。校验与枚举使用同一快照，不长时间持 registry 锁。旧模式不增加此必填约束。
 - 新模式不接受 `scope.space_ids` 混用，提供即返回 `INVALID_REQUEST`，不能让显式 IDs 覆盖固定集合。旧模式显式 IDs 行为保持。
