@@ -63,7 +63,9 @@ impl Engine {
                     && db::get_state(&db, "epoch")?.as_deref() == row["epoch"].as_str()
                 {
                     let payload = json!({"epoch":row["epoch"],"base_rev":row["base_rev"],"op_id":row["op_id"],"note_id":id});
-                    let answer = self.api(profile, "POST", "/v1/notes/purge", Some(&payload))?;
+                    let Some(answer) = self.cli_confirm_purge(profile, &payload, &mut row)? else {
+                        return Ok(row);
+                    };
                     let wire: WireNote = serde_json::from_value(answer["note"].clone())?;
                     let shadow = db::shadow(&db, &id)?
                         .ok_or_else(|| AppError::new("RECOVERY_REQUIRED", "缺少永久删除标记"))?;

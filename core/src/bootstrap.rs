@@ -132,7 +132,10 @@ pub(crate) fn status(db: &Connection, sync: &SyncInfo) -> Result<Option<Bootstra
         || sync.state == "error"
     {
         "failed"
-    } else if sync.state == "offline" {
+    } else if matches!(
+        sync.state.as_str(),
+        "offline" | "rate_limited" | "server_busy"
+    ) {
         "retry_wait"
     } else if job
         .as_ref()

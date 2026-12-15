@@ -330,7 +330,7 @@ impl Engine {
     pub(crate) fn attachment_state(&self, profile: &Profile) -> Result<Value> {
         if profile.kind != "account" || profile.read_only {
             return Ok(
-                json!({"insert": profile.kind == "local", "revision": self.attachment_revision.load(Ordering::Acquire).to_string()}),
+                json!({"insert": profile.kind == "local", "selection_revision":self.selection_revision.load(Ordering::Acquire).to_string(), "revision": self.attachment_revision.load(Ordering::Acquire).to_string()}),
             );
         }
         let db = self.open_db(profile)?;
@@ -354,6 +354,7 @@ impl Engine {
         Ok(
             json!({"insert": ready, "uploads": uploads, "downloads": downloads, "stalled":stalled,
                 "local_only":local_only,
+                "selection_revision":self.selection_revision.load(Ordering::Acquire).to_string(),
             "revision":self.attachment_revision.load(Ordering::Acquire).to_string()}),
         )
     }

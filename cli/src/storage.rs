@@ -93,6 +93,9 @@ pub struct Session {
     pub access: Arc<Credentials>,
     pub allow_http: bool,
     pub scoped: bool,
+    pub session_id: Option<String>,
+    observation: PathBuf,
+    pub selection_id: String,
     _lock: File,
 }
 
@@ -154,6 +157,23 @@ impl Session {
         allow_http: bool,
         guard: File,
     ) -> Result<Self> {
+        let state = Path::new(&paths.state);
+        if !state
+            .join("bootstrap/context.json")
+            .try_exists()
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")?
+            && [
+                state.join("device-state.json"),
+                state.join("mxm-bindings.json"),
+                state.join("credentials"),
+                Path::new(&paths.data).join("storage.json"),
+                Path::new(&paths.data).join("profiles.json"),
+            ]
+            .iter()
+            .any(|file| file.try_exists().unwrap_or(true))
+        {
+            return Err("CLI_DEVICE_STATE_INVALID".into());
+        }
         let app = MemoApp::open_cli(
             paths.clone(),
             Box::new(Callback(access.clone())),
@@ -169,6 +189,11 @@ impl Session {
         let info = invoke(&app, json!({"action":"state"}))?;
         let profile = &info["profile"];
         let space = profile["id"].as_str().ok_or("INVALID_PROFILE")?.to_owned();
+        let metadata = app.cli_binding(&space)?;
+        let observation = Path::new(&paths.state).join(format!(
+            "mxm-credential-{}-{}.json",
+            dataset.dataset_id, space
+        ));
         Ok(Self {
             app,
             space,
@@ -178,9 +203,181 @@ impl Session {
             access,
             allow_http,
             scoped: requested.is_some(),
+            session_id: metadata.session_id,
+            observation,
+            selection_id: metadata.selection_id,
             _lock: guard,
         })
     }
+    pub fn validate_remote(&self) -> Result<()> {
+        self.access.validate(&self.app.cli_binding(&self.space)?)
+    }
+
+    // Observations never authorize access. Once a session changes they are
+    // ignored, even if an old backend still has the same physical key.
+    pub fn credential_status(&self) -> (&'static str, Option<&'static str>) {
+        let fallback = if self.session_id.is_some() {
+            ("saved", None)
+        } else {
+            ("none", None)
+        };
+        if !self.account() {
+            return fallback;
+        }
+        let Ok(file) = File::open(&self.observation) else {
+            return fallback;
+        };
+        let Ok(row) = serde_json::from_reader::<_, Value>(std::io::Read::take(file, 4096)) else {
+            return ("unknown", None);
+        };
+        if row["version"] != 1 || row["session"] != json!(self.session_id) {
+            return fallback;
+        }
+        match row["code"].as_str() {
+            Some("CREDENTIAL_MISSING") if self.session_id.is_none() => {
+                ("missing", Some("CREDENTIAL_MISSING"))
+            }
+            Some("CREDENTIAL_LOCKED") => ("locked", Some("CREDENTIAL_LOCKED")),
+            Some("SECRET_SERVICE_UNAVAILABLE") => {
+                ("unavailable", Some("SECRET_SERVICE_UNAVAILABLE"))
+            }
+            Some("KEYRING_READ_FAILED") => ("unavailable", Some("KEYRING_READ_FAILED")),
+            Some("CREDENTIAL_FILE_INVALID") => ("unknown", Some("CREDENTIAL_FILE_INVALID")),
+            _ => fallback,
+        }
+    }
+
+    // Login selects its resulting account, which can differ from the space
+    // that was selected when this command opened the installation.
+    pub fn clear_login_observation(&self, id: &str) {
+        if let Ok(profile) = uuid::Uuid::parse_str(id) {
+            let path = self
+                .observation
+                .with_file_name(format!("mxm-credential-{}-{profile}.json", self.dataset));
+            if let Err(error) = std::fs::remove_file(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("无法清理旧凭据状态，请检查本地目录权限。");
+            }
+        }
+    }
+
+    fn observe(&self, code: Option<&str>) -> Result<()> {
+        let Some(code) = code else {
+            if let Err(error) = std::fs::remove_file(&self.observation)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err("CLI_DEVICE_STATE_INVALID".into());
+            }
+            return Ok(());
+        };
+        if !matches!(
+            code,
+            "CREDENTIAL_MISSING"
+                | "CREDENTIAL_LOCKED"
+                | "SECRET_SERVICE_UNAVAILABLE"
+                | "KEYRING_READ_FAILED"
+                | "CREDENTIAL_FILE_INVALID"
+        ) {
+            return Ok(());
+        }
+        let session = if code == "CREDENTIAL_MISSING" {
+            None
+        } else {
+            self.session_id.as_deref()
+        };
+        let mut temp = tempfile::NamedTempFile::new_in(
+            self.observation
+                .parent()
+                .ok_or("CLI_DEVICE_STATE_INVALID")?,
+        )
+        .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+        serde_json::to_writer(
+            &mut temp,
+            &json!({"version":1,"session":session,"code":code}),
+        )
+        .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+        temp.persist(&self.observation)
+            .map_err(|_| "CLI_DEVICE_STATE_INVALID")?;
+        Ok(())
+    }
+
+    pub fn ensure_remote(&self) -> Result<()> {
+        let result = self.load_remote();
+        if let Err(code) = &result {
+            if code == "CREDENTIAL_MISSING" {
+                self.app
+                    .cli_missing_credential(&self.app.cli_binding(&self.space)?)?;
+            }
+            self.observe(Some(code))?;
+        } else {
+            self.observe(None)?;
+        }
+        result
+    }
+
+    pub fn load_remote(&self) -> Result<()> {
+        let binding = self.app.cli_binding(&self.space)?;
+        if binding.reference.is_none() {
+            return Err("AUTH_REQUIRED".into());
+        }
+        let provider = self.access.prepare(&binding, None)?;
+        self.app
+            .cli_provider(&binding, provider.label())
+            .map_err(|e| self.access.error().unwrap_or_else(|| e.into()))
+    }
+
+    pub fn prepare_login(&self, server: &str, username: &str, piped: bool) -> Result<()> {
+        let mut binding = self.app.cli_login_binding(server, username)?;
+        let provider = match self.access.prepare(&binding, Some(piped)) {
+            Err(e) if e == "CREDENTIAL_MISSING" => {
+                self.app.cli_missing_credential(&binding)?;
+                binding = self.app.cli_login_binding(server, username)?;
+                self.access.prepare(&binding, Some(piped))?
+            }
+            result => result?,
+        };
+        self.app
+            .cli_provider(&binding, provider.label())
+            .map_err(|e| self.access.error().unwrap_or_else(|| e.into()))
+    }
+
+    pub fn device_action(&self, request: Value) -> Result<Value> {
+        let revoke = request["action"] == "revoke_device"
+            && request["id"] == self.info["profile"]["device_id"];
+        if self.session_id.is_none()
+            && (request["action"] == "logout" || revoke)
+            && let Some(retired) = self.app.cli_cleanup(&self.space, false)?
+        {
+            self.access.validate(&retired)?;
+            // A retry can remove only the previously retired local key. It must
+            // not replay logout or attempt to validate this token against the server.
+            let cleared = self.access.cleanup(&retired).is_ok()
+                && self.app.cli_cleanup(&self.space, true).is_ok();
+            let mut stages = vec!["remote_unconfirmed"];
+            if !cleared {
+                stages.push("credential_cleanup");
+            }
+            let mut result = json!({"ok":false,"remote_revoked":false,"local_cleared":cleared,"failure_stages":stages});
+            if revoke {
+                result["revoked"] = json!(false);
+            }
+            return Ok(result);
+        }
+        let mut result = self.call(request)?;
+        if result["local_cleared"] == true
+            && (self.access.error().is_some() || self.app.cli_cleanup(&self.space, true).is_err())
+        {
+            result["ok"] = json!(false);
+            result["local_cleared"] = json!(false);
+            result["failure_stages"]
+                .as_array_mut()
+                .ok_or("INVALID_CORE_RESPONSE")?
+                .push(json!("credential_cleanup"));
+        }
+        Ok(result)
+    }
+
     pub fn call(&self, mut request: Value) -> Result<Value> {
         request["profile_id"] = json!(self.space);
         invoke(&self.app, request)

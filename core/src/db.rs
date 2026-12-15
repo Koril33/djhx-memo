@@ -640,9 +640,20 @@ pub(crate) fn acknowledge_operation(
         }
         let retryable = result["error"]["retryable"].as_bool().unwrap_or(false);
         if !retryable {
+            let error = if record_receipt {
+                let sanitized = json!({"code":result["error"]["code"],"retryable":false});
+                set_state(
+                    &tx,
+                    &crate::cli_operations::receipt_key(&op.note_id, generation),
+                    &json!({"sync":"rejected","error":sanitized}).to_string(),
+                )?;
+                sanitized
+            } else {
+                result["error"].clone()
+            };
             tx.execute(
                 "UPDATE outbox SET blocked=?1 WHERE op_id=?2",
-                params![result["error"].to_string(), op.op_id],
+                params![error.to_string(), op.op_id],
             )?;
             tx.commit()?;
         }

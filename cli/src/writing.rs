@@ -92,7 +92,7 @@ pub fn write_note(
     expected: Option<&str>,
     append: bool,
     force_editor: bool,
-    sync: bool,
+    cli: &crate::Cli,
 ) -> Result<Value> {
     let note = id.map(|id| session.note(id)).transpose()?;
     let generation = note.as_ref().and_then(|n| n["generation"].as_str());
@@ -122,13 +122,13 @@ pub fn write_note(
             json!({"action":"create","request_id":Uuid::new_v4().to_string(),"content":content})
         };
         let saved = app.call(request)?;
-        Ok(crate::account::finish(&app, &saved, sync))
+        Ok(crate::account::finish(&app, &saved, cli.sync))
     };
     input(
         paths,
         if append { "" } else { original },
         force_editor,
-        false,
+        cli.keep_stdin_bom,
         commit,
     )
 }
@@ -139,6 +139,8 @@ pub fn reopener(session: Session, paths: &StoragePaths) -> impl Fn() -> Result<S
     let access = session.access.clone();
     let http = session.allow_http;
     let scoped = session.scoped;
+    let session_id = session.session_id.clone();
+    let selection_id = session.selection_id.clone();
     drop(session);
     move || {
         let choices =
@@ -153,7 +155,11 @@ pub fn reopener(session: Session, paths: &StoragePaths) -> impl Fn() -> Result<S
             access.clone(),
             http,
         )?;
-        if app.dataset != dataset || app.space != space {
+        if app.dataset != dataset
+            || app.space != space
+            || app.session_id != session_id
+            || (!scoped && app.selection_id != selection_id)
+        {
             return Err("PROFILE_CHANGED".into());
         }
         Ok(app)
@@ -163,20 +169,18 @@ pub fn input(
     paths: &StoragePaths,
     initial: &str,
     force_editor: bool,
-    preserve_stdin: bool,
+    keep_stdin_bom: bool,
     commit: impl FnOnce(Vec<u8>) -> Result<Value>,
 ) -> Result<Value> {
     let piped = !force_editor && !io::stdin().is_terminal();
-    if piped && !preserve_stdin {
-        return commit(read_bytes(io::stdin().lock())?);
-    }
+    // Keep the normalized draft on a generation or session change, even for pipes.
     let mut temp = tempfile::Builder::new()
         .prefix("mxm-")
         .suffix(".md")
         .tempfile_in(&paths.state)
         .map_err(|_| "DRAFT_CREATE_FAILED")?;
     let bytes = if piped {
-        read_bytes(io::stdin().lock())?
+        read_bytes(crate::input::pipe(io::stdin().lock(), keep_stdin_bom))?
     } else {
         initial.as_bytes().to_vec()
     };
@@ -196,7 +200,15 @@ pub fn input(
             Ok(value)
         }
         Err(error) => {
-            eprintln!("编辑稿保留于 {}", path.display());
+            let invalid_pipe = piped
+                && (bytes.is_empty()
+                    || matches!(
+                        error.as_str(),
+                        "INVALID_UTF8" | "NOTE_TOO_LARGE" | "EMPTY_CONTENT" | "EMPTY_NOTE"
+                    ));
+            if !invalid_pipe || std::fs::remove_file(&path).is_err() {
+                eprintln!("编辑稿保留于 {}", path.display());
+            }
             Err(error)
         }
     }

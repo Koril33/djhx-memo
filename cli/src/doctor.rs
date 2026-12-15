@@ -133,6 +133,21 @@ pub fn report(cli: &Cli, paths: StoragePaths) -> Result<Value> {
             "readable":category.readable,"writable":category.writable}),
         );
     }
+    let binding = if existing {
+        djhx_memo_core::inspect_cli_binding(&paths, cli.space.as_deref(), crate::allow_debug_http())
+    } else if cli.space.as_deref().is_some_and(|p| p != "local") {
+        Err("SPACE_UNAVAILABLE")
+    } else if [
+        Path::new(&paths.data).join("storage.json"),
+        Path::new(&paths.state).join("device-state.json"),
+    ]
+    .iter()
+    .any(|p| p.try_exists().unwrap_or(true))
+    {
+        Err("CLI_DEVICE_STATE_INVALID")
+    } else {
+        Ok(Default::default())
+    };
     let (r, queues) = inspect_account_queues(paths, APP_ID.into(), crate::allow_debug_http());
     let complete = r.registry_valid && !r.transaction_pending && queues.unavailable == 0;
     let state = if !existing {
@@ -144,9 +159,12 @@ pub fn report(cli: &Cli, paths: StoragePaths) -> Result<Value> {
     } else {
         "account"
     };
-    let credential = credentials::diagnose(cli.credential_store, cli.unlock_fd)
-        .unwrap_or_else(|code| json!({"available":false,"error":code}));
+    let credential = match binding {
+        Ok(binding) => credentials::diagnose(&binding, cli.credential_store, cli.unlock_fd)?,
+        Err(code) => json!({"available":false,"error":code,"reason":"invalid_registration"}),
+    };
     let healthy = credential["available"] != false
+        && credential["error"].is_null()
         && roots
             .iter()
             .all(|c| c["exists"] == false || (c["readable"] == true && c["writable"] == true))

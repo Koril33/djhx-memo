@@ -29,9 +29,43 @@ def exercise(exe, server, work, systemd):
         lose_purge = False
         offline = False
         logins = 0
+        sync_count = 0
+        failure = None
+        invalid_item = False
+        hold_purge = False
+        purge_calls = 0
 
         def forward(self):
             data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path.startswith("/v1/sync/"):
+                Proxy.sync_count += 1
+                if Proxy.failure:
+                    status, code, delays = Proxy.failure
+                    payload = json.dumps({"error": {"code": code, "retryable": True, "message": "private-detail"}}).encode()
+                    self.send_response(status)
+                    for delay in delays:
+                        self.send_header("Retry-After", delay)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+            if self.path.endswith("/purge"):
+                Proxy.purge_calls += 1
+                if Proxy.hold_purge:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "10")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"code":"RATE_LIMITED","retryable":true}}')
+                    return
+            if self.path.endswith("/push") and Proxy.invalid_item:
+                push = json.loads(data)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"epoch": push["epoch"], "results": [{
+                    "op_id": push["ops"][0]["op_id"], "error": {
+                        "code": "UNTRUSTED_DATA_ECHO", "retryable": False, "message": "private-detail"}
+                }]}).encode())
+                return
             if Proxy.offline:
                 self.close_connection = True
                 return
@@ -114,15 +148,53 @@ def exercise(exe, server, work, systemd):
             enrolled = cli("register", "phase2_user", *address, body=password+"\n"+invite+"\n")
             acct = enrolled["profile"]["id"]
             assert enrolled["credential_persistent"]
+            Proxy.failure = (503, "SERVER_BUSY", ["3"])
+            stalled = cli("sync", rc=1)
+            assert stalled["state"] == "server_busy" and stalled["bootstrap"]["phase"] == "retry_wait"
+            before = Proxy.sync_count
+            retry = cli("sync", key="must-not-unlock", rc=1)
+            assert retry["state"] == "server_busy" and 0 < retry["retry_after_seconds"] <= 3
+            assert Proxy.sync_count == before
+            Proxy.failure = None
+            time.sleep(3.05)
             assert cli("sync", managed=systemd)["ok"]
             wrong = cli("sync", key="not-the-unlock-key", rc=1)
             assert wrong["error"]["code"] == "CREDENTIAL_DECRYPT_FAILED"
+            after = cli("status", key="must-not-unlock")
+            assert after["credential_state"] == "saved" and after["credential_persistent"]
+            assert after["sync"]["state"] == after["sync"]["last_attempt"]["state"] == "synced"
+            for failure, expected in [
+                ((500, "INTERNAL_ERROR", ["10"]), "error"),
+                ((503, "ATTACHMENT_INDEX_INCOMPLETE", ["10"]), "error"),
+                ((429, "SERVER_BUSY", ["10"]), "error"),
+                ((429, "private-detail", ["10"]), "error"),
+                ((429, "RATE_LIMITED", ["4", "4"]), "rate_limited"),
+                ((503, "SERVER_BUSY", ["-1"]), "server_busy"),
+            ]:
+                Proxy.failure = failure
+                observed = cli("sync", rc=1)
+                assert observed["state"] == expected and observed["retry_after_seconds"] is None
+                assert "private-detail" not in str(observed)
+                assert cli("status")["sync"]["last_success"] == after["sync"]["last_success"]
+            Proxy.failure = (429, "RATE_LIMITED", ["3"])
+            throttled = cli("new", "--sync", body="\ufeffscope-marker", rc=1)
+            assert throttled["target_sync"] == "pending" and throttled["sync"] == "rate_limited"
+            assert throttled["retry"] == "sync" and throttled["local"] == "saved"
+            before = Proxy.sync_count
+            assert cli("status")["sync"]["pending"] == 1
+            assert cli("sync", rc=1)["state"] == "rate_limited" and Proxy.sync_count == before
+            Proxy.failure = None
+            time.sleep(3.05)
+            assert cli("sync", "--note", throttled["note_id"], "--generation", throttled["generation"])["sync"] == "synced"
+            print("PASS restart, retry deadlines, bootstrap, scoped receipts and error redaction", flush=True)
             cli("login", "phase2_user", *address, root="peer", body=password)
             cli("sync", root="peer")
             print("PASS encrypted FD registration, wrong-key refusal, independent process authentication",
                   "(systemd encrypted credential)" if systemd else "", flush=True)
 
             cli("space", "use", "local")
+            assert not cli("search", "scope-marker")["hits"]
+            assert [h["profile_id"] for h in cli("search", "scope-marker", "--all-spaces", key="must-not-unlock")["hits"]] == [acct]
             vault = work / "cli/site.djhx.memo.cli/state/credentials"
             token_file, = [f for f in vault.glob("*.age") if f.name != "key-check.age"]
             records = token_file.read_bytes()
@@ -144,6 +216,12 @@ def exercise(exe, server, work, systemd):
             assert cli("space", "current")["kind"] == "local"
             cli("space", "use", acct)
 
+            Proxy.invalid_item = True
+            invalid = cli("new", "--sync", body="keep this generation", rc=1)
+            assert invalid["target_sync"] == "pending" and invalid["error"]["code"] == "INVALID_REQUEST"
+            assert "UNTRUSTED_DATA_ECHO" not in str(invalid)
+            Proxy.invalid_item = False
+            assert cli("sync", "--note", invalid["note_id"], "--generation", invalid["generation"])["ok"]
             Proxy.offline = True
             direct = cli("new","--sync",body="offline write",rc=1)
             assert direct["sync"] == "offline" and direct["local"] == "saved"
@@ -170,7 +248,9 @@ def exercise(exe, server, work, systemd):
             print("PASS lost response, process restart, identical operation ID and single server note", flush=True)
 
             cli("edit", note, "--sync", body="peer text", root="peer")
+            prior_success = cli("status")["sync"]["last_success"]
             conflict = cli("edit", note, "--sync", body="cli text", rc=1)
+            assert cli("status")["sync"]["last_success"] == prior_success
             assert conflict["sync"] == "conflict" and conflict["local"] == "saved"
             copy = conflict["conflict_note_id"]
             pair = cli("conflict", "show", copy)
@@ -200,7 +280,17 @@ def exercise(exe, server, work, systemd):
             Proxy.lose_purge = True
             lost_purge = cli("purge", note, "--yes", "--sync",rc=1)["results"][0]["receipt"]
             assert lost_purge["local"]=="saved" and lost_purge["op_id"]
-            purged = cli("sync","--note",note,"--generation",lost_purge["generation"],"--purge","--op-id",lost_purge["op_id"])
+            confirm = ["sync","--note",note,"--generation",lost_purge["generation"],"--purge","--op-id",lost_purge["op_id"]]
+            Proxy.hold_purge = True
+            observed = cli(*confirm, rc=1)
+            assert observed["sync"] == "observed_purged" and observed["op_id"] == lost_purge["op_id"]
+            assert observed["round_state"] == "rate_limited" and observed["retry_after_seconds"] > 0
+            before = Proxy.purge_calls
+            assert cli(*confirm, rc=1)["sync"] == "observed_purged"
+            assert Proxy.purge_calls == before
+            Proxy.hold_purge = False
+            time.sleep(10.05)
+            purged = cli(*confirm)
             assert purged["op_id"] == lost_purge["op_id"]
             assert purged["sync"] == "synced" and purged["op_id"]
             future = cli("sync", "--note", note, "--generation", "99999", "--purge", rc=1)
@@ -214,7 +304,10 @@ def exercise(exe, server, work, systemd):
             cli("devices","revoke",remote_id)
             cli("sync", root="peer",rc=1)
             cli("devices","forget",remote_id)
+            assert not cli("search", "scope-marker", "--all-spaces", root="peer")["hits"]
             assert cli("logout")["local_cleared"]
+            assert not cli("search", "scope-marker", "--all-spaces")["hits"]
+            assert cli("--space", acct, "search", "scope-marker")["hits"]
         finally:
             proc.terminate()
             proc.wait(timeout=10)

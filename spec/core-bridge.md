@@ -164,7 +164,7 @@ Linux 主窗口的更新页每次挂载生成一个临时 UUID，作为 `pageId`
 | confirm_observed_purge | 已经观察到永久标记、已保存原请求指纹且 epoch 一致时，用相同 op_id 和 base_rev 重查服务器。成功须与本机权威墓碑的 UUID、rev、seq 匹配。仅观察到墓碑时报告 observed_purged。 |
 | resolve_conflict | copy_id、target_id、original_generation、copy_generation、content。在单一写事务中核对关联、代次和写入资格，按实际目标返回 id、generation、original_id、copy_id。旧代次返回 LOCAL_GENERATION_CONFLICT。 |
 
-### CLI 下一版目标（待实施与验证）
+### CLI 0.3.8 会话行为
 
 - [全空间搜索](cli-stability.md#05-全空间搜索)采用 [`cli_logged_in`](core-api.md#搜索目标扩展)，仅对 CLI 单次会话开放。core 在同一登记快照中取本机与所有已登录账号，先校验范围再召回。不允许混入外部空间列表。既有 `all_local`、`local_and_current_account` 与原生界面回收站策略保持不变。
 - [主动自吊销](cli-stability.md#06-主动吊销与远程失效)复用退出动作，校验会话并按持久默认空间决定是否切回本机。单次覆盖不得将已退出的默认账号写回。

@@ -53,9 +53,13 @@ printf '补充意见\n' | mxm append "$id" --sync --json
 
 ## 凭据保存
 
-> [0.3.7 双平台实测](../docs/verification/mxm-0.3.7.md)复现了 Windows 交互隐藏输入失败和 Linux 桌面缺少密钥环工具时的登录阻断。全空间搜索、主动吊销后的默认空间及其他已知问题也见该记录。[下一版修订](../spec/cli-stability.md)尚未实施和验证。
+管道正文和显式秘密输入默认只去掉流首的一个 UTF-8 BOM。旧密码、备份口令或正文确实以 U+FEFF 开头时加 `--keep-stdin-bom`，例如 `mxm backup verify 归档 --passphrase-stdin --keep-stdin-bom`。Windows PowerShell 5.1 向外部程序写入时须先选择 UTF-8 输出编码。已经被宿主替换为问号的字符无法还原。
 
-Windows 使用 Credential Manager。Linux 桌面使用 Secret Service，需要已解锁的系统密钥环以及 libsecret 的 `secret-tool`。Ubuntu/Debian 的工具包名为 `libsecret-tools`。Linux 可用 `--credential-store system` 或 `--credential-store encrypted` 指定本次调用的后端。0.3.7 在未指定时会根据进程环境选择后端，桌面和 SSH 之间切换可能导致已有凭据暂时不可用。
+`mxm search 关键字 --all-spaces` 在本机及仍有本地登录登记的账号中检索，不联网、不解锁。不能同时指定 `--space`。未完成首次同步的账号会在 `initializing_profile_ids` 列出。主动注销或吊销自己的设备后，默认命中该账号时切回本机。其他设备吊销本机后保留离线空间。
+
+`mxm status --json` 中 `credential_state=saved` 表示已保存登记。`sync.last_attempt` 是同一登录会话最近一轮结果。`rate_limited`、`server_busy` 按 `retry_after_seconds` 等待，断网为 `offline`。写入等待时先看目标 `sync`，再看 `round_state`。`local=saved` 时保留原标识，按 `retry=sync` 重查。仅有 `summary_error` 时先检查本地存储，避免重复提交。详见[行为契约](../spec/cli-stability.md)。
+
+Windows 使用 Credential Manager。Linux 桌面使用 Secret Service，需要已解锁的系统密钥环以及 libsecret 的 `secret-tool`。Ubuntu/Debian 的工具包名为 `libsecret-tools`。首次登录或注册可用 `--credential-store system` 或 `--credential-store encrypted`。桌面密钥环不可用时，交互环境可以确认改用加密文件。自动化须显式选择该后端并提供独立解锁来源。已有登录跟随设备绑定。旧版归属有歧义时，用明确的后端选择核验已有凭据。
 
 无桌面 Linux 默认在 CLI 私有状态目录内保存加密凭据。交互终端隐藏输入解锁口令；自动化用独立 FD（≥3）或 systemd 凭据，正文管道可以照常使用。以下 Bash 例子让用户输入解锁口令，进程参数中只出现 FD 编号。
 

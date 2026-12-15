@@ -5,6 +5,7 @@ mod credentials;
 mod doctor;
 mod files;
 mod image;
+mod input;
 mod install_layout;
 mod share;
 mod storage;
@@ -45,6 +46,9 @@ struct Cli {
     /// 要求云端确认（本机空间不适用）
     #[arg(long, global = true)]
     sync: bool,
+    /// 保留 stdin 流首 UTF-8 BOM，适用 --secrets-stdin、--passphrase-stdin 和管道正文 new/edit/append/conflict resolve
+    #[arg(long, global = true)]
+    keep_stdin_bom: bool,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -245,7 +249,10 @@ fn batch(
         requests.push(json!({"id":id,"expected_generation":generation}));
     }
     let mut data = session.call(json!({"action":action,"deleted":deleted,"items":requests}))?;
-    let round = wait.then(|| account::sync(session));
+    let committed = data["results"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["ok"] == true));
+    let round = (wait && committed).then(|| account::sync(session));
     if let Some(results) = data["results"].as_array_mut() {
         for row in results {
             if let Some(note) = row.as_object_mut().and_then(|r| r.remove("note")) {
@@ -274,6 +281,12 @@ fn batch(
             }
         }
     }
+    if data["results"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["ok"] == false))
+    {
+        data["ok"] = json!(false);
+    }
     Ok(data)
 }
 fn allow_debug_http() -> bool {
@@ -282,6 +295,15 @@ fn allow_debug_http() -> bool {
 }
 
 fn execute(cli: &Cli) -> Result<Value> {
+    if let Err(error) = credentials::protect_fd(cli.credential_store, cli.unlock_fd) {
+        if matches!(cli.command, Cmd::Doctor) && error == "INVALID_UNLOCK_FD" {
+            return Ok(
+                json!({"healthy":false,"credentials":{"backend":"encrypted","available":false,
+                "unlock_source":"fd","error":error,"reason":"invalid_unlock_fd"}}),
+            );
+        }
+        return Err(error);
+    }
     let paths = storage::paths(cli.root.as_deref())?;
     match &cli.command {
         Cmd::Update { check } => return update::run(&paths, *check),
@@ -308,9 +330,13 @@ fn execute(cli: &Cli) -> Result<Value> {
         );
     if cli.sync
         && (cli.space.as_deref() == Some("local")
-            || !Path::new(&paths.state)
-                .join("bootstrap/context.json")
-                .exists())
+            || (cli.space.is_none()
+                && [&paths.data, &paths.state, &paths.config]
+                    .iter()
+                    .all(|root| match std::fs::read_dir(root) {
+                        Ok(mut entries) => entries.next().is_none(),
+                        Err(error) => error.kind() == io::ErrorKind::NotFound,
+                    })))
     {
         return Err("USAGE_LOCAL_SYNC".into());
     }
@@ -323,7 +349,12 @@ fn execute(cli: &Cli) -> Result<Value> {
     let allow_http = allow_debug_http();
     let s = Session::open(&paths, cli.space.as_deref(), access, allow_http)?;
     if cli.sync && !s.account() {
-        return Err("USAGE_LOCAL_SYNC".into());
+        return Err(if s.info["profile"]["kind"] == "local" {
+            "USAGE_LOCAL_SYNC"
+        } else {
+            "RECOVERY_REQUIRED"
+        }
+        .into());
     }
     if !s.account()
         && matches!(
@@ -338,15 +369,39 @@ fn execute(cli: &Cli) -> Result<Value> {
     {
         return Err("ACCOUNT_SPACE_REQUIRED".into());
     }
-    if matches!(cli.command, Cmd::Logout | Cmd::Devices { .. })
-        && let Some(e) = s.access.error()
-    {
-        return Err(e);
+    if remote && !auth {
+        s.validate_remote()?;
+        match &cli.command {
+            Cmd::Logout => {
+                let _ = s.load_remote();
+            }
+            Cmd::Devices {
+                command: account::Device::Revoke { id },
+            } if s.info["profile"]["device_id"] == id.to_string() => {
+                let _ = s.load_remote();
+            }
+            Cmd::Share { .. } | Cmd::Devices { .. } => s.ensure_remote()?,
+            Cmd::Image {
+                command: image::Image::Usage,
+            } if s.account() => {
+                if let Err(code) = s.ensure_remote() {
+                    let mut report = s.call(json!({"action":"local_image_usage"}))?;
+                    report["ok"] = json!(false);
+                    report["error"] = json!({"code":code});
+                    return Ok(report);
+                }
+            }
+            Cmd::Copy { from, .. } if s.app.cli_copy_requires_token(from) => s.ensure_remote()?,
+            _ => (),
+        }
     }
     match &cli.command {
-        Cmd::Login(args) | Cmd::Register(args) => {
-            account::authenticate(&s, args, matches!(cli.command, Cmd::Register(_)))
-        }
+        Cmd::Login(args) | Cmd::Register(args) => account::authenticate(
+            &s,
+            args,
+            matches!(cli.command, Cmd::Register(_)),
+            cli.keep_stdin_bom,
+        ),
         Cmd::Sync {
             note,
             generation,
@@ -369,19 +424,13 @@ fn execute(cli: &Cli) -> Result<Value> {
         }
         Cmd::Image { command } => image::execute(&s, command, cli.sync),
         Cmd::Share { command } => share::execute(&s, command),
-        Cmd::Logout => {
-            let mut result = s.call(json!({"action":"logout"}))?;
-            result["local_cleared"] = json!(s.access.error().is_none());
-            result["ok"] =
-                json!(result["remote_revoked"] == true && result["local_cleared"] == true);
-            Ok(result)
-        }
-        Cmd::Devices { command } => s.call(match command {
+        Cmd::Logout => s.device_action(json!({"action":"logout"})),
+        Cmd::Devices { command } => s.device_action(match command {
             account::Device::List => json!({"action":"devices"}),
             account::Device::Revoke { id } => json!({"action":"revoke_device","id":id.to_string()}),
             account::Device::Forget { id } => json!({"action":"forget_device","id":id.to_string()}),
         }),
-        Cmd::Conflict { command } => conflict::execute(s, &paths, command, cli.sync),
+        Cmd::Conflict { command } => conflict::execute(s, &paths, command, cli),
         Cmd::Copy {
             from,
             ids,
@@ -394,7 +443,11 @@ fn execute(cli: &Cli) -> Result<Value> {
             if data["ok"] == false {
                 return Ok(data);
             }
-            let round = cli.sync.then(|| account::sync(&s));
+            let round = (cli.sync
+                && data["created"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty()))
+            .then(|| account::sync(&s));
             let mut results = Vec::new();
             for saved in data["created"].as_array().ok_or("INVALID_CORE_RESPONSE")? {
                 results.push(if let Some(r) = &round {
@@ -406,20 +459,25 @@ fn execute(cli: &Cli) -> Result<Value> {
             data["results"] = json!(results);
             data["ok"] = json!(
                 data["blocked"].as_array().is_some_and(Vec::is_empty)
-                    && round.is_none_or(|r| r["ok"] == true)
+                    && results.iter().all(|row| row["ok"] != false)
             );
             Ok(data)
         }
-        Cmd::Status => Ok(json!({
-            "space_id": s.space, "space_kind": s.info["profile"]["kind"], "dataset_id": s.dataset,
-            "data_location": s.location, "credential_persistent": s.info["credential_persistent"], "credential_error":s.access.error(),"sync": s.info["sync"],
-        })),
+        Cmd::Status => {
+            let (state, error) = s.credential_status();
+            Ok(json!({
+                "space_id": s.space, "space_kind": s.info["profile"]["kind"], "dataset_id": s.dataset,
+                "data_location": s.location, "credential_persistent": s.info["credential_persistent"],
+                "credential_state": state,
+                "credential_error":error,"sync": s.info["sync"],
+            }))
+        }
         Cmd::Space { command } => match command {
             Space::List => Ok(s.info["profiles"].clone()),
             Space::Current => Ok(s.info["profile"].clone()),
             Space::Use { id } => s.switch(id),
         },
-        Cmd::New { editor } => writing::write_note(s, &paths, None, None, false, *editor, cli.sync),
+        Cmd::New { editor } => writing::write_note(s, &paths, None, None, false, *editor, cli),
         Cmd::Edit(edit) | Cmd::Append(edit) => {
             let expected = edit.expected_generation.map(|n| n.to_string());
             writing::write_note(
@@ -429,7 +487,7 @@ fn execute(cli: &Cli) -> Result<Value> {
                 expected.as_deref(),
                 matches!(cli.command, Cmd::Append(_)),
                 edit.editor,
-                cli.sync,
+                cli,
             )
         }
         Cmd::Show { id } => s.note(&id.to_string()),
@@ -447,7 +505,11 @@ fn execute(cli: &Cli) -> Result<Value> {
             include_deleted,
             all_spaces,
         } => {
-            let kind = if *all_spaces { "all_local" } else { "current" };
+            let kind = if *all_spaces {
+                "cli_logged_in"
+            } else {
+                "current"
+            };
             s.call(json!({"action":"search_notes", "query":term,
                 "scope":{"kind":kind, "include_deleted":include_deleted}}))
         }
@@ -521,6 +583,10 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
         return writeln!(out, "{data:#}");
     }
     match cli.command {
+        Cmd::Status if data["sync"]["state"] == "synced" => {
+            writeln!(out, "上次同步成功")?;
+            writeln!(out, "{data:#}")
+        }
         Cmd::Doctor => {
             let installation = &data["installation"];
             for path in installation["path_conflicts"]
@@ -552,7 +618,10 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
             if data["truncated"] == true {
                 eprintln!("仅显示前 50 条结果");
             }
-            if data["initializing_profile_ids"].is_array() {
+            if data["initializing_profile_ids"]
+                .as_array()
+                .is_some_and(|ids| !ids.is_empty())
+            {
                 eprintln!("部分空间正在初始化");
             }
             Ok(())
@@ -578,22 +647,7 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if let Cmd::Completions { shell } = cli.command {
-        use clap_complete::Shell;
-        let generator = match shell {
-            CompletionShell::Bash => Shell::Bash,
-            CompletionShell::Zsh => Shell::Zsh,
-            CompletionShell::Fish => Shell::Fish,
-            CompletionShell::Powershell => Shell::PowerShell,
-        };
-        let mut out = io::stdout().lock();
-        // Windows PowerShell 5.1 falls back to the system code page for BOM-less scripts.
-        if generator == Shell::PowerShell && out.write_all(b"\xEF\xBB\xBF").is_err() {
-            return ExitCode::FAILURE;
-        }
-        clap_complete::generate(generator, &mut Cli::command(), "mxm", &mut out);
-        return ExitCode::SUCCESS;
-    }
+
     if cli.sync
         && !matches!(
             cli.command,
@@ -615,16 +669,17 @@ fn main() -> ExitCode {
         )
     {
         Cli::command()
-            .error(
-                ErrorKind::ArgumentConflict,
-                "本机空间没有同步目标，请移除 --sync",
-            )
+            .error(ErrorKind::ArgumentConflict, "该命令不接受 --sync")
             .exit()
     }
     if cli.space.is_some()
         && matches!(
             cli.command,
             Cmd::Register(_)
+                | Cmd::Search {
+                    all_spaces: true,
+                    ..
+                }
                 | Cmd::Backup { .. }
                 | Cmd::Storage { .. }
                 | Cmd::Login(_)
@@ -636,6 +691,42 @@ fn main() -> ExitCode {
         Cli::command()
             .error(ErrorKind::ArgumentConflict, "该命令不能与 --space 合用")
             .exit()
+    }
+    if cli.keep_stdin_bom
+        && !match &cli.command {
+            Cmd::Register(args) | Cmd::Login(args) => args.secrets_stdin,
+            Cmd::Backup { command } => command.accepts_stdin(),
+            Cmd::New { editor }
+            | Cmd::Edit(Edit { editor, .. })
+            | Cmd::Append(Edit { editor, .. })
+            | Cmd::Conflict {
+                command: conflict::Conflict::Resolve { editor, .. },
+            } => !editor && !io::stdin().is_terminal(),
+            _ => false,
+        }
+    {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--keep-stdin-bom 需要指定 stdin 输入",
+            )
+            .exit()
+    }
+    if let Cmd::Completions { shell } = cli.command {
+        use clap_complete::Shell;
+        let generator = match shell {
+            CompletionShell::Bash => Shell::Bash,
+            CompletionShell::Zsh => Shell::Zsh,
+            CompletionShell::Fish => Shell::Fish,
+            CompletionShell::Powershell => Shell::PowerShell,
+        };
+        let mut out = io::stdout().lock();
+        // Windows PowerShell 5.1 falls back to the system code page for BOM-less scripts.
+        if generator == Shell::PowerShell && out.write_all(b"\xEF\xBB\xBF").is_err() {
+            return ExitCode::FAILURE;
+        }
+        clap_complete::generate(generator, &mut Cli::command(), "mxm", &mut out);
+        return ExitCode::SUCCESS;
     }
     match execute(&cli) {
         Ok(data) => {
@@ -650,6 +741,14 @@ fn main() -> ExitCode {
             ExitCode::from(u8::from(failed))
         }
         Err(code) => {
+            if matches!(
+                code.as_str(),
+                "CREDENTIAL_STORE_CONFLICT" | "UNLOCK_FD_REQUIRES_ENCRYPTED_STORE"
+            ) {
+                Cli::command()
+                    .error(ErrorKind::ArgumentConflict, code)
+                    .exit()
+            }
             if code == "USAGE_LOCAL_SYNC" {
                 Cli::command()
                     .error(ErrorKind::ArgumentConflict, "本机空间没有同步目标")

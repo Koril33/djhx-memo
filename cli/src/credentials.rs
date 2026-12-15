@@ -1,6 +1,7 @@
+pub use crate::input::stdin_secrets;
 use crate::{Result, storage::APP_ID};
 use clap::ValueEnum;
-use djhx_memo_core::CredentialStore;
+use djhx_memo_core::{CliBinding, CredentialStore};
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, Read},
@@ -19,63 +20,78 @@ use linux as system;
 #[cfg(windows)]
 use windows as system;
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum Store {
     System,
     #[cfg(target_os = "linux")]
     Encrypted,
 }
 
-#[cfg(target_os = "linux")]
-fn uses_encrypted_store(store: Option<Store>, fd: Option<u32>) -> Result<bool> {
-    let desktop = ["DISPLAY", "WAYLAND_DISPLAY"]
-        .iter()
-        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
-    let encrypted = match store {
-        Some(Store::System) => false,
-        Some(Store::Encrypted) => true,
-        None => fd.is_some() || !desktop,
-    };
-    if !encrypted && fd.is_some() {
-        return Err("UNLOCK_FD_REQUIRES_ENCRYPTED_STORE".into());
+impl Store {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            #[cfg(target_os = "linux")]
+            Self::Encrypted => "encrypted",
+        }
     }
-    Ok(encrypted)
 }
 
-pub fn diagnose(store: Option<Store>, fd: Option<u32>) -> Result<serde_json::Value> {
-    #[cfg(target_os = "linux")]
-    if uses_encrypted_store(store, fd)? {
-        use std::io::IsTerminal;
-        let source = if let Some(fd) = fd {
-            let fd = i32::try_from(fd).map_err(|_| "INVALID_UNLOCK_FD")?;
-            // Inspect only descriptor flags. Reading here would consume the caller's unlock input.
-            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-            if fd < 3 || flags < 0 || flags & libc::O_ACCMODE == libc::O_WRONLY {
-                return Err("INVALID_UNLOCK_FD".into());
-            }
-            "fd"
-        } else if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
-            let file = Path::new(&dir).join("mxm-unlock");
-            if !file.is_file() || std::fs::File::open(file).is_err() {
-                return Err("SYSTEMD_CREDENTIAL_UNAVAILABLE".into());
-            }
-            "systemd"
-        } else if std::io::stderr().is_terminal() {
-            "prompt"
-        } else {
-            "locked"
-        };
-        return Ok(serde_json::json!({"backend":"encrypted","unlock_source":source}));
-    }
-    #[cfg(windows)]
-    {
-        let _ = store;
-        if fd.is_some() {
+pub fn protect_fd(store: Option<Store>, fd: Option<u32>) -> Result<()> {
+    if let Some(fd) = fd {
+        if store == Some(Store::System) {
+            return Err("UNLOCK_FD_REQUIRES_ENCRYPTED_STORE".into());
+        }
+        #[cfg(target_os = "linux")]
+        linux::protect_fd(fd)?;
+        #[cfg(windows)]
+        {
+            let _ = fd;
             return Err("UNLOCK_FD_LINUX_ONLY".into());
         }
     }
-    let status = system::perform("mxm-doctor-backend-check", Op::Load);
-    Ok(serde_json::json!({"backend":"system","available":status.is_ok(),"error":status.err()}))
+    Ok(())
+}
+
+fn bound_store(
+    binding: &CliBinding,
+    store: Option<Store>,
+    fd: Option<u32>,
+) -> Result<Option<Store>> {
+    let bound = match binding.backend.as_deref() {
+        Some("system") => Some(Store::System),
+        #[cfg(target_os = "linux")]
+        Some("encrypted") => Some(Store::Encrypted),
+        Some(_) => return Err("CLI_DEVICE_STATE_INVALID".into()),
+        None => None,
+    };
+    if store.is_some() && bound.is_some() && store != bound {
+        return Err("CREDENTIAL_STORE_CONFLICT".into());
+    }
+    if bound.or(store) == Some(Store::System) && fd.is_some() {
+        return Err("UNLOCK_FD_REQUIRES_ENCRYPTED_STORE".into());
+    }
+    Ok(bound)
+}
+
+pub fn diagnose(
+    binding: &CliBinding,
+    store: Option<Store>,
+    fd: Option<u32>,
+) -> Result<serde_json::Value> {
+    let pinned = bound_store(binding, store, fd)?.or(store);
+    #[cfg(target_os = "linux")]
+    {
+        linux::diagnose(binding, pinned, fd)
+    }
+    #[cfg(windows)]
+    {
+        let _ = pinned;
+        Ok(
+            serde_json::json!({"backend":"system","available":true,"prompt_available":windows::prompt_available(),
+            "unlock_source":null,"error":null,"reason":null}),
+        )
+    }
 }
 
 pub fn hidden(label: &str) -> Result<String> {
@@ -102,11 +118,19 @@ pub fn secret_line(input: &mut impl BufRead) -> Result<String> {
     Ok(line)
 }
 pub struct Credentials {
+    store: Option<Store>,
+    fd: Option<u32>,
+    selected: std::sync::OnceLock<Store>,
+    prepared: Mutex<Option<(String, String)>>,
     #[cfg(target_os = "linux")]
-    file: Option<encrypted::Vault>,
+    file: encrypted::Vault,
     error: Mutex<Option<String>>,
 }
 pub struct Callback(pub Arc<Credentials>);
+
+fn name(key: &str) -> String {
+    format!("{APP_ID}/{:x}", Sha256::digest(key.as_bytes()))
+}
 
 impl Credentials {
     pub fn open(
@@ -115,50 +139,114 @@ impl Credentials {
         fd: Option<u32>,
         interactive: bool,
     ) -> Result<Arc<Self>> {
-        #[cfg(target_os = "linux")]
-        let file = {
-            let encrypted = uses_encrypted_store(store, fd)?;
-            encrypted
-                .then(|| encrypted::Vault::new(state, fd, interactive))
-                .transpose()?
-        };
         #[cfg(windows)]
-        {
-            let _ = (state, store, interactive);
-            if fd.is_some() {
-                return Err("UNLOCK_FD_LINUX_ONLY".into());
-            }
-        }
+        let _ = (state, interactive);
         Ok(Arc::new(Self {
+            store,
+            fd,
+            selected: std::sync::OnceLock::new(),
+            prepared: Mutex::default(),
             #[cfg(target_os = "linux")]
-            file,
+            file: encrypted::Vault::new(state, fd, interactive),
             error: Mutex::default(),
         }))
     }
-    pub fn preflight(&self, target: Option<String>) -> Result<()> {
-        #[cfg(target_os = "linux")]
-        if let Some(file) = &self.file {
-            file.check_key()?;
-        }
-        self.perform(target.unwrap_or_else(|| "backend-check".into()), Op::Load);
-        if let Some(error) = self.error() {
-            return Err(error);
-        }
+
+    pub fn validate(&self, binding: &CliBinding) -> Result<()> {
+        bound_store(binding, self.store, self.fd)?;
         Ok(())
     }
+
+    // Select and validate only when a concrete account operation actually needs a secret.
+    pub fn prepare(&self, binding: &CliBinding, auth: Option<bool>) -> Result<Store> {
+        let pinned = bound_store(binding, self.store, self.fd)?;
+        if let Some(provider) = self.selected.get() {
+            return Ok(*provider);
+        }
+        #[cfg(windows)]
+        let provider = {
+            let _ = (pinned, auth);
+            Store::System
+        };
+        #[cfg(target_os = "linux")]
+        let provider = {
+            let selected = if let Some(key) = &binding.reference {
+                if let Some(pinned) = pinned {
+                    pinned
+                } else {
+                    linux::legacy(&self.file, &name(key), self.store)?
+                }
+            } else {
+                linux::first_store(self.store, self.fd, auth.unwrap_or(true))?
+            };
+            match selected {
+                Store::System => {
+                    if self.fd.is_some() {
+                        return Err("UNLOCK_FD_REQUIRES_ENCRYPTED_STORE".into());
+                    }
+                    linux::require_service()?;
+                }
+                Store::Encrypted => self
+                    .file
+                    .check_key(auth.is_some() && !binding.vault_in_use)?,
+            }
+            selected
+        };
+        if let Some(key) = &binding.reference {
+            let Some(token) = self.invoke(provider, key, Op::Load)? else {
+                #[cfg(target_os = "linux")]
+                if binding.backend.is_none() && self.store.is_some() {
+                    return Err("CREDENTIAL_STORE_AMBIGUOUS".into());
+                }
+                return Err("CREDENTIAL_MISSING".into());
+            };
+            if token.is_empty() {
+                return Err("CREDENTIAL_FILE_INVALID".into());
+            }
+            // Avoid a second keyring prompt or expensive decryption between provider
+            // verification and the core's first lookup. Never cache across a write.
+            *self.prepared.lock().map_err(|_| "CREDENTIAL_READ_FAILED")? =
+                Some((key.clone(), token));
+        }
+        self.selected
+            .set(provider)
+            .map_err(|_| "CREDENTIAL_STORE_CONFLICT")?;
+        Ok(provider)
+    }
+
     pub fn error(&self) -> Option<String> {
         self.error.lock().ok()?.clone()
     }
-    fn perform(&self, key: String, op: Op<'_>) -> Option<String> {
-        let name = format!("{APP_ID}/{:x}", Sha256::digest(key.as_bytes()));
-        #[cfg(target_os = "linux")]
-        let result = match &self.file {
-            Some(v) => v.perform(&name, op),
-            None => system::perform(&name, op),
+    pub fn cleanup(&self, retired: &CliBinding) -> Result<()> {
+        let key = retired
+            .reference
+            .as_deref()
+            .ok_or("CLI_DEVICE_STATE_INVALID")?;
+        let provider = match self.prepare(retired, None) {
+            Err(e) if e == "CREDENTIAL_MISSING" => return Ok(()),
+            other => other?,
         };
-        #[cfg(windows)]
-        let result = system::perform(&name, op);
-        match result {
+        self.invoke(provider, key, Op::Remove)?;
+        Ok(())
+    }
+    fn invoke(&self, provider: Store, key: &str, op: Op<'_>) -> Result<Option<String>> {
+        let target = name(key);
+        match provider {
+            Store::System => system::perform(&target, op),
+            #[cfg(target_os = "linux")]
+            Store::Encrypted => self.file.perform(&target, op),
+        }
+    }
+    fn perform(&self, key: String, op: Op<'_>) -> Option<String> {
+        let provider = *self.selected.get()?;
+        let prepared = self.prepared.lock().ok()?.take();
+        if let Some((checked, token)) = prepared
+            && checked == key
+            && matches!(op, Op::Load)
+        {
+            return Some(token);
+        }
+        match self.invoke(provider, &key, op) {
             Ok(value) => value,
             Err(e) => {
                 *self.error.lock().ok()? = Some(e);
@@ -181,6 +269,12 @@ impl CredentialStore for Callback {
         self.0.perform(key, Op::Save(&token)).is_some()
     }
     fn remove(&self, key: String) {
-        self.0.perform(key, Op::Remove);
+        self.0.perform(key.clone(), Op::Remove);
+        if self.0.error().is_none()
+            && self.0.perform(key, Op::Load).is_some()
+            && let Ok(mut error) = self.0.error.lock()
+        {
+            *error = Some("CREDENTIAL_DELETE_FAILED".into());
+        }
     }
 }
