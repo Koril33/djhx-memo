@@ -164,6 +164,12 @@ Linux 主窗口的更新页每次挂载生成一个临时 UUID，作为 `pageId`
 | confirm_observed_purge | 已经观察到永久标记、已保存原请求指纹且 epoch 一致时，用相同 op_id 和 base_rev 重查服务器。成功须与本机权威墓碑的 UUID、rev、seq 匹配。仅观察到墓碑时报告 observed_purged。 |
 | resolve_conflict | copy_id、target_id、original_generation、copy_generation、content。在单一写事务中核对关联、代次和写入资格，按实际目标返回 id、generation、original_id、copy_id。旧代次返回 LOCAL_GENERATION_CONFLICT。 |
 
+### CLI 下一版目标（待实施与验证）
+
+- [全空间搜索](cli-stability.md#05-全空间搜索)仅对 CLI 单次会话开放。core 在同一登记快照中取本机与所有已登录账号，先校验范围再召回。不允许混入外部空间列表。既有 `all_local`、`local_and_current_account` 与原生界面回收站策略保持不变。
+- [主动自吊销](cli-stability.md#06-主动吊销与远程失效)复用退出动作，校验会话并按持久默认空间决定是否切回本机。单次覆盖不得将已退出的默认账号写回。
+- [跨进程状态](cli-stability.md#07-跨进程状态)及[等待信息](cli-stability.md#10-限流服务忙与断网)由 core 提供按会话隔离的事实。CLI 的新状态值只作用于 CLI 输出，既有原生桥接 `SyncInfo` 和服务端协议保持兼容。最近一次摘要不能作为写入代次已确认的依据。
+
 ### CLI 图片与分享
 
 - `cli_image_list(id)` 在已就绪的空间中按已保存正文解析每处引用，返回 UTF-8 字节范围、摘要、本地可读性和当前 epoch 的云端观察。CLI 的 `local_image_usage` 可计量当前账号的本机字节。原生路径插图响应提供处理后字节的 SHA-256，CLI 插图代次与本地图片编辑在同一事务登记。

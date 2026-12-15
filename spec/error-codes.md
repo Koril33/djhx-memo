@@ -54,6 +54,8 @@ HTTP 错误结构为 `{"error":{"code":"...","message":"...","retryable":false},
 
 ## 本地错误
 
+mxm 下一版的[隐藏输入错误](cli-stability.md#01-windows-隐藏输入)、[凭据诊断](cli-stability.md#09-离线诊断与错误分类)与[限流和退避输出](cli-stability.md#10-限流服务忙与断网)为待实施、待验证的 CLI 契约。新增本地错误和展示状态不改变 HTTP 错误信封。
+
 | code | 含义 | 行为 |
 |---|---|---|
 | IMPORT_INVALID_FILE | 不是单个 .md 文件 | 不创建记录，重新选择 |

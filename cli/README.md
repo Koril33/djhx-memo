@@ -53,7 +53,9 @@ printf '补充意见\n' | mxm append "$id" --sync --json
 
 ## 凭据保存
 
-Windows 使用 Credential Manager。Linux 桌面使用 Secret Service，需要已解锁的系统密钥环以及 libsecret 的 `secret-tool`。Ubuntu/Debian 的工具包名为 `libsecret-tools`。Linux 可用 `--credential-store system` 或 `--credential-store encrypted` 固定后端；同一设备的后续同步使用登录时的后端。
+> [0.3.7 双平台实测](../docs/verification/mxm-0.3.7.md)复现了 Windows 交互隐藏输入失败和 Linux 桌面缺少密钥环工具时的登录阻断。全空间搜索、主动吊销后的默认空间及其他已知问题也见该记录。[下一版修订](../spec/cli-stability.md)尚未实施和验证。
+
+Windows 使用 Credential Manager。Linux 桌面使用 Secret Service，需要已解锁的系统密钥环以及 libsecret 的 `secret-tool`。Ubuntu/Debian 的工具包名为 `libsecret-tools`。Linux 可用 `--credential-store system` 或 `--credential-store encrypted` 指定本次调用的后端。0.3.7 在未指定时会根据进程环境选择后端，桌面和 SSH 之间切换可能导致已有凭据暂时不可用。
 
 无桌面 Linux 默认在 CLI 私有状态目录内保存加密凭据。交互终端隐藏输入解锁口令；自动化用独立 FD（≥3）或 systemd 凭据，正文管道可以照常使用。以下 Bash 例子让用户输入解锁口令，进程参数中只出现 FD 编号。
 
