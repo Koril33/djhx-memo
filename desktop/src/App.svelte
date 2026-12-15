@@ -147,6 +147,7 @@
   const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
   let browserDark = colorScheme.matches;
   let nativeSystemDark: boolean | null = null;
+  let presentationReady = false;
   let queryingAppearance = false;
   $: systemDark = nativeSystemDark ?? browserDark;
   async function refreshSystemAppearance(): Promise<void> {
@@ -168,11 +169,13 @@
     document.title = brandNames[language === 'zh-CN' ? 'zh-CN' : 'en'];
     document.documentElement.dataset.theme = activeTheme;
     document.documentElement.style.colorScheme = activeTheme;
-    void native('set_presentation', {
-      language,
-      theme: preferences.theme,
-      systemDark: nativeSystemDark,
-    }).catch(() => {});
+    if (presentationReady)
+      void native('set_presentation', {
+        language,
+        activeTheme,
+        theme: preferences.theme,
+        systemDark: nativeSystemDark,
+      }).catch(() => {});
   }
   function updatePreferences(): void {
     preferences = { ...preferences };
@@ -239,6 +242,8 @@
       applyNativePresentation(await native<NativePresentation>('read_presentation'));
     } catch {
       failure = new LocalizedError('preferencesFailed');
+    } finally {
+      presentationReady = true;
     }
   }
   function applyNativePresentation(display: NativePresentation): void {

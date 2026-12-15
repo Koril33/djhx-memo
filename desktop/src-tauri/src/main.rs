@@ -28,6 +28,8 @@ mod storage;
 mod storage_backup;
 mod tray_brand;
 mod update;
+#[cfg(windows)]
+mod window_background;
 
 struct SystemCredentials(String);
 impl CredentialStore for SystemCredentials {
@@ -111,10 +113,13 @@ fn set_presentation(
     state: State<'_, Backend>,
     language: String,
     theme: String,
+    active_theme: String,
     system_dark: Option<bool>,
 ) -> Result<(), String> {
     if !matches!(language.as_str(), "zh-CN" | "en")
         || !matches!(theme.as_str(), "system" | "light" | "dark")
+        || !matches!(active_theme.as_str(), "light" | "dark")
+        || (theme != "system" && theme != active_theme)
     {
         return Err("INVALID_REQUEST".into());
     }
@@ -149,6 +154,12 @@ fn set_presentation(
             }),
             _ => None,
         });
+        // Both HWND and WebView2 can briefly be exposed while resizing. Sync
+        // their opaque backgrounds on presentation changes, never per frame.
+        #[cfg(windows)]
+        window
+            .set_background_color(Some(window_background::palette(active_theme == "dark")))
+            .map_err(|_| "WINDOW_BACKGROUND_FAILED".to_string())?;
     }
     Ok(())
 }
@@ -728,7 +739,23 @@ fn open_native_window(
     )?;
     app.manage(storage::BootstrapPaths(paths.clone()));
     app.manage(effective.clone());
-    app.manage(djhx_memo_core::NativePreferences::new(effective));
+    let preferences = djhx_memo_core::NativePreferences::new(effective);
+    #[cfg(windows)]
+    let window_config = {
+        let mut config = window_config;
+        let display = preferences.presentation().ok();
+        let theme = display.as_ref().map_or("system", |p| p.theme.as_str());
+        config.background_color = Some(window_background::initial(theme));
+        // Seed WebView2's preferred colour scheme before the document's
+        // color-scheme meta tag and matchMedia can observe the host default.
+        config.theme = match theme {
+            "dark" => Some(tauri::Theme::Dark),
+            "light" => Some(tauri::Theme::Light),
+            _ => None,
+        };
+        config
+    };
+    app.manage(preferences);
     let target = update::target(&id);
     let supports_updates = matches!(target, "windows-x86_64-nsis" | "linux-x86_64-deb");
     let updates = djhx_memo_core::UpdateService::new(
