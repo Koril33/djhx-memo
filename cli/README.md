@@ -169,7 +169,22 @@ python scripts/package-mxm.py --bin-dir cli/target/release --output-dir dist
 | Bash | `source <(mxm completions bash)` |
 | Zsh | 将 `mxm completions zsh` 的输出保存为 fpath 中的 `_mxm`，然后运行 `autoload -Uz compinit && compinit` |
 | Fish | `mxm completions fish \| source` |
-| PowerShell | `mxm completions powershell \| Out-String \| Invoke-Expression` |
+| Windows PowerShell 5.1、PowerShell 7 | 在当前会话执行下方代码，或将其加入 `$PROFILE` |
+
+PowerShell 的补全脚本自带 UTF-8 BOM。用管道加载时，PowerShell 7 可能把 BOM 当作 `using` 前的语句。下面的写法兼容两代宿主，保留中文提示，并恢复原编码。
+
+```powershell
+$mxmEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $mxmCompletion = mxm completions powershell | Out-String
+    if ($LASTEXITCODE -eq 0) {
+        Invoke-Expression ($mxmCompletion.TrimStart([char]0xFEFF))
+    }
+} finally {
+    [Console]::OutputEncoding = $mxmEncoding
+}
+```
 
 `mxm update --check --json` 返回已安装版本、候选版本、平台和渠道。`available` 表示有新版，`up_to_date` 表示已达到目录版本，`unavailable` 表示没有适用目标；查询或验签失败会以非零退出码返回错误。`mxm update` 在成功验签并启动候选程序核对版本后切换，下次调用使用新版。签名失败得到 `UPDATE_SIGNATURE`，目录回放得到 `UPDATE_REPLAY`。中断后可再次运行相同命令。源代码构建的散装程序可查询目录，执行自更新需要从完整独立包启动。账号登录和笔记库初始化均可在更新后进行。
 
