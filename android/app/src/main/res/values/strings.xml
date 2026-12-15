@@ -477,4 +477,20 @@
     <string name="backup_schedule_secret_unavailable">The backup password needs to be reauthorized</string>
     <string name="backup_schedule_recovery">The previous output needs verification. Existing backups were kept.</string>
     <string name="backup_schedule_retention_pending">The new backup was verified. Further scheduled runs wait for a retention decision.</string>
+    <string name="viewer_previous">Previous image</string>
+    <string name="viewer_next">Next image</string>
+    <string name="viewer_zoom_in">Zoom in</string>
+    <string name="viewer_zoom_out">Zoom out</string>
+    <string name="viewer_fit">Fit to window</string>
+    <string name="viewer_original">Original size</string>
+    <string name="viewer_copy">Copy image</string>
+    <string name="viewer_copied">Image copied</string>
+    <string name="viewer_copy_failed">Could not copy. Retry or save the image instead.</string>
+    <string name="viewer_info">Image information</string>
+    <string name="viewer_dimensions">Dimensions</string>
+    <string name="viewer_format">Format</string>
+    <string name="viewer_size">File size</string>
+    <string name="viewer_bytes">%1$,d bytes</string>
+    <string name="viewer_retry">Retry</string>
+    <string name="viewer_view">View image</string>
 </resources>

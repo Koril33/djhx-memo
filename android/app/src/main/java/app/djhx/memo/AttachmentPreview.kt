@@ -3,7 +3,7 @@ package app.djhx.memo
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,14 +64,35 @@ internal class AttachmentViewport(private val scroll: ScrollState) {
     val decodeLock = Mutex()
 }
 
+internal data class PreviewOwner(
+    val profileId: String?,
+    val noteId: String?,
+    val generation: String?,
+    val selectionRevision: String?,
+    val session: String?
+)
+
+internal class PreviewPages(val nodes: List<LocalPreviewNode>, private val revision: String?) {
+    var opened by mutableStateOf<LocalPreviewNode?>(null)
+    var showActions by mutableStateOf(false)
+
+    // Downloads update the global attachment counter, including for unrelated notes.
+    // Keep the viewer's grants until dismissal. A different owner replaces this entire frame.
+    fun needsRefresh(latest: String?) = opened == null && latest != revision
+
+    fun open(node: LocalPreviewNode, actions: Boolean) {
+        showActions = actions
+        opened = node
+    }
+}
+
 internal class AttachmentRendering(
     val source: String,
-    nodes: List<LocalPreviewNode>,
+    private val pages: PreviewPages,
     val viewport: AttachmentViewport,
     val decode: suspend (LocalPreviewObject) -> Bitmap?
 ) {
-    var opened by mutableStateOf<LocalPreviewNode?>(null)
-    private val ranges = nodes.groupBy { it.start.toInt() to it.end.toInt() }
+    private val ranges = pages.nodes.groupBy { it.start.toInt() to it.end.toInt() }
 
     fun node(image: MarkdownImage): LocalPreviewNode? = ranges[imageOccurrence(image, source)]?.singleOrNull()
 
@@ -86,12 +107,14 @@ internal class AttachmentRendering(
         } else {
             Modifier
         }
-        PreviewImage(node, viewport, decode, layout) { opened = node }
+        PreviewImage(node, viewport, decode, layout) { actions -> pages.open(node, actions) }
     }
 
     fun inline(node: LocalPreviewNode): InlineTextContent = InlineTextContent(
         Placeholder(7.em, 5.em, PlaceholderVerticalAlign.TextCenter)
-    ) { PreviewImage(node, viewport, decode) { opened = node } }
+    ) {
+        PreviewImage(node, viewport, decode) { actions -> pages.open(node, actions) }
+    }
 }
 
 internal val LocalAttachmentRendering = compositionLocalOf<AttachmentRendering?> { null }
@@ -99,30 +122,29 @@ internal val LocalAttachmentRendering = compositionLocalOf<AttachmentRendering?>
 @Composable
 internal fun rememberPreviewImages(
     native: CoreGateway?,
-    profileId: String?,
-    id: String?,
-    generation: String?,
+    owner: PreviewOwner,
     objectRevision: String?
-): List<LocalPreviewNode> {
-    var images by remember(native, profileId, id, generation, objectRevision) {
-        mutableStateOf(emptyList<LocalPreviewNode>())
-    }
-    LaunchedEffect(native, profileId, id, generation, objectRevision) {
+): PreviewPages? {
+    var pages by remember(native, owner) { mutableStateOf<PreviewPages?>(null) }
+    val refresh = pages?.needsRefresh(objectRevision) != false
+    LaunchedEffect(native, owner, objectRevision, refresh) {
+        if (!refresh || pages?.opened != null) return@LaunchedEffect
         val gateway = native ?: return@LaunchedEffect
-        val profile = profileId ?: return@LaunchedEffect
-        val note = id ?: return@LaunchedEffect
-        val saved = generation ?: return@LaunchedEffect
+        val profile = owner.profileId ?: return@LaunchedEffect
+        val note = owner.noteId ?: return@LaunchedEffect
+        val saved = owner.generation ?: return@LaunchedEffect
+        pages = null
         try {
-            images = gateway.previewImages(profile, note, saved)
+            pages = PreviewPages(gateway.previewImages(profile, note, saved), objectRevision)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             // Stale or invalid snapshots cannot grant image access.
         }
     }
-    val current = images
+    val current = pages
     DisposableEffect(current) {
-        onDispose { current.forEach { it.`object`?.destroy() } }
+        onDispose { current?.nodes?.forEach { it.`object`?.destroy() } }
     }
     return current
 }
@@ -131,13 +153,14 @@ internal fun Modifier.attachmentViewport(viewport: AttachmentViewport): Modifier
     viewport.visibleBounds = it.boundsInWindow()
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PreviewImage(
     node: LocalPreviewNode,
     viewport: AttachmentViewport,
     decode: suspend (LocalPreviewObject) -> Bitmap?,
     modifier: Modifier = Modifier.fillMaxSize(),
-    onOpen: () -> Unit
+    onOpen: (Boolean) -> Unit
 ) {
     var position by remember { mutableStateOf(Rect.Zero) }
     // Layout callbacks update the unscrolled position; scrolling invalidates visibility
@@ -179,7 +202,14 @@ private fun PreviewImage(
         if (value == null) {
             Text(stringResource(R.string.image_unavailable, label))
         } else {
-            Image(value.asImageBitmap(), contentDescription = label, Modifier.fillMaxSize().clickable(onClick = onOpen))
+            Image(
+                value.asImageBitmap(),
+                contentDescription = label,
+                Modifier.fillMaxSize().combinedClickable(
+                    onClick = { onOpen(false) },
+                    onLongClick = { onOpen(true) }
+                )
+            )
         }
     }
 }

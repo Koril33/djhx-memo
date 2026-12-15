@@ -4,8 +4,27 @@ import org.commonmark.node.Image
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.djhx_memo_core.LocalPreviewNode
 
 class AttachmentPositionTest {
+    @Test fun viewerDefersUnrelatedTransfersUntilDismissal() {
+        val node = LocalPreviewNode(0u, 12u, "example", 23u, 14u, null)
+        val pages = PreviewPages(listOf(node), "4")
+        assertEquals(false, pages.needsRefresh("4"))
+        pages.open(node, true)
+        assertEquals(false, pages.needsRefresh("5"))
+        assertEquals(node, pages.opened)
+        pages.opened = null
+        assertEquals(true, pages.needsRefresh("5"))
+    }
+
+    @Test fun viewerOwnerIncludesSessionAndNoteGeneration() {
+        val owner = PreviewOwner("profile", "note", "1", "2", null)
+        assertEquals(false, owner == owner.copy(selectionRevision = "3"))
+        assertEquals(false, owner == owner.copy(generation = "2"))
+        assertEquals(false, owner == owner.copy(session = "new"))
+    }
+
     @Test fun selectionDoesNotSplitUtf16SurrogatePair() {
         val text = "中😀文"
         assertEquals(3, imageByteOffset(text, 1))

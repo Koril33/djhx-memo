@@ -8,8 +8,17 @@ use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Web
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
+mod actions;
+mod clipboard;
+
+const ORIGIN: &str = if cfg!(windows) {
+    "http://djhx-image.localhost/"
+} else {
+    "djhx-image://localhost/"
+};
+
 #[derive(Default)]
-pub(super) struct Preview(Mutex<Frame>);
+pub(super) struct Preview(Mutex<Frame>, Mutex<()>);
 
 #[derive(Default)]
 struct Frame {
@@ -97,12 +106,7 @@ pub(super) async fn prepare_local_images(
                     let key = Uuid::new_v4().to_string();
                     let (width, height) = grant.dimensions();
                     frame.objects.insert(key.clone(), grant);
-                    let origin = if cfg!(windows) {
-                        "http://djhx-image.localhost/"
-                    } else {
-                        "djhx-image://localhost/"
-                    };
-                    (Some(format!("{origin}{key}")), Some(width), Some(height))
+                    (Some(format!("{ORIGIN}{key}")), Some(width), Some(height))
                 }
                 None => (None, None, None),
             };
@@ -116,6 +120,22 @@ pub(super) async fn prepare_local_images(
             }
         })
         .collect())
+}
+
+/// Resolve only a live main-window preview capability. Bytes and destination
+/// paths never cross the JS boundary, including on cancellation or failure.
+#[tauri::command]
+pub(super) async fn attachment_action(
+    window: WebviewWindow,
+    url: String,
+    action: actions::Action,
+) -> Result<actions::Receipt, &'static str> {
+    if window.label() != "main" {
+        return Err("ATTACHMENT_UNAVAILABLE");
+    }
+    tauri::async_runtime::spawn_blocking(move || actions::run(window, &url, action))
+        .await
+        .map_err(|_| "ATTACHMENT_UNAVAILABLE")?
 }
 
 pub(super) fn respond(

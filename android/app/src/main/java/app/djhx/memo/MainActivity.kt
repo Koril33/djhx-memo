@@ -641,13 +641,15 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                     if (preview || readOnly) {
                         val native = model.imageGateway?.takeIf { !model.updateLocked }
                         val saved = model.selected?.takeIf { it.optString("content") == model.content }
-                        val images = rememberPreviewImages(
-                            native,
+                        val attachments = model.state.optJSONObject("attachments")
+                        val owner = PreviewOwner(
                             profile?.optString("id"),
                             saved?.nullableString("id"),
                             saved?.nullableString("generation"),
-                            model.state.optJSONObject("attachments")?.optString("revision")
+                            attachments?.optString("selection_revision"),
+                            model.state.nullableString("share_session")
                         )
+                        val images = rememberPreviewImages(native, owner, attachments?.optString("revision"))
                         MarkdownPreview(
                             model.content,
                             editable = !readOnly && !model.busy && !model.updateLocked,

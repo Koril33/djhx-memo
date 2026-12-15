@@ -32,7 +32,7 @@
 
 前次在 Ubuntu 24.04、WebKitGTK 2.52.6 的隔离小程序中，以同一 PNG 对照。自定义协议可显示，触发下载后在选择目标前收到 `WebKitPolicyError 101`，写出 0 字节。给地址加扩展名仍失败，换成本机 HTTP 则成功。这个实验说明了内核下载路径的差异，尚需用正式 DEB 回归。无需为保存单张图片开放本地 HTTP 文件服务。
 
-**已有基础可以复用。** [Android 查看器](../../android/app/src/main/java/app/djhx/memo/ImageViewer.kt)和[附件读取与另存](../../android/app/src/main/java/app/djhx/memo/CoreGateway.kt)已经把正文缩略图、全尺寸位图、写出的编码文件分开。[既有模拟器记录](../verification/android-image-viewer-validation.md)验证过 PNG 取消、重试和摘要一致。Web 现有的[附件读取](../../web/src/api.ts)及[视口回收](../../web/src/NotebookEditor.svelte)也应保留。上述历史结果不能代替新版本的真机验收。
+**已有基础可以复用。** [Android 查看器](../../android/app/src/main/java/app/djhx/memo/ImageViewer.kt)和[附件读取与另存](../../android/app/src/main/java/app/djhx/memo/CoreGateway.kt)已经把正文缩略图、全尺寸位图、写出的编码文件分开。[既有模拟器记录](../verification/android-image-viewer-validation.md)验证过 PNG 取消、重试和摘要一致。Web 现有的[附件读取](../../web/src/api.ts)及[视口回收](../../web/src/NotebookEditor.svelte)也应保留。本版须用新候选在模拟器复测。
 
 ## 开源产品给出的取舍
 
@@ -175,7 +175,7 @@
 | Windows 安装包 | WebView2 菜单没有重叠，中文和空格路径、同名文件、显示缩放、粘贴到画图与支持透明通道的应用 |
 | Linux DEB | X11 和 Wayland 各走一次真实系统保存，核对字节。检查普通剪贴板、中键选区、拖选英文与中文、右键文字、图片外松手 |
 | Web | Chromium、Firefox、WebKit，桌面和触控。安全上下文、能力缺失、权限拒绝、下载取消、会话失效、预览滚出视口和多次开关 |
-| Android | 真机 ARM64 与模拟器。长图、行内图、双指焦点、旋转、系统返回、文件提供方失败、切应用粘贴、临时读取到期、系统复制反馈 |
+| Android | 模拟器。长图、行内图、双指焦点、旋转、系统返回、文件提供方失败、切应用粘贴、临时读取到期、系统复制反馈 |
 | 全部 | 中英文、明暗、窄屏、键盘或读屏。小图、全透明边缘、长图、最大合法图、重复引用、缺图、伪造尺寸提示、只读与离线权限差异 |
 
 ## 本轮决定和实施边界

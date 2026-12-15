@@ -19,6 +19,7 @@ tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
 tempfile = "=3.27.0"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 djhx-memo-core = { path = "../../core" }
 tauri = { version = "=2.12.5", features = ["tray-icon"] }
 tauri-plugin-single-instance = "=2.5.5"

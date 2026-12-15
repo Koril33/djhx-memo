@@ -978,6 +978,7 @@ fn main() {
             export_local_note,
             pick_markdown,
             attachment::pick_local_image,
+            attachment::attachment_action,
             paste::begin_image_paste, paste::image_paste_chunk, paste::finish_image_paste, paste::abandon_image_paste,
             attachment::prepare_local_images,
             frontend_ready,

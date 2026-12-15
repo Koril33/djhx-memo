@@ -79,6 +79,33 @@ export function prepareAttachmentSource(source: string, nodes: readonly ImageNod
   return { transformed, markers, originalOffset, originalLine };
 }
 
+/** Downloads advance a global revision. Keep the fixed viewer sequence until
+ * dismissal, but never retain its grants across a note or session change. */
+export function previewFrameKey(
+  version: string,
+  profile: string,
+  generation: string,
+  selection: string,
+  revision: string,
+  opened: string,
+) {
+  const prefix = `${version}:${profile}:${generation}:${selection}:`;
+  return opened.startsWith(prefix) ? opened : prefix + revision;
+}
+
+/** Only successfully decoded images become actionable. */
+export function describePreview(img: HTMLImageElement, target: HTMLElement) {
+  img.alt = target.dataset.attachmentAlt ?? '';
+  img.referrerPolicy = 'no-referrer';
+  img.draggable = false;
+  img.tabIndex = 0;
+  img.setAttribute('role', 'button');
+  img.setAttribute(
+    'aria-label',
+    [target.dataset.attachmentView, img.alt].filter(Boolean).join(': '),
+  );
+}
+
 /** Only grant-backed placeholders may generate resource requests. At most one
  * resource is loading and four decoded images are retained by this view. */
 export function attachmentViewport(article: HTMLElement, markup: string) {
@@ -108,8 +135,7 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
       const url = target.dataset.attachmentUrl ?? '';
       if (!resource.test(url)) continue;
       const img = article.ownerDocument.createElement('img');
-      img.alt = target.dataset.attachmentAlt ?? '';
-      img.referrerPolicy = 'no-referrer';
+      describePreview(img, target);
       img.decoding = 'async';
       const rev = revision;
       mounted.set(target, img);
