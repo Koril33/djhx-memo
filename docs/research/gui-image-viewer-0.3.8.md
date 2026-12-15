@@ -1,6 +1,6 @@
 # 阳墨随记 0.3.8 · 笔记图片查看与操作
 
-> **0.3.8 设计稿，范围已确认。** [目标规范](../../spec/client/image-input.md#笔记图片查看器)覆盖首屏完整展示、双击局部放大、同篇翻图和简洁入口。 以 0.3.7 为调研基线。下文设计尚未编码、未做四端验收。现行行为仍以 [附件规范](../../spec/attachments.md)、[图片输入与预览](../../spec/client/image-input.md)和 [Web 契约](../../spec/web-client.md)为准。
+> **0.3.8 设计稿，范围已确认。** [目标规范](../../spec/client/image-input.md#笔记图片查看器)覆盖首屏完整展示、双击局部放大、同篇翻图和简洁入口。 以 0.3.7 为调研基线。下文保留设计阶段的调研与取舍。后续实现和实测边界见[开发评审](../reviews/0.3.8-release.md)与[发行记录](../releases/0.3.8-validation.md)。现行行为仍以 [附件规范](../../spec/attachments.md)、[图片输入与预览](../../spec/client/image-input.md)和 [Web 契约](../../spec/web-client.md)为准。
 
 ## 先看使用体验
 

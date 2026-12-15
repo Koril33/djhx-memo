@@ -1,6 +1,6 @@
 # mxm 0.3.8 修复与开发验收计划
 
-**11 项纳入 0.3.8，设计已交叉评审并修订，实施与候选验收进行中。** [设计评审记录](reviews/mxm-0.3.8-design-review.md)与实施后的代码评审分别维护。
+11 项已随 0.3.8 发布。详见[设计评审](reviews/mxm-0.3.8-design-review.md)、[独立代码评审](reviews/0.3.8-release.md)、[双平台候选验证](verification/mxm-0.3.8.md)和[正式包验收](releases/0.3.8-validation.md)。
 
 [双平台实测与 29 项命令矩阵](verification/mxm-0.3.7.md) · [脱敏调用附录](verification/mxm-0.3.7-calls.md) · [目标规范](../spec/cli-stability.md) · [既有 CLI 分阶段验收](cli-development-plan.md)
 

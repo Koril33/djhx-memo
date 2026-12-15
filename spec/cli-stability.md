@@ -1,6 +1,6 @@
 # mxm 0.3.8 行为修订
 
-**0.3.8 候选契约，验收进行中。** 11 项已经过[设计交叉评审](../docs/reviews/mxm-0.3.8-design-review.md)，代码评审与候选验收另行记录。本文补充 [CLI 首版契约](cli-client.md)。仅下列差异以本文为下一版目标，其他行为沿用原契约。现有制品的表现见 [0.3.7 双平台实测](../docs/verification/mxm-0.3.7.md)，复测编号见[开发验收计划](../docs/mxm-stability-plan.md)。本文的目标版本不改变[源码发行版本](release-versioning.md)。
+自 0.3.8 起，下列 11 项差异以本文为准，其他行为沿用[CLI 首版契约](cli-client.md)。问题基线见 [0.3.7 双平台实测](../docs/verification/mxm-0.3.7.md)，修订过程见[设计交叉评审](../docs/reviews/mxm-0.3.8-design-review.md)与[开发验收计划](../docs/mxm-stability-plan.md)。候选和正式包结果见[发行与验收记录](../docs/releases/0.3.8-validation.md)。
 
 ## 范围与已确认决策
 
