@@ -10,6 +10,7 @@ function detectSystem({ userAgent, maxTouchPoints }) {
 
 export function initDownloads() {
   const container = document.getElementById('downloads');
+  const actions = container.closest('.download-actions');
   const split = document.getElementById('download-split');
   const primary = document.getElementById('primary-download');
   const choose = document.getElementById('choose-platform');
@@ -47,10 +48,13 @@ export function initDownloads() {
 
   function fitMenu() {
     if (menu.hidden) return;
-    const button = split.getBoundingClientRect();
-    const below = Math.max(0, document.documentElement.clientHeight - button.bottom - 20);
-    const above = Math.max(0, button.top - 20);
-    const placeAbove = menu.scrollHeight + 2 > below && above > below;
+    // On narrow screens the CLI button occupies a second row. Keep it
+    // reachable on either side of the menu, including after scrolling.
+    const bounds = actions.getBoundingClientRect();
+    const below = Math.max(0, document.documentElement.clientHeight - bounds.bottom - 20);
+    const above = Math.max(0, bounds.top - 20);
+    const stacked = bounds.height > split.offsetHeight + 1;
+    const placeAbove = (stacked && above >= 160) || (menu.scrollHeight + 2 > below && above > below);
     container.dataset.placement = placeAbove ? 'above' : 'below';
     menu.style.setProperty('--menu-space', (placeAbove ? above : below) + 'px');
   }

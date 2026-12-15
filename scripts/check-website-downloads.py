@@ -108,6 +108,50 @@ window.addEventListener('load', () => {
   assert(document.activeElement.dataset.platform === 'linux', 'menu arrow key did not move focus');
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
   assert(menu.hidden && document.activeElement === toggle, 'Escape did not close the menu and restore focus');
+  const cli = document.getElementById('cli-toggle');
+  const dialog = document.getElementById('cli-panel');
+  const anchors = document.querySelectorAll('#hero-title,#download-split,#download-caption,#unsupported,footer');
+  const layout = () => [...anchors].map(el => {
+   const {x, y} = el.getBoundingClientRect();
+   return [x, y];
+  }).join('|');
+  const system = () => dialog.querySelector('[data-cli-system][aria-pressed="true"]');
+  assert(!dialog.open && cli.getAttribute('aria-haspopup') === 'dialog' && cli.getAttribute('aria-controls') === dialog.id,
+    'CLI trigger must announce a closed dialog');
+  toggle.click();
+  const beforeCli = layout();
+  const popup = menu.getBoundingClientRect();
+  const entry = cli.getBoundingClientRect();
+  assert(popup.bottom <= entry.top || popup.top >= entry.bottom, 'platform menu covers the CLI trigger');
+  cli.click();
+  assert(menu.hidden && toggle.getAttribute('aria-expanded') === 'false', 'CLI left the platform menu open');
+  assert(dialog.matches(':modal') && document.activeElement === system(), 'CLI did not focus the active platform in a modal');
+  const checkCli = (os, host) => {
+   const rows = dialog.querySelectorAll('[data-cli]:not([hidden])');
+   assert(dialog.matches(':modal') && system().dataset.cliSystem === os && rows.length === 1 && rows[0].dataset.cli === os,
+     'incorrect CLI platform: ' + os);
+   const script = rows[0].querySelector('[data-script]');
+   assert(script.hostname === host && rows[0].querySelector('[data-package]').hostname === host
+     && rows[0].querySelector('code').textContent.includes(script.href), 'inconsistent CLI source: ' + host);
+   assert(layout() === beforeCli && dialog.scrollWidth <= dialog.clientWidth, 'CLI moved the page or overflowed');
+  };
+  for (const os of ['windows', 'linux']) {
+   dialog.querySelector(`[data-cli-system="${os}"]`).click();
+   checkCli(os, 'memo.djhx.site');
+   const alternate = dialog.querySelector(`[data-cli="${os}"] [data-alternate]`);
+   alternate.click();
+   checkCli(os, 'github.com');
+   if (os === 'windows') alternate.click();
+  }
+  document.getElementById('cli-close').click();
+  assert(!dialog.open && document.activeElement === cli && layout() === beforeCli, 'CLI close did not restore focus and layout');
+  cli.click();
+  checkCli('linux', 'github.com');
+  assert(document.activeElement === system(), 'CLI did not focus the saved platform');
+  // Synthetic key events do not invoke the browser's native Escape action.
+  if (dialog.requestClose) dialog.requestClose();
+  else document.getElementById('cli-close').click();
+  assert(!dialog.open && document.activeElement === cli && layout() === beforeCli, 'CLI dismissal changed focus or layout');
   const desk = document.getElementById('desktop-editor');
   const phone = document.getElementById('phone-editor');
   document.querySelectorAll('#phone-list button')[1].click();
@@ -145,7 +189,7 @@ def main():
     parser.add_argument("--dark", action="store_true")
     parser.add_argument("--language", default="en-US")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--exercise-controls", action="store_true", help="Local build only: exercise language, theme, platform menu, and note demo")
+    parser.add_argument("--exercise-controls", action="store_true", help="Local build only: exercise language, theme, platform menu, CLI dialog, and note demo")
     args = parser.parse_args()
     browser = args.browser
     if not browser:
