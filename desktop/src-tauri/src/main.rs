@@ -28,7 +28,7 @@ mod storage;
 mod storage_backup;
 mod tray_brand;
 mod update;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod window_background;
 
 struct SystemCredentials(String);
@@ -154,9 +154,9 @@ fn set_presentation(
             }),
             _ => None,
         });
-        // Both HWND and WebView2 can briefly be exposed while resizing. Sync
-        // their opaque backgrounds on presentation changes, never per frame.
-        #[cfg(windows)]
+        // Resizing can expose both the host and the webview before the next
+        // document paint. Update both on theme changes, never per frame.
+        #[cfg(any(windows, target_os = "linux"))]
         window
             .set_background_color(Some(window_background::palette(active_theme == "dark")))
             .map_err(|_| "WINDOW_BACKGROUND_FAILED".to_string())?;
@@ -740,19 +740,22 @@ fn open_native_window(
     app.manage(storage::BootstrapPaths(paths.clone()));
     app.manage(effective.clone());
     let preferences = djhx_memo_core::NativePreferences::new(effective);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let window_config = {
         let mut config = window_config;
         let display = preferences.presentation().ok();
         let theme = display.as_ref().map_or("system", |p| p.theme.as_str());
         config.background_color = Some(window_background::initial(theme));
-        // Seed WebView2's preferred colour scheme before the document's
-        // color-scheme meta tag and matchMedia can observe the host default.
-        config.theme = match theme {
-            "dark" => Some(tauri::Theme::Dark),
-            "light" => Some(tauri::Theme::Light),
-            _ => None,
-        };
+        #[cfg(windows)]
+        {
+            // Seed WebView2's preferred colour scheme before the document's
+            // color-scheme meta tag and matchMedia can observe the host default.
+            config.theme = match theme {
+                "dark" => Some(tauri::Theme::Dark),
+                "light" => Some(tauri::Theme::Light),
+                _ => None,
+            };
+        }
         config
     };
     app.manage(preferences);

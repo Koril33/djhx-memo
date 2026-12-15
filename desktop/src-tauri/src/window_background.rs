@@ -1,8 +1,6 @@
 //! The initial native fill is set before the renderer can resolve matchMedia.
 //! From then on the renderer supplies the resolved preference on every change.
 use tauri::utils::config::Color;
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows_sys::core::w;
 
 pub(super) fn palette(dark: bool) -> Color {
     if dark {
@@ -12,7 +10,11 @@ pub(super) fn palette(dark: bool) -> Color {
     }
 }
 
+#[cfg(windows)]
 fn system_dark() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows_sys::core::w;
+
     let mut light = 1u32;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: the key and value strings are NUL-terminated, light has the
@@ -31,6 +33,25 @@ fn system_dark() -> bool {
     result == 0 && light == 0
 }
 
+#[cfg(target_os = "linux")]
+fn system_dark() -> bool {
+    use gtk::prelude::GtkSettingsExt;
+
+    // Called on GTK's main thread before creating the window. Use the local
+    // hint here; the asynchronous portal query can refine it after startup.
+    gtk::Settings::default().is_some_and(|settings| {
+        gtk_prefers_dark(
+            settings.is_gtk_application_prefer_dark_theme(),
+            settings.gtk_theme_name().as_deref(),
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn gtk_prefers_dark(prefer_dark: bool, name: Option<&str>) -> bool {
+    prefer_dark || name.is_some_and(|s| s.to_ascii_lowercase().ends_with("-dark"))
+}
+
 fn is_dark(theme: &str, system: impl FnOnce() -> bool) -> bool {
     match theme {
         "dark" => true,
@@ -46,6 +67,28 @@ pub(super) fn initial(theme: &str) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gtk_startup_uses_the_dark_preference_or_a_dark_theme_name() {
+        assert!(gtk_prefers_dark(true, None));
+        assert!(gtk_prefers_dark(false, Some("Yaru-dark")));
+        assert!(gtk_prefers_dark(false, Some("Adwaita-DARK")));
+        assert!(!gtk_prefers_dark(false, Some("Darkroom")));
+        assert!(!gtk_prefers_dark(false, Some("Yaru")));
+        assert!(!gtk_prefers_dark(false, None));
+    }
+
+    #[test]
+    fn explicit_startup_colors_do_not_query_the_system() {
+        for (theme, expected) in [("dark", true), ("light", false)] {
+            assert_eq!(
+                is_dark(theme, || panic!("unexpected system query")),
+                expected
+            );
+            assert_eq!(initial(theme), palette(expected));
+        }
+    }
 
     #[test]
     fn explicit_preferences_override_system_and_match_css() {
