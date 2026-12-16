@@ -16,7 +16,7 @@
 
 `CredentialStore` 提供 `load(key) -> String?`、`save(key, token) -> bool` 和 `remove(key)`。S2 由 core 以引导上下文、活动数据集、空间及设备组成不透明键，原生回调直接使用该键。保存失败时令牌只留在进程内，UI 提示该状态。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化，UI 不接收秘密或系统凭据键。
 
-`invoke(request_json: String) -> String` 接收 JSON 对象，以 `action` 区分操作。返回 `{"ok":true,"data":...}` 或 `{"ok":false,"error":{"code":"...","message":"...","retryable":false}}`。错误不含正文、密码或 token。
+`invoke(request_json: String) -> String` 接收 JSON 对象，以 `action` 区分操作。返回 `{"ok":true,"data":...}` 或 `{"ok":false,"error":{"code":"...","message":"...","retryable":false}}`。`LOCAL_STORAGE_FAILED` 允许附带[本机错误分类](error-codes.md#本地错误) `storage_cause`，调用方应兼容字段缺失。错误不含正文、密码或 token。
 
 ## 请求与结果
 
@@ -53,6 +53,8 @@ ProfileInfo：`id,kind,label,server_url,user_id,username,device_id,read_only`，
 NoteView：`id,content,title,generation,deleted,purge_state,created_at,updated_at,conflict,save_state,sync_state`。purge_state 为 none/pending/rejected/purged；get 可返回已清空的永久标记，list 不返回 purged。conflict 结构同 OpenAPI；save_state 返回 saved 只表示事务已提交。sync_state 为 local/pending/synced/blocked。另可返回 `redirected_from` 供冲突后焦点迁移。
 
 SyncInfo：`state,pending,last_success,error`。state 为 local/pending/syncing/synced/offline/auth_required/recovery_required/error；error 为可空的稳定错误对象。时间为 RFC3339 字符串或 null。
+
+构造原生客户端状态时，只有会话检查明确返回 `AUTH_REQUIRED` 才据此显示 `auth_required`。读取登记、核验归属或存储恢复检查失败时，保留桥接错误及其分类，不将检查失败视为凭据失效，不清除会话。mxm 继续使用独立的会话状态查询。
 
 sync 的 wait=true 仍返回成功桥接结果与 SyncInfo；认证、网络和协议失败记录于 SyncInfo.error，本地存储不可读等无法构造状态的错误才返回桥接错误。后台任务据此区分需要重试和需要重新登录。
 
