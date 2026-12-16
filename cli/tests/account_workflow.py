@@ -24,11 +24,12 @@ def exercise(exe, server, work, systemd):
         port = sock.getsockname()[1]
     attempts = []
     issued_tokens = []
+    grants = {"/v1/auth/register": 201, "/v1/auth/login": 200}
+    auth_requests = []
     class Proxy(BaseHTTPRequestHandler):
         lose_reply = False
         lose_purge = False
         offline = False
-        logins = 0
         sync_count = 0
         failure = None
         invalid_item = False
@@ -37,6 +38,9 @@ def exercise(exe, server, work, systemd):
 
         def forward(self):
             data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path in grants:
+                # Count attempts even when the server rejects a repeated invite.
+                auth_requests.append(self.path)
             if self.path.startswith("/v1/sync/"):
                 Proxy.sync_count += 1
                 if Proxy.failure:
@@ -74,8 +78,7 @@ def exercise(exe, server, work, systemd):
                 target.request(self.command, self.path, body=data, headers=headers)
                 res = target.getresponse()
                 body = res.read()
-                if "/auth/" in self.path and res.status == 200 and self.path.split("/")[-1] in ("login","register"):
-                    Proxy.logins += 1
+                if res.status == grants.get(self.path):
                     issued_tokens.append(json.loads(body)["token"])
                 if self.path.endswith("/purge") and Proxy.lose_purge and res.status == 200:
                     Proxy.lose_purge = False
@@ -145,24 +148,28 @@ def exercise(exe, server, work, systemd):
                 subprocess.run(["sudo", "-n", "systemd-creds", "encrypt", "--with-key=host", "--name=mxm-unlock",
                                 "-", str(work / "systemd.cred")], input=(unlock+"\n").encode(), check=True)
             address = ["--server", f"http://127.0.0.1:{proxy.server_port}", "--secrets-stdin"]
-            Proxy.failure = (503, "SERVER_BUSY", ["3"])
+            # Allow for slow debug builds while checking a real persisted deadline.
+            wait = 10
+            Proxy.failure = (503, "SERVER_BUSY", [str(wait)])
             enrolled = cli("register", "phase2_user", *address, body=password+"\n"+invite+"\n", rc=1)
             acct = enrolled["profile"]["id"]
             assert enrolled["authenticated"] and enrolled["credential_persistent"] and not enrolled["ok"]
             stalled = enrolled["initial_sync"]
             assert stalled["state"] == "server_busy" and stalled["bootstrap"]["phase"] == "retry_wait"
             assert not stalled["ok"] and "private-detail" not in str(enrolled)
-            assert Proxy.logins == 1 and Proxy.sync_count == 1
+            assert auth_requests == ["/v1/auth/register"] and len(issued_tokens) == 1
+            assert Proxy.sync_count == 1
             before = Proxy.sync_count
             retry = cli("sync", key="must-not-unlock", rc=1)
-            assert retry["state"] == "server_busy" and 0 < retry["retry_after_seconds"] <= 3
+            assert retry["state"] == "server_busy" and 0 < retry["retry_after_seconds"] <= wait
             assert Proxy.sync_count == before
             Proxy.failure = None
-            time.sleep(3.05)
+            time.sleep(retry["retry_after_seconds"] + .05)
             assert cli("list", rc=1)["error"]["code"] == "BOOTSTRAP_NOT_READY"
             assert cli("search", "nothing")["initializing_profile_ids"] == [acct]
-            assert Proxy.logins == 1 and Proxy.sync_count == before
+            assert auth_requests == ["/v1/auth/register"] and Proxy.sync_count == before
             assert cli("sync", managed=systemd)["ok"]
+            assert auth_requests == ["/v1/auth/register"]
             wrong = cli("sync", key="not-the-unlock-key", rc=1)
             assert wrong["error"]["code"] == "CREDENTIAL_DECRYPT_FAILED"
             after = cli("status", key="must-not-unlock")
@@ -181,19 +188,22 @@ def exercise(exe, server, work, systemd):
                 assert observed["state"] == expected and observed["retry_after_seconds"] is None
                 assert "private-detail" not in str(observed)
                 assert cli("status")["sync"]["last_success"] == after["sync"]["last_success"]
-            Proxy.failure = (429, "RATE_LIMITED", ["3"])
+            Proxy.failure = (429, "RATE_LIMITED", [str(wait)])
             throttled = cli("new", "--sync", body="\ufeffscope-marker", rc=1)
             assert throttled["target_sync"] == "pending" and throttled["sync"] == "rate_limited"
             assert throttled["retry"] == "sync" and throttled["local"] == "saved"
             before = Proxy.sync_count
             assert cli("status")["sync"]["pending"] == 1
-            assert cli("sync", rc=1)["state"] == "rate_limited" and Proxy.sync_count == before
+            retry = cli("sync", key="must-not-unlock", rc=1)
+            assert retry["state"] == "rate_limited" and 0 < retry["retry_after_seconds"] <= wait
+            assert Proxy.sync_count == before
             Proxy.failure = None
-            time.sleep(3.05)
+            time.sleep(retry["retry_after_seconds"] + .05)
             assert cli("sync", "--note", throttled["note_id"], "--generation", throttled["generation"])["sync"] == "synced"
             print("PASS restart, retry deadlines, bootstrap, scoped receipts and error redaction", flush=True)
             peer_login = cli("login", "phase2_user", *address, root="peer", body=password)
             assert peer_login["ok"] and peer_login["initial_sync"]["ok"]
+            assert auth_requests == ["/v1/auth/register", "/v1/auth/login"] and len(issued_tokens) == 2
             assert cli("list", root="peer")[0]["id"] == throttled["note_id"]
             assert cli("search", "scope-marker", root="peer")["hits"][0]["note_id"] == throttled["note_id"]
             cli("sync", root="peer")
@@ -206,12 +216,12 @@ def exercise(exe, server, work, systemd):
             vault = work / "cli/site.djhx.memo.cli/state/credentials"
             token_file, = [f for f in vault.glob("*.age") if f.name != "key-check.age"]
             records = token_file.read_bytes()
-            before = Proxy.logins
+            before = len(auth_requests)
             token_file.write_bytes(records[:32])
             try:
                 damaged = cli("login", "phase2_user", *address, body=password, rc=1)
                 assert damaged["error"]["code"] == "CREDENTIAL_DECRYPT_FAILED"
-                assert token_file.read_bytes() == records[:32] and before == Proxy.logins
+                assert token_file.read_bytes() == records[:32] and before == len(auth_requests)
             finally:
                 token_file.write_bytes(records)
             for file in (work / "cli").rglob("*"):
