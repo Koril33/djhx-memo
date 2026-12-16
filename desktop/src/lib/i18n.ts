@@ -30,6 +30,10 @@ export const messages = {
     'zh-CN': '请一次粘贴一张静态图片。',
     en: 'Paste one static image at a time.',
   },
+  dropSingleImage: {
+    'zh-CN': '请一次拖入一张静态 JPEG 或 PNG 图片。',
+    en: 'Drop one static JPEG or PNG image at a time.',
+  },
   spaceUsed: { 'zh-CN': '已用 {used} / {limit}', en: '{used} used / {limit}' },
   localImageBytes: { 'zh-CN': '本机图片占用 {size}', en: 'Local images use {size}' },
   spacePolicy: { 'zh-CN': '查看空间说明', en: 'About image space' },

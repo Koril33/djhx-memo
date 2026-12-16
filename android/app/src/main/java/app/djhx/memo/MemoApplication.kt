@@ -33,6 +33,7 @@ class MemoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        appScope.launch { runCatching { cleanInterruptedPhotos(cacheDir) } }
         appScope.launch { runCatching { backupScheduler.refreshWorker() } }
         val work = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

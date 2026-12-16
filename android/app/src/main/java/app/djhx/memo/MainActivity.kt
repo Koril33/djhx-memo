@@ -262,17 +262,26 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
         }
     }
     val imageSelectionSource = remember { ImageSelectionSource() }
-    var imagePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val token = imagePickerToken
-        imagePickerToken = null
-        if (token != null) model.completeImage(token, uri)
-    }
     BackHandler(model.selecting && !settings) { if (!model.busy) model.cancelSelection() }
     BackHandler(model.editorOpen && !settings) { model.backToList() }
     val profile = model.state.optJSONObject("profile")
     val bootstrap = model.bootstrap
     val readOnly = profile?.optBoolean("read_only") == true || model.selected?.optBoolean("deleted") == true
+    val showInsertImage = model.canInsertImage && !readOnly && !preview
+    val imageEnabled = !model.busy && model.imageEdit == null && !model.updateLocked
+    val insertImage = {
+        more = false
+        model.beginImage(imageSelectionSource.selection(model.content))
+    }
+    model.imageEdit?.let { edit ->
+        key(edit.token) {
+            if (showInsertImage && (!model.updateLocked || edit.shot != null)) {
+                ImageInputPanel(model, edit)
+            } else {
+                LaunchedEffect(edit) { model.completeImage(edit.token, null) }
+            }
+        }
+    }
     val openSettings: (String) -> Unit = { tab ->
         settingsTab = tab
         settings = true
@@ -404,6 +413,14 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                 )
                             }
                         }
+                        if (showInsertImage) {
+                            MemoIconButton(
+                                R.drawable.ic_ui_image,
+                                stringResource(R.string.insert_image),
+                                imageEnabled,
+                                onClick = insertImage
+                            )
+                        }
                         if (model.editorOpen) {
                             MemoIconButton(
                                 if (preview) R.drawable.ic_ui_pencil else R.drawable.ic_ui_eye,
@@ -429,18 +446,13 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     LocalContext provides context,
                                     LocalConfiguration provides menuConfiguration
                                 ) {
-                                    if (model.canInsertImage && !readOnly && !preview) {
+                                    if (showInsertImage) {
                                         MemoMenuItem(
-                                            R.drawable.ic_ui_file_input,
+                                            R.drawable.ic_ui_image,
                                             stringResource(R.string.insert_image),
-                                            !model.busy && imagePickerToken == null && !model.updateLocked
-                                        ) {
-                                            more = false
-                                            model.beginImage(imageSelectionSource.selection(model.content)) { token ->
-                                                imagePickerToken = token
-                                                imagePicker.launch(arrayOf("image/jpeg", "image/png"))
-                                            }
-                                        }
+                                            imageEnabled,
+                                            onClick = insertImage
+                                        )
                                     }
                                     if (model.editorOpen && !preview && !readOnly) {
                                         MemoMenuItem(

@@ -1,6 +1,5 @@
-//! User-event clipboard file transfer. The WebView already receives a platform
-//! File on paste; stream it to a single anonymous file instead of serializing
-//! megabytes as JS arrays/base64 or copying arbitrary clipboard paths.
+//! Paste and drop deliver a WebView File. Stream only its bytes to a single
+//! anonymous file without accepting filesystem paths from the frontend.
 use crate::Backend;
 use std::{
     fs::File,
@@ -28,8 +27,19 @@ pub(super) fn begin_image_paste(
     window: WebviewWindow,
     state: State<Paste>,
     size: u64,
+    dropped: Option<bool>,
 ) -> Result<String, &'static str> {
-    if window.label() != "main" || !window.is_focused().unwrap_or(false) {
+    if window.label() != "main" {
+        return Err(FAILED);
+    }
+    // A trusted DOM drop can land on a visible editor while the file manager
+    // still owns focus. No clipboard or local path is read by this command.
+    let available = if dropped == Some(true) {
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+    } else {
+        window.is_focused().unwrap_or(false)
+    };
+    if !available {
         return Err(FAILED);
     }
     if !(1..=MAX).contains(&size) {
