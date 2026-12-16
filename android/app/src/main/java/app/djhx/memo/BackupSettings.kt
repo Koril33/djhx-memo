@@ -13,9 +13,9 @@ import androidx.compose.ui.unit.dp
 
 /** 只呈现当前任务的选项；文档授权、验证、恢复确认和取消仍由 Activity 的 BackupFiles 持有。 */
 @Composable
-internal fun BackupActions(page: SettingsPage, enabled: Boolean, navigate: (SettingsPage) -> Unit) {
+internal fun BackupActions(page: SettingsPage, access: DataSettingsAccess, navigate: (SettingsPage) -> Unit) {
     val files = LocalBackupFiles.current ?: return
-    val available = enabled && !files.busy
+    val available = access.canUseBackupFiles
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         when (page) {
             SettingsPage.CREATE -> CreateBackup(files, available)
@@ -30,7 +30,7 @@ internal fun BackupActions(page: SettingsPage, enabled: Boolean, navigate: (Sett
                         SettingsRow(
                             R.drawable.ic_ui_calendar_clock,
                             stringResource(R.string.backup_schedule_title),
-                            enabled,
+                            access.canConfigure,
                             onClick = scheduler::show
                         )
                     }

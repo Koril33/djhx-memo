@@ -39,6 +39,11 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
     var pages by rememberSaveable(initialTab) { mutableStateOf(listOf(SettingsPage.fromEntry(initialTab))) }
     val page = pages.last()
     val navigate: (SettingsPage) -> Unit = { pages = pages + it }
+    val dataActions = DataSettingsAccess(
+        modelBusy = model.busy,
+        bootstrapPending = model.bootstrap != null,
+        filesBusy = LocalBackupFiles.current?.busy == true
+    )
     val scroll = SettingsPage.entries.map { rememberLazyListState() }
     val formScroll = rememberLazyListState()
     var register by remember { mutableStateOf(false) }
@@ -324,9 +329,9 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                                 }
                             }
                             SettingsPage.BACKUP, SettingsPage.CREATE, SettingsPage.RESTORE -> item {
-                                BackupActions(page, !model.busy && model.bootstrap == null, navigate)
+                                BackupActions(page, dataActions, navigate)
                             }
-                            SettingsPage.STORAGE -> item { StorageActions(!model.busy) }
+                            SettingsPage.STORAGE -> item { StorageActions(dataActions) }
                             SettingsPage.TRANSFER -> {
                                 item {
                                     SettingsGroup(R.string.export_short) {

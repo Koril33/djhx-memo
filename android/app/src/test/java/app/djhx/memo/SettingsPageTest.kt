@@ -1,9 +1,32 @@
 package app.djhx.memo
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsPageTest {
+    @Test fun unfinishedBootstrapKeepsScheduleAndInspectionAvailableButBlocksBackupAndDatasetSwitch() {
+        val access = DataSettingsAccess(modelBusy = false, bootstrapPending = true, filesBusy = false)
+        assertTrue(access.canConfigure)
+        assertFalse(access.canUseBackupFiles)
+    }
+
+    @Test fun fileWorkDoesNotBlockConfigurationAndIdleAllowsAllActions() {
+        val busy = DataSettingsAccess(modelBusy = false, bootstrapPending = false, filesBusy = true)
+        assertTrue(busy.canConfigure)
+        assertFalse(busy.canUseBackupFiles)
+        val idle = DataSettingsAccess(modelBusy = false, bootstrapPending = false, filesBusy = false)
+        assertTrue(idle.canConfigure)
+        assertTrue(idle.canUseBackupFiles)
+    }
+
+    @Test fun busyModelBlocksConfigurationAndFileActions() {
+        val access = DataSettingsAccess(modelBusy = true, bootstrapPending = false, filesBusy = false)
+        assertFalse(access.canConfigure)
+        assertFalse(access.canUseBackupFiles)
+    }
+
     @Test fun externalEntriesKeepTheirOwnDestinations() {
         assertEquals(SettingsPage.OVERVIEW, SettingsPage.fromEntry("display"))
         assertEquals(SettingsPage.SPACES, SettingsPage.fromEntry("spaces"))

@@ -186,22 +186,38 @@ internal fun PreferenceFileActions() {
     }
 }
 
+/** 暂停和失败的首次初始化同样尚未完成。切换数据集与手动备份共用限制，查看设置不受此限制。 */
+internal class DataSettingsAccess(modelBusy: Boolean, bootstrapPending: Boolean, filesBusy: Boolean) {
+    val canConfigure = !modelBusy
+    val canUseBackupFiles = canConfigure && !bootstrapPending && !filesBusy
+}
+
 @Composable
-internal fun StorageActions(enabled: Boolean) {
+internal fun StorageActions(access: DataSettingsAccess) {
     SettingsGroup {
         LocalStorageInventory.current?.let {
-            SettingsRow(R.drawable.ic_ui_hard_drive, stringResource(R.string.storage_overview), enabled, onClick = it)
+            SettingsRow(
+                R.drawable.ic_ui_hard_drive,
+                stringResource(R.string.storage_overview),
+                access.canConfigure,
+                onClick = it
+            )
         }
         LocalStorageInspection.current?.let {
             SettingsDivider()
-            SettingsRow(R.drawable.ic_ui_search, stringResource(R.string.storage_inspection), enabled, onClick = it)
+            SettingsRow(
+                R.drawable.ic_ui_search,
+                stringResource(R.string.storage_inspection),
+                access.canConfigure,
+                onClick = it
+            )
         }
         LocalBackupFiles.current?.let {
             SettingsDivider()
             SettingsRow(
                 R.drawable.ic_ui_database,
                 stringResource(R.string.backup_switch_dataset),
-                enabled && !it.busy,
+                access.canUseBackupFiles,
                 onClick = it::chooseDataset
             )
         }
