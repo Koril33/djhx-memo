@@ -39,8 +39,12 @@ class AccountSettingsTest {
         @Volatile
         var rounds = 0
 
+        @Volatile
+        var joins = 0
+
         var syncResult = "synced"
         val finish = CompletableDeferred<Unit>()
+        val finishRunning = CompletableDeferred<Unit>()
         private fun profile(id: String) = JSONObject().put("id", id).put("kind", "account")
             .put("label", "$id · https://fixture.invalid").put("username", id)
             .put("server_url", "https://fixture.invalid").put("read_only", false)
@@ -55,9 +59,16 @@ class AccountSettingsTest {
                 assertEquals(active, fields.toMap()["profile_id"])
                 assertEquals(true, fields.toMap()["wait"])
                 assertEquals(true, fields.toMap()["join_running"])
-                rounds++
-                finish.await()
-                JSONObject().put("state", syncResult)
+                if (active == "account-a" && firstAccountSync == "syncing") {
+                    joins++
+                    finishRunning.await()
+                } else {
+                    rounds++
+                    finish.await()
+                }
+                JSONObject().put("state", syncResult).apply {
+                    if (syncResult == "auth_required") put("error", JSONObject().put("code", "AUTH_REQUIRED"))
+                }
             }
             "get" -> JSONObject().put("id", "fixture-note").put("content", "Synthetic saved note")
             "switch" -> {
@@ -164,15 +175,71 @@ class AccountSettingsTest {
                     model.listRefresh.pull(true)
                     assertTrue(model.listRefresh.running)
                     account.firstAccountSync = "synced"
+                    account.finishRunning.complete(Unit)
                 }
                 waitFor { !model.listRefresh.running }
                 assertEquals(1, account.rounds)
+                assertEquals(1, account.joins)
             }
         } finally {
             instrumentation.runOnMainSync {
                 store.clear()
                 PresentationStore(app).update(original)
             }
+        }
+    }
+
+    @Test fun joiningARoundReportsItsAuthFailureEvenWhenTheNextStateIsSynced() {
+        val app = ApplicationProvider.getApplicationContext<MemoApplication>()
+        val store = ViewModelStore()
+        val account = Accounts("syncing").apply { syncResult = "auth_required" }
+        lateinit var model: MemoModel
+        try {
+            instrumentation.runOnMainSync {
+                model = MemoModel(app, account)
+                store.put("join", model)
+                model.listRefresh.pull(true)
+                assertTrue(model.listRefresh.running)
+                account.firstAccountSync = "synced"
+            }
+            waitFor { model.state.optJSONObject("sync")?.optString("state") == "synced" }
+            assertTrue(model.listRefresh.running)
+            account.finishRunning.complete(Unit)
+            waitFor { !model.listRefresh.running }
+            assertEquals(1, account.joins)
+            assertEquals(0, account.rounds)
+            assertEquals(R.string.error_auth_required, model.actionNotice?.resource)
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
+        }
+    }
+
+    @Test fun openingACrossSpaceSearchHitDetachesThePreviousRefresh() {
+        val app = ApplicationProvider.getApplicationContext<MemoApplication>()
+        val store = ViewModelStore()
+        val account = Accounts("synced").apply { syncResult = "error" }
+        lateinit var model: MemoModel
+        try {
+            instrumentation.runOnMainSync {
+                model = MemoModel(app, account)
+                store.put("switch", model)
+                model.listRefresh.pull(true)
+                assertTrue(model.listRefresh.running)
+                model.openSearchHit(JSONObject().put("profile_id", "account-b").put("note_id", "fixture-note"))
+            }
+            waitFor { model.editorOpen && account.active == "account-b" }
+            instrumentation.runOnMainSync {
+                assertFalse(model.listRefresh.running)
+                model.backToList()
+                account.finish.complete(Unit)
+            }
+            instrumentation.runOnMainSync {
+                assertFalse(model.editorOpen)
+                assertNull(model.actionNotice)
+                assertEquals(1, account.rounds)
+            }
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
         }
     }
 

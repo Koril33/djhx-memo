@@ -17,7 +17,7 @@ impl CredentialStore for MemoryCredentials {
     }
 }
 
-fn engine() -> Engine {
+pub(super) fn engine() -> Engine {
     Engine::open(
         std::env::temp_dir().join(format!("djhx-core-test-{}", id())),
         Arc::new(MemoryCredentials::default()),
@@ -237,7 +237,7 @@ fn instance_lock_and_credential_session_replacement_are_safe() {
     );
 }
 
-fn status_server(
+pub(super) fn status_server(
     body: Value,
     status: &str,
     headers: &str,
@@ -403,7 +403,7 @@ fn list_refresh_joins_the_round_before_syncing_is_visible_and_rechecks_selection
             .lock()
             .unwrap()
             .get(&profile.id)
-            .is_none_or(Vec::is_empty)
+            .is_none_or(|round| round.followers.is_empty())
         {
             assert!(Instant::now() < deadline && !pull.is_finished());
             std::thread::sleep(Duration::from_millis(10));

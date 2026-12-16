@@ -367,6 +367,11 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     suspend fun flush(): Boolean = editor.flush()
 
     private fun acceptState(next: JSONObject) {
+        // Opening a cross-space search hit can replace the profile without going through refresh().
+        if (currentProfileId() != next.optJSONObject("profile")?.optString("id")) {
+            listRefresh.invalidate()
+            actionNotice = null
+        }
         state = next
         // Revoke before recomposition or a pending clipboard callback can run,
         // including a 401 which can change the session without switching profiles.
@@ -385,10 +390,8 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         val nextProfileId = next.optJSONObject("profile")?.optString("id")
         acceptState(next)
         if (previousProfileId != nextProfileId) {
-            listRefresh.invalidate()
             cancelSelection()
             dismissTrashUndo()
-            actionNotice = null
             markdownImport.cancel()
             globalSearch.invalidate()
             deviceRecords.invalidate()

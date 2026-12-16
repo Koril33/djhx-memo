@@ -409,7 +409,7 @@ pub(crate) struct Engine {
     auto_blocked: Mutex<HashSet<String>>,
     requested: Mutex<HashSet<String>>,
     manual_requested: Mutex<HashSet<String>>,
-    running: Mutex<HashMap<String, sync::Followers>>,
+    running: Mutex<HashMap<String, sync::RunningRound>>,
     finished: Condvar,
     redirects_seen: Mutex<HashMap<String, Value>>,
     http: reqwest::blocking::Client,
@@ -417,6 +417,7 @@ pub(crate) struct Engine {
     foreground: AtomicBool,
     event: AtomicU64,
     selection_revision: AtomicU64,
+    refresh_revision: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
@@ -518,6 +519,7 @@ impl Engine {
             foreground: AtomicBool::new(true),
             event: AtomicU64::new(1),
             selection_revision: AtomicU64::new(0),
+            refresh_revision: AtomicU64::new(0),
         };
         Ok(this)
     }
@@ -568,6 +570,13 @@ impl Engine {
         } else {
             id
         }
+    }
+    // Called under the registry lock for a switch or a replacement session.
+    // Passive credential expiry invalidates grants separately: its 401 must
+    // still reach a refresh waiting for this selected account.
+    fn invalidate_profile_selection(&self) {
+        self.selection_revision.fetch_add(1, Ordering::SeqCst);
+        self.refresh_revision.fetch_add(1, Ordering::SeqCst);
     }
     fn profile(&self, request: &Value) -> Result<Profile> {
         let registry = lock(&self.registry)?;
@@ -831,7 +840,7 @@ impl Engine {
                 .ok_or_else(|| AppError::new("NOT_FOUND", "空间不存在"))?;
             self.open_db(&target_profile)?;
             if registry.selected != target {
-                self.selection_revision.fetch_add(1, Ordering::SeqCst);
+                self.invalidate_profile_selection();
                 registry.selected = target;
                 *lock(&self.share)? = None;
             }
@@ -872,6 +881,9 @@ impl Engine {
             }
             drop(_activity);
             return self.attachment_usage(profile, selection);
+        }
+        if action == "sync" && !self.cli_mode && request["join_running"] == true {
+            return Ok(json!(self.refresh_sync(request)?));
         }
         let profile = self.profile(request)?;
         if action == "state" {
@@ -930,36 +942,16 @@ impl Engine {
             return self.cli_round(&profile);
         }
         if action == "sync" {
-            let join_running = !self.cli_mode && request["join_running"] == true;
-            let selection = self.selection_revision.load(Ordering::SeqCst);
-            if join_running {
-                if request["wait"] != true
-                    || profile.kind != "account"
-                    || profile.read_only
-                    || request["profile_id"].as_str() != Some(profile.id.as_str())
-                {
-                    return Err(AppError::new("INVALID_REQUEST", "下拉刷新需要当前账号空间"));
-                }
-                self.profile(request)?;
-            } else {
-                lock(&self.auto_blocked)?.remove(&profile.id);
-            }
+            lock(&self.auto_blocked)?.remove(&profile.id);
             if request["wait"].as_bool().unwrap_or(false) {
                 // Return a superseded call's outcome to its caller without writing
                 // the old error into the replacement session's shared SyncInfo.
-                let result = self.synchronize_or_join(&profile, join_running);
+                let result = self.synchronize(&profile);
                 let mut info = self.sync_info(&profile)?;
-                if join_running && self.selection_revision.load(Ordering::SeqCst) != selection {
-                    return Err(AppError::new("PROFILE_CHANGED", "当前空间已变化"));
-                }
-                if let Err(error) = result {
-                    if join_running {
-                        // A later round can already have replaced the shared status.
-                        info.state = self.sync_error_state(&error).into();
-                        info.error = Some(error);
-                    } else if error.code == "SESSION_CHANGED" {
-                        info.error = Some(error);
-                    }
+                if let Err(error) = result
+                    && error.code == "SESSION_CHANGED"
+                {
+                    info.error = Some(error);
                 }
                 return Ok(json!(info));
             } else {

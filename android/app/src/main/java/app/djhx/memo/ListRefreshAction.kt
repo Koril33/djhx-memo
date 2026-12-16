@@ -15,11 +15,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal enum class ListRefreshAction { DISABLED, OFFLINE, FOLLOW, REQUEST }
@@ -39,7 +37,7 @@ internal fun listRefreshAction(
     else -> ListRefreshAction.REQUEST
 }
 
-/** Track only user-requested refreshes. Existing automatic rounds report through the normal state observer. */
+/** A pull owns the indicator and awaits the specific round selected by core. */
 internal class ListRefresh(
     private val model: MemoModel,
     private val gateway: CoreBridge,
@@ -79,12 +77,9 @@ internal class ListRefresh(
         model.viewModelScope.launch {
             try {
                 val outcome = runMemoOperation {
-                    val response = if (intent == ListRefreshAction.FOLLOW) {
-                        snapshotFlow { if (owner === request) model.state.optJSONObject("sync") else null }
-                            .first { it?.optString("state") != "syncing" }
-                    } else {
-                        gateway.obj("sync", "profile_id" to profile, "wait" to true, "join_running" to true)
-                    }
+                    // The normal state poll may skip the end of one round and see a later one.
+                    // Join in core even if the UI has already observed an automatic round.
+                    val response = gateway.obj("sync", "profile_id" to profile, "wait" to true, "join_running" to true)
                     if (owner === request && !blocked()) reload()
                     response
                 }
@@ -93,6 +88,8 @@ internal class ListRefresh(
                 val info = outcome.getOrNull()
                 val code = info?.optJSONObject("error")?.optString("code")
                 when {
+                    info?.optString("state") == "auth_required" -> notice(R.string.error_auth_required)
+                    info?.optString("state") == "recovery_required" -> notice(R.string.error_recovery)
                     code == "SESSION_CHANGED" -> notice(R.string.error_session)
                     info?.optString("state") == "offline" -> notice(R.string.error_network)
                     info?.optString("state") == "error" -> notice(R.string.cloud_error)
