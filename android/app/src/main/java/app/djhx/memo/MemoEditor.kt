@@ -366,7 +366,8 @@ internal class MemoEditor(
         loadNotes()
     }
 
-    private var imageEdit: ImageEdit? = null
+    var imageEdit by mutableStateOf<ImageEdit?>(null)
+        private set
     val hasImageEdit: Boolean get() = imageEdit != null
     val currentEditor: Boolean get() = editorOpen && editorProfileId == currentProfileId()
     internal val canInsertImage: Boolean get() = gateway is CoreGateway && currentEditor &&
@@ -382,7 +383,7 @@ internal class MemoEditor(
         }
         val operation = prepareImageEdit(selection) ?: return
         if (pasted != null) {
-            applyImage(operation, pasted)
+            applyImage(operation, ImageSource.Picked(pasted))
         } else {
             imageEdit = operation
             runCatching { launch(operation.token) }.onFailure { error ->
@@ -419,7 +420,7 @@ internal class MemoEditor(
         return operation
     }
 
-    suspend fun applyImage(operation: ImageEdit, uri: Uri) {
+    suspend fun applyImage(operation: ImageEdit, image: ImageSource) {
         val native = gateway as? CoreGateway ?: return
         val request = operation.request
         val sameProfile = currentProfileId() == request.optString("profile_id")
@@ -429,7 +430,7 @@ internal class MemoEditor(
             return
         }
         val result = try {
-            native.insertImage(request, uri)
+            native.insertImage(request, image)
         } catch (error: CoreFailure) {
             val receipt = gateway.obj(
                 "local_image_receipt",

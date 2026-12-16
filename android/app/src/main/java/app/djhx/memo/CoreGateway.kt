@@ -103,11 +103,13 @@ class CoreGateway(context: Context) : CoreBridge {
         cancel: uniffi.djhx_memo_core.BackupCancellation,
     ): String = withContext(Dispatchers.IO) { core.restoreNativeBackup(verified, target, cancel) }
 
-    internal suspend fun insertImage(request: JSONObject, uri: Uri): JSONObject = withContext(Dispatchers.IO) {
+    internal suspend fun insertImage(request: JSONObject, image: ImageSource): JSONObject = withContext(
+        Dispatchers.IO
+    ) {
         try {
-            withPickedImage(
+            withImageSource(
                 appContext,
-                uri
+                image
             ) { input -> resultData(core.insertLocalImage(request.toString(), input)) as JSONObject }
         } catch (_: SecurityException) {
             throw CoreFailure("ATTACHMENT_READ_FAILED", "")

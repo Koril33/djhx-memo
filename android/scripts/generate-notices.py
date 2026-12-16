@@ -16,12 +16,14 @@ parts = ["Android JVM/AndroidX 第三方软件通知\n\n"
          "Kotlin/coroutines: https://github.com/JetBrains/kotlin / https://github.com/Kotlin/kotlinx.coroutines\n"
          "JNA: https://github.com/java-native-access/jna （本产品选择 Apache-2.0 许可）\n"
          "CommonMark: https://github.com/commonmark/commonmark-java\n"
+         "Auto Value: https://github.com/google/auto\n"
          "Guava: https://github.com/google/guava\n\n"]
 for package in PACKAGES:
     group, artifact, version = package.split(":")
     if package.startswith("org.commonmark:"):
         license_id = "BSD-2-Clause"
-    elif group.startswith(("androidx.", "org.jetbrains", "com.google.guava")) or group == "net.java.dev.jna":
+    elif (group.startswith(("androidx.", "org.jetbrains", "com.google.guava")) or group == "net.java.dev.jna"
+          or package == "com.google.auto.value:auto-value-annotations:1.6.3"):
         license_id = "Apache-2.0"
     else:
         raise SystemExit(f"依赖未完成许可证复核：{package}")

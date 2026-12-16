@@ -7,6 +7,7 @@
   import type { EditorView } from '@codemirror/view';
   import { Transaction } from '@codemirror/state';
   import { splitScroll } from './lib/split-scroll';
+  import { installImageDrop } from './lib/image-drop';
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
   import ShareDialog from './ShareDialog.svelte';
@@ -1667,16 +1668,19 @@
     });
     if (path) notify('exported', { path });
   }
-  async function insertImage(pasted?: File | (() => Promise<File>)): Promise<void> {
+  async function insertImage(input?: File | (() => Promise<File>), dropAt?: number): Promise<void> {
     if (editorPage === 'welcome' || !state?.attachments?.insert || editor.note?.deleted) return;
     const profile_id = state.profile.id;
     if (editor.composing) throw new LocalizedError('finishComposition');
     // Keep an already-visible split view; otherwise focus the source selection.
-    if (effectiveMode === 'preview') setEditorMode('source', false);
-    await tick();
+    if (effectiveMode === 'preview') {
+      setEditorMode('source', false);
+      await tick();
+    }
     const view = sourceView;
     if (!view || view.composing || view.state.doc.toString() !== editor.content) return;
-    const { from, to } = view.state.selection.main;
+    const { from, to } =
+      dropAt === undefined ? view.state.selection.main : { from: dropAt, to: dropAt };
     const source = editor.content;
     const key = documentKey;
     const writing = editor;
@@ -1718,11 +1722,12 @@
         };
         let result: ImageInsertResult;
         try {
-          const raw = pasted
-            ? await pasteImageFile(
-                typeof pasted === 'function' ? await pasted() : pasted,
+          const raw = input
+            ? await transferImageFile(
+                typeof input === 'function' ? await input() : input,
                 request,
-                sameDocument,
+                () => sameDocument() && writing.content === source && !view.compositionStarted,
+                dropAt !== undefined,
               )
             : await native<string | null>('pick_local_image', {
                 requestJson: JSON.stringify(request),
@@ -1768,8 +1773,13 @@
     }
   }
 
-  async function pasteImageFile(file: File, request: object, current: () => boolean) {
-    const id = await native<string>('begin_image_paste', { size: file.size });
+  async function transferImageFile(
+    file: File,
+    request: object,
+    current: () => boolean,
+    dropped: boolean,
+  ) {
+    const id = await native<string>('begin_image_paste', { size: file.size, dropped });
     try {
       for (let i = 0; i < file.size; i += 65536) {
         if (!current()) throw new LocalizedError('profileChanged');
@@ -2358,6 +2368,23 @@
   }
 
   onMount(() => {
+    const stopDrops = installImageDrop(
+      () =>
+        !readOnly &&
+        !transitioning &&
+        !editor.composing &&
+        !sourceView?.compositionStarted &&
+        state?.attachments?.insert &&
+        effectiveMode !== 'preview' &&
+        editorPage !== 'welcome'
+          ? sourceView
+          : undefined,
+      (file, at) =>
+        run(async () => {
+          if (!file) throw new LocalizedError('dropSingleImage');
+          await insertImage(file, at);
+        }),
+    );
     const changedTheme = (event: MediaQueryListEvent) => {
       browserDark = event.matches;
     };
@@ -2381,6 +2408,7 @@
     window.addEventListener('languagechange', changedLanguage);
     window.addEventListener('resize', changedWindow);
     const cleanup = () => {
+      stopDrops();
       clearInterval(appearancePoll);
       clearTimeout(reanchorTimer);
       colorScheme.removeEventListener('change', changedTheme);
