@@ -69,7 +69,12 @@ def exercise(exe, temp):
         def do_GET(self):
             calls.append(self.path)
             if self.headers["Authorization"].removeprefix("Bearer ") in tokens.values():
-                self.answer({"devices": []})
+                if self.path == "/v1/sync/status":
+                    self.answer(dict(protocol_version=2, head_seq="0", epoch=epoch))
+                elif self.path.startswith("/v1/sync/pull?"):
+                    self.answer(dict(changes=[], until="0", next_cursor="0", has_more=False, epoch=epoch))
+                else:
+                    self.answer({"devices": []})
             else:
                 self.answer({"error": {"code": "AUTH_REQUIRED"}}, 401)
 
@@ -120,7 +125,9 @@ def exercise(exe, temp):
         count = len(calls)
         assert run(*alice, data=password, key="wrong", code=1)["error"]["code"] == "CREDENTIAL_DECRYPT_FAILED"
         assert len(calls) == count and check.read_bytes() == first_check
-        a = run(*alice, data=password, key=unlock)["profile"]
+        login = run(*alice, data=password, key=unlock)
+        assert login["authenticated"] and login["initial_sync"]["ok"]
+        a = login["profile"]
         env["WAYLAND_DISPLAY"] = "mxm-test"
         assert run("status", key=unlock, untouched=True)["credential_persistent"]
         assert run("doctor", code=1)["credentials"]["error"] == "CREDENTIAL_LOCKED"
@@ -149,7 +156,9 @@ esac
             env["TEST_SERVICE"] = service
             assert run("--space", "local", "doctor", code=1)["credentials"]["reason"] == reason
         env["TEST_SERVICE"] = "running"
-        b = run(*bob, data=password)["profile"]
+        login = run(*bob, data=password)
+        assert login["authenticated"] and login["initial_sync"]["ok"]
+        b = login["profile"]
         assert b["id"] != a["id"]
         env.pop("WAYLAND_DISPLAY")
         env["TEST_SERVICE"] = "locked"

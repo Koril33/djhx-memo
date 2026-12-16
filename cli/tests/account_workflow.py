@@ -145,18 +145,23 @@ def exercise(exe, server, work, systemd):
                 subprocess.run(["sudo", "-n", "systemd-creds", "encrypt", "--with-key=host", "--name=mxm-unlock",
                                 "-", str(work / "systemd.cred")], input=(unlock+"\n").encode(), check=True)
             address = ["--server", f"http://127.0.0.1:{proxy.server_port}", "--secrets-stdin"]
-            enrolled = cli("register", "phase2_user", *address, body=password+"\n"+invite+"\n")
-            acct = enrolled["profile"]["id"]
-            assert enrolled["credential_persistent"]
             Proxy.failure = (503, "SERVER_BUSY", ["3"])
-            stalled = cli("sync", rc=1)
+            enrolled = cli("register", "phase2_user", *address, body=password+"\n"+invite+"\n", rc=1)
+            acct = enrolled["profile"]["id"]
+            assert enrolled["authenticated"] and enrolled["credential_persistent"] and not enrolled["ok"]
+            stalled = enrolled["initial_sync"]
             assert stalled["state"] == "server_busy" and stalled["bootstrap"]["phase"] == "retry_wait"
+            assert not stalled["ok"] and "private-detail" not in str(enrolled)
+            assert Proxy.logins == 1 and Proxy.sync_count == 1
             before = Proxy.sync_count
             retry = cli("sync", key="must-not-unlock", rc=1)
             assert retry["state"] == "server_busy" and 0 < retry["retry_after_seconds"] <= 3
             assert Proxy.sync_count == before
             Proxy.failure = None
             time.sleep(3.05)
+            assert cli("list", rc=1)["error"]["code"] == "BOOTSTRAP_NOT_READY"
+            assert cli("search", "nothing")["initializing_profile_ids"] == [acct]
+            assert Proxy.logins == 1 and Proxy.sync_count == before
             assert cli("sync", managed=systemd)["ok"]
             wrong = cli("sync", key="not-the-unlock-key", rc=1)
             assert wrong["error"]["code"] == "CREDENTIAL_DECRYPT_FAILED"
@@ -187,7 +192,10 @@ def exercise(exe, server, work, systemd):
             time.sleep(3.05)
             assert cli("sync", "--note", throttled["note_id"], "--generation", throttled["generation"])["sync"] == "synced"
             print("PASS restart, retry deadlines, bootstrap, scoped receipts and error redaction", flush=True)
-            cli("login", "phase2_user", *address, root="peer", body=password)
+            peer_login = cli("login", "phase2_user", *address, root="peer", body=password)
+            assert peer_login["ok"] and peer_login["initial_sync"]["ok"]
+            assert cli("list", root="peer")[0]["id"] == throttled["note_id"]
+            assert cli("search", "scope-marker", root="peer")["hits"][0]["note_id"] == throttled["note_id"]
             cli("sync", root="peer")
             print("PASS encrypted FD registration, wrong-key refusal, independent process authentication",
                   "(systemd encrypted credential)" if systemd else "", flush=True)
@@ -231,6 +239,10 @@ def exercise(exe, server, work, systemd):
             assert "offline write" not in str(offline_report) and "phase2_user" not in str(offline_report)
             newer = cli("edit",direct["note_id"],body="merged before freeze")
             Proxy.offline = False
+            before = Proxy.sync_count
+            ready = cli("login", "phase2_user", *address, body=password)
+            assert ready["ok"] and ready["initial_sync"] is None
+            assert Proxy.sync_count == before and cli("status")["sync"]["pending"] == 1
             previous = cli("sync","--note",direct["note_id"],"--generation",direct["generation"],rc=1)
             assert previous["sync"] == "superseded" and newer["generation"] != direct["generation"]
             saved = cli("new", body="lost reply")

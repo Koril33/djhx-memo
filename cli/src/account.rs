@@ -18,6 +18,9 @@ pub struct Login {
     /// 从 stdin 逐行读取密码、注册邀请码
     #[arg(long)]
     pub secrets_stdin: bool,
+    /// 仅保存登录，稍后运行 mxm sync 初始化云笔记
+    #[arg(long)]
+    pub skip_initial_sync: bool,
 }
 #[derive(Subcommand)]
 pub enum Device {
@@ -47,7 +50,7 @@ pub fn authenticate(
     if register {
         request["invite_code"] = json!(read("注册邀请码")?)
     }
-    let result = s.call(request).inspect_err(|code| {
+    let mut result = s.call(request).inspect_err(|code| {
         if code == "CLI_AUTH_UNCONFIRMED" {
             eprintln!("可能已注册或轮换凭据。请确认账号状态后重新登录，不要再次提交邀请码。");
         }
@@ -61,14 +64,85 @@ pub fn authenticate(
     if let Some(id) = result["profile"]["id"].as_str() {
         s.clear_login_observation(id);
     }
+    // Once the grant is committed a failed initial pull is a partial success.
+    // Never turn it into a second enrollment or a request for another invite.
+    let initial = if args.skip_initial_sync {
+        Value::Null
+    } else {
+        initial_sync(s, &result["profile"]).unwrap_or_else(round_error)
+    };
+    result["authenticated"] = json!(true);
+    result["ok"] = json!(initial.is_null() || initial["ok"] == true);
+    if result["ok"] == false {
+        eprintln!("账号认证已成功，无需再次注册。");
+        match initial["state"].as_str() {
+            Some("auth_required") => eprintln!("会话已失效，请重新登录。"),
+            Some("recovery_required") => eprintln!("同步历史已变化，请用 mxm status 核对空间。"),
+            _ if !initial["summary_error"].is_null() => {
+                eprintln!("同步摘要未保存，请检查本地存储并运行 mxm status。")
+            }
+            _ => {
+                if let Some(seconds) = initial["retry_after_seconds"].as_u64() {
+                    eprintln!("请等待 {seconds} 秒后运行 mxm sync 继续首次同步。");
+                } else {
+                    eprintln!("首次同步未完成，请检查 mxm status 并运行 mxm sync 继续。");
+                }
+            }
+        }
+    }
+    result["initial_sync"] = initial;
     Ok(result)
 }
-pub fn sync(s: &Session) -> Value {
-    // A rejected early retry must not unlock the credential backend or extend the deadline.
-    if s.info["sync"]["retry_after_seconds"]
+
+fn initial_sync(s: &Session, profile: &Value) -> Result<Value> {
+    let id = profile["id"].as_str().ok_or("INVALID_CORE_RESPONSE")?;
+    // The session snapshot predates the grant. Query the actual selected
+    // account, reusing the newly verified in-process token and already read FD.
+    let current = s.call_for(id, json!({"action":"state"}))?;
+    if current["profile"] != *profile || current["credential_persistent"] != true {
+        return Err("SESSION_CHANGED".into());
+    }
+    let mut status = current["sync"].clone();
+    if status["bootstrap"].is_null() {
+        return Ok(Value::Null);
+    }
+    if inactive(&status) || waiting(&status) {
+        status["ok"] = json!(false);
+        return Ok(status);
+    }
+    eprintln!("正在首次同步云笔记，若中断可运行 mxm sync 继续。");
+    let info = s.call_for(
+        id,
+        json!({"action":"sync","wait":true,"bootstrap_only":true}),
+    )?;
+    Ok(round_result(info))
+}
+
+fn waiting(status: &Value) -> bool {
+    status["retry_after_seconds"]
         .as_u64()
         .is_some_and(|n| n > 0)
-    {
+}
+
+fn inactive(status: &Value) -> bool {
+    matches!(
+        status["bootstrap"]["phase"].as_str(),
+        Some("failed" | "paused")
+    )
+}
+
+pub fn sync(s: &Session) -> Value {
+    sync_round(s, false)
+}
+
+/// Only an explicit whole-space sync may resume a stopped initial import.
+pub fn sync_space(s: &Session) -> Value {
+    sync_round(s, true)
+}
+
+fn sync_round(s: &Session, resume: bool) -> Value {
+    // A rejected early retry must not unlock the credential backend or extend the deadline.
+    if waiting(&s.info["sync"]) {
         let mut result = s.info["sync"].clone();
         result["ok"] = json!(false);
         return result;
@@ -84,22 +158,33 @@ pub fn sync(s: &Session) -> Value {
     if let Some(code) = s.access.error() {
         return json!({"state":"credential_error","error":{"code":code},"ok":false});
     }
-    match s.call(json!({"action":"sync","wait":true})) {
-        Err(code) => json!({"state":"error","error":{"code":code},"ok":false}),
-        Ok(mut info) => {
-            let conflicts = info["receipts"]
-                .as_array()
-                .is_some_and(|rows| rows.iter().any(|r| r["sync"] == "conflict"));
-            info["ok"] = json!(
-                info["error"].is_null()
-                    && info["summary_error"].is_null()
-                    && info["bootstrap"].is_null()
-                    && info["state"] == "synced"
-                    && !conflicts
-            );
-            info
-        }
+    if resume
+        && inactive(&s.info["sync"])
+        && let Err(code) = s.call(json!({"action":"resume_bootstrap"}))
+    {
+        return round_error(code);
     }
+    s.call(json!({"action":"sync","wait":true}))
+        .map(round_result)
+        .unwrap_or_else(round_error)
+}
+
+fn round_error(code: String) -> Value {
+    json!({"state":"error","error":{"code":code},"ok":false})
+}
+
+fn round_result(mut info: Value) -> Value {
+    let conflicts = info["receipts"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|r| r["sync"] == "conflict"));
+    info["ok"] = json!(
+        info["error"].is_null()
+            && info["summary_error"].is_null()
+            && info["bootstrap"].is_null()
+            && info["state"] == "synced"
+            && !conflicts
+    );
+    info
 }
 pub fn receipt(
     s: &Session,

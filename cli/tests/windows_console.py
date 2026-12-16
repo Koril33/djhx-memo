@@ -45,6 +45,20 @@ def main(exe, folder):
     calls = []
 
     class Auth(BaseHTTPRequestHandler):
+        def do_GET(self):
+            route = self.path.split("?", 1)[0]
+            calls.append(route)
+            body = {
+                "/v1/sync/status": dict(protocol_version=2, epoch=epoch, head_seq="0"),
+                "/v1/sync/pull": dict(epoch=epoch, changes=[], until="0", next_cursor="0", has_more=False),
+            }[route]
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(self.path)
@@ -125,11 +139,14 @@ def main(exe, folder):
         try:
             enrolled = run(register, password + "\r" + invite + "\r")
             logged_in = run(login, password + "\r")
+            assert enrolled["authenticated"] and enrolled["initial_sync"]["ok"]
+            assert logged_in["authenticated"] and logged_in["initial_sync"] is None
             assert enrolled["profile"]["device_id"] == logged_in["profile"]["device_id"]
             assert logged_in["credential_persistent"]
         finally:
             run(["logout"])
-        assert calls == ["/v1/auth/register", "/v1/auth/login", "/v1/auth/logout"]
+        assert calls == ["/v1/auth/register", "/v1/sync/status", "/v1/sync/pull", "/v1/sync/status",
+                         "/v1/auth/login", "/v1/auth/logout"]
         run(create, unlock + "\r" + unlock + "\r")
         for command in [verify, restore]:
             assert run(command, rc=1, detached=True)["error"]["code"] == "TERMINAL_REQUIRED"

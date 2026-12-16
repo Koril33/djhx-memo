@@ -37,7 +37,13 @@ mxm list --json
 
 ## 账号、空间与同步
 
-`mxm login 用户名` 默认连接官方实例。自建实例使用 `--server https://实例域名`，注册使用 `mxm register 用户名`。默认隐藏输入密码、注册邀请码。无人值守登录或注册可用 `--secrets-stdin` 按行读取密码、邀请码。登录成功后当前空间切到账号；先执行一次 `mxm sync` 完成首次初始化，然后即可离线编辑。CLI 和 GUI 各自登录同一服务器的同一账号，保留各自的设备身份。
+`mxm login 用户名` 默认连接官方实例。自建实例使用 `--server https://实例域名`，注册使用 `mxm register 用户名`。默认隐藏输入密码、注册邀请码。无人值守登录或注册可用 `--secrets-stdin` 按行读取密码、邀请码。CLI 和 GUI 各自登录同一服务器的同一账号，保留各自的设备身份。
+
+登录或注册后，mxm 自动切到目标账号并在前台完成首次笔记同步。命令成功后可直接 `mxm list` 或 `mxm search 关键词`，图片按需下载。重登已就绪账号不会主动推送修改，日常同步仍用 `mxm sync`。大空间或脚本需要延后初始化时，可用 `mxm login 用户名 --skip-initial-sync`，注册同样支持此选项。
+
+若首次同步中断、失败，或旧版登录过的空间尚未初始化，运行 `mxm status` 查看进度，随后用 `mxm sync` 继续。指定其他账号时使用 `mxm --space 空间编号 sync`。遇限流请先等提示的秒数。查询和搜索本身不会联网。
+
+登录和注册的 `--json` 回执中，`authenticated=true` 表示本次认证已成功。若同时 `ok=false`（退出 1），请检查 `initial_sync` 里的错误和等待时间，避免重复注册。已就绪或主动跳过时 `initial_sync=null`。`profile` 和 `credential_persistent` 描述认证完成时的情况。同步期间令牌失效或服务器曾恢复备份时，先用 `mxm status` 核对当前空间与凭据，再按提示继续。详见[首次同步契约](../spec/cli-client.md#039-首次同步)。
 
 ```bash
 mxm space list --json

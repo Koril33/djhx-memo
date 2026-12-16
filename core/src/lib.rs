@@ -912,6 +912,21 @@ impl Engine {
             return self.resolve_conflict(&profile, request);
         }
         if self.cli_mode && action == "sync" && request["wait"] == true {
+            if request["bootstrap_only"] == true {
+                // CLI holds the exclusive dataset lock and has no background sync
+                // worker. Never let a login turn into a push of an existing outbox.
+                if profile.kind != "account" || request["profile_id"].as_str() != Some(&profile.id)
+                {
+                    return Err(AppError::new("PROFILE_CHANGED", "需要当前账号空间"));
+                }
+                let db = self.open_db(&profile)?;
+                if !bootstrap::pending(&db)?
+                    || bootstrap::inactive(&db)?
+                    || !bootstrap::pristine(&db)?
+                {
+                    return Err(bootstrap::not_ready());
+                }
+            }
             return self.cli_round(&profile);
         }
         if action == "sync" {
