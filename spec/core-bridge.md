@@ -12,6 +12,8 @@
 
 ## 入口与凭据
 
+CLI 在登录或注册成功后可对明确的当前账号空间发起 `sync(wait=true, bootstrap_only=true, profile_id)`。仅允许满足首次引导条件的空账号库，已就绪、暂停、失败或不符合首次资格时不能退化为常规增量收发。这条路径复用原同步结果，不改变桌面和 Android 桥接。详见 [mxm 首次同步](cli-client.md#039-首次同步)。
+
 桌面和 Android 使用 `MemoApp.open_native(paths: StoragePaths, application_id: String, credentials: CredentialStore, allow_insecure_http: bool)`，先按[存储引导信息](client-storage.md)打开选定的数据集，再启动同步协调器。路径和应用身份由原生端提供，不能来自笔记正文或前端任意路径。发布构建传入 false，测试或调试构建可显式允许 HTTP。隔离目录构造器 `MemoApp.new(root, credentials, allow_insecure_http)` 不代替原生存储引导。
 
 `CredentialStore` 提供 `load(key) -> String?`、`save(key, token) -> bool` 和 `remove(key)`。S2 由 core 以引导上下文、活动数据集、空间及设备组成不透明键，原生回调直接使用该键。保存失败时令牌只留在进程内，UI 提示该状态。桌面使用系统 keyring，Android 使用 Keystore 加密后持久化，UI 不接收秘密或系统凭据键。
