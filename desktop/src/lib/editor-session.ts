@@ -68,7 +68,8 @@ export class EditorSession {
     return true;
   }
 
-  /** Adopt a native image transaction after the current editor has flushed. */
+  /** Adopt a native image transaction after flushing. When images first save a
+   * draft, retain its key so the saved note keeps the selection and undo history. */
   acceptSavedAttachment(note: Note): void {
     if (this.unsaved || this.composing || this.error || this.saving) {
       throw new InvokeError({ code: 'LOCAL_GENERATION_CONFLICT', message: '', retryable: false });
@@ -76,7 +77,6 @@ export class EditorSession {
     this.note = note;
     this.content = note.content;
     this.committed = note.content;
-    this.requestId = crypto.randomUUID();
     this.changed();
     this.saved();
   }

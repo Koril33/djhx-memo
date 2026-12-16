@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EditorState, Transaction } from '@codemirror/state';
+import { history, isolateHistory, redo, undo } from '@codemirror/commands';
+import { DocumentStates } from './document-states';
 import { EditorSession } from './editor-session';
 import { InvokeError } from './bridge';
 import type { CoreCall, Note, Request } from './types';
@@ -29,6 +32,92 @@ function setup(handler: (req: Request) => Promise<Note>) {
 afterEach(() => vi.useRealTimers());
 
 describe('edit commit buffer', () => {
+  it.each([
+    ['local', ''],
+    ['account-a', '  \n'],
+  ])('keeps one undo step when images first save a draft in %s', async (profile, source) => {
+    const { editor, invoke } = setup(async (req) =>
+      note(String(req.content), String(Number(req.expected_generation) + 1)),
+    );
+    editor.profileId = profile;
+    await editor.open(null);
+    const draft = editor.documentId;
+    const cache = new DocumentStates();
+    let state = EditorState.create({
+      doc: source,
+      selection: { anchor: source.length },
+      extensions: [history()],
+    });
+    cache.activate(draft, 'draft', source, false, state, 0, 0);
+    if (source) editor.edit(source);
+    const image = '![](djhx:attachment/sha256/' + 'a'.repeat(64) + '?h=2&w=3)';
+    const batch = (source ? '\n' : '') + image + '\n\n' + image;
+    await editor.finishLifecycle(async () => {
+      editor.acceptSavedAttachment(note(source + batch));
+      state = state.update({
+        changes: { from: source.length, insert: batch },
+        selection: { anchor: source.length + batch.length },
+        annotations: [Transaction.remote.of(true), isolateHistory.of('full')],
+      }).state;
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(editor.documentId).toBe(`${profile}:note-a`);
+    const activate = () =>
+      cache.activate(
+        editor.documentId,
+        editor.note!.generation,
+        editor.content,
+        true,
+        state,
+        0,
+        0,
+        undefined,
+        editor.draftDocumentId,
+      );
+    expect(activate()).toBeUndefined();
+    expect(state.selection.main.head).toBe(editor.content.length);
+    const dispatch = (tr: Transaction) => {
+      state = tr.state;
+      editor.edit(state.doc.toString());
+    };
+    expect(undo({ state, dispatch })).toBe(true);
+    await editor.flush();
+    expect(editor.committed).toBe(source);
+    expect(activate()).toBeUndefined();
+    expect(redo({ state, dispatch })).toBe(true);
+    await editor.flush();
+    expect(editor.committed).toBe(source + batch);
+    expect(activate()).toBeUndefined();
+    expect(invoke.mock.calls.map(([req]) => [req.action, req.id, req.expected_generation])).toEqual(
+      [
+        ['save', 'note-a', '1'],
+        ['save', 'note-a', '2'],
+      ],
+    );
+    await editor.open(null);
+    expect(editor.documentId).not.toBe(draft);
+    expect(cache.activate(editor.documentId, 'draft', '', false, state, 0, 0)).toBeNull();
+    editor.dispose();
+  });
+
+  it('gives a rescue copy its own identity after an image created the original note', async () => {
+    const { editor, invoke } = setup(async (req) => {
+      if (req.action === 'save') throw new Error('write failed');
+      return { ...note(String(req.content)), id: 'copy' };
+    });
+    await editor.open(null);
+    const draft = editor.documentId;
+    editor.acceptSavedAttachment(note('![](djhx:attachment/sha256/' + 'a'.repeat(64) + ')'));
+    const rescued = editor.content + '\n\nNew text';
+    editor.edit(rescued);
+    await expect(editor.flush()).rejects.toThrow('write failed');
+    await editor.saveAsCopy();
+    expect(editor.documentId).toBe('local:copy');
+    expect(editor.draftDocumentId).not.toBe(draft);
+    expect(invoke.mock.calls[1][0]).toMatchObject({ action: 'create', content: rescued });
+    editor.dispose();
+  });
+
   it.each(['local', 'account-a'])(
     'keeps only the creating draft identity across a delayed save in %s',
     async (profile) => {

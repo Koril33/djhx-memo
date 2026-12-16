@@ -1,7 +1,10 @@
 package app.djhx.memo
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +17,35 @@ internal data class ImageSelection(val start: Int, val end: Int)
 
 internal const val MAX_PICKED_IMAGES = 9
 internal const val MAX_IMAGE_INPUT_BYTES = 64L * 1024 * 1024
+
+/**
+ * Use AndroidX to choose the available picker, but keep every returned ClipData position.
+ * Its default parser collects a set and drops missing URIs, which can silently shorten a batch.
+ * Only an explicit cancellation may finish without an image or an error.
+ */
+internal class ImagePickerContract<I>(private val picker: ActivityResultContract<I, List<Uri>>) :
+    ActivityResultContract<I, Result<ImageSource.Picked?>>() {
+    override fun createIntent(context: Context, input: I): Intent = picker.createIntent(context, input)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Result<ImageSource.Picked?> {
+        if (resultCode == Activity.RESULT_CANCELED) return Result.success(null)
+        return runMemoOperation {
+            if (resultCode != Activity.RESULT_OK || intent == null) throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            // A picker may mirror one clip entry in data. A separate URI would make the batch ambiguous.
+            val clip = intent.clipData
+            val single = intent.data
+            val count = clip?.itemCount ?: 1
+            if (count > MAX_PICKED_IMAGES) throw CoreFailure("ATTACHMENT_BATCH_LIMIT", "")
+            if (count == 0) throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            val uris = List(count) { index ->
+                val uri = if (clip == null) single else clip.getItemAt(index).uri
+                uri?.takeIf { it.scheme == "content" } ?: throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            }
+            if (single != null && single !in uris) throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            ImageSource.Picked(uris)
+        }
+    }
+}
 
 internal class ImageSelectionSource(val takeInsertion: () -> ImageInsertion? = { null }) {
     var editor: android.widget.EditText? = null
