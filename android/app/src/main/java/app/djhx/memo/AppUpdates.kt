@@ -80,9 +80,14 @@ class AppUpdates internal constructor(
     internal var foreground by mutableStateOf(false)
         private set
     private var submissionActive = false
-    private var finishing = false
+    private var finishing by mutableStateOf(false)
+    private var resumePending by mutableStateOf(false)
     var recoveryRequired by mutableStateOf(compatibility.needsCleanup)
         private set
+
+    /** Cleanup alone never blocks editing once core and the foreground state are restored. */
+    internal val coreLocked: Boolean get() = installing || resumePending
+
     internal val systemInstallerCallbacks: Set<String> get() = compatibility.callbacks
     val waitingForSystemInstaller: Boolean get() = installing && compatibility.pending
 
@@ -516,18 +521,19 @@ class AppUpdates internal constructor(
         needsConfirmation = false
         scope.launch {
             // Preserve the binding across a crash until the core has consumed its attempt.
-            try {
+            val cleaned = try {
                 settleAttempt(version, success)
                 preparedVersion = null
-                val cleaned = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     val discarded = compatibility.clear(expectedAttempt)
                     val reset = journal.edit().clearAttempt()
                         .remove("session").remove("continuation").remove("confirmation_pending")
                     discarded && reset.commit()
                 }
-                recoveryRequired = !cleaned
-                if (!cleaned) showInstallError("UPDATE_INSTALL_RECOVERY")
             } catch (_: Exception) {
+                false
+            }
+            if (!cleaned) {
                 recoveryRequired = true
                 showInstallError("UPDATE_INSTALL_RECOVERY")
             }
@@ -539,20 +545,19 @@ class AppUpdates internal constructor(
                     active = activity.get() != null
                     app.gateway.call("foreground", "active" to active)
                 } while (active != (activity.get() != null))
-            } catch (_: CoreException) {
-                recoveryRequired = true
-                showInstallError("UPDATE_SAVE")
-            } catch (_: CoreFailure) {
-                recoveryRequired = true
-                showInstallError("UPDATE_SAVE")
+                // An explicit retry starts with installing=false. Keep the previous
+                // failure visible until both asynchronous recovery steps have returned.
+                resumePending = false
+                recoveryRequired = !cleaned
             } catch (_: Exception) {
+                resumePending = true
                 recoveryRequired = true
                 showInstallError("UPDATE_SAVE")
             } finally {
                 // A new attempt must not race a delayed release from this installation.
-                installing = false
-                finishing = false
                 app.updateExclusion.finishInstallation()
+                finishing = false
+                installing = false
                 refresh()
                 scheduler.wake()
             }

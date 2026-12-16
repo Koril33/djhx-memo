@@ -258,7 +258,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     /** Installation consent temporarily locks editing without dropping its durable buffer. */
-    val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.installing == true
+    val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.coreLocked == true
 
     internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
     internal val canInsertImage: Boolean get() = editor.canInsertImage

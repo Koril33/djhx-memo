@@ -163,7 +163,7 @@ internal class BackupScheduler(private val app: MemoApplication) {
     }
 
     suspend fun runDue() {
-        if (app.updates.installing || !app.updateExclusion.enterStorage()) throw ScheduledBackupBusy()
+        if (app.updates.coreLocked || !app.updateExclusion.enterStorage()) throw ScheduledBackupBusy()
         try {
             executeDue()
         } finally {
