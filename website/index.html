@@ -100,45 +100,60 @@
                 <a class="release-link" data-release-link href="%MEMO_RELEASE_URL%" target="_blank" rel="noopener noreferrer" data-i18n="download.release">GitHub 备用下载与发布说明</a>
               </div>
             </div>
-            <button id="cli-toggle" class="cli-toggle" type="button" aria-expanded="false" aria-controls="cli-panel" hidden>
+            <button id="cli-toggle" class="cli-toggle" type="button" aria-haspopup="dialog" aria-controls="cli-panel" hidden>
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"/></svg>
               <span data-i18n="cli.label">命令行 mxm</span>
-              <svg class="icon" aria-hidden="true"><use href="#chevron-down"/></svg>
             </button>
           </div>
           <p class="download-caption" id="download-caption" hidden></p>
           <p class="unsupported" id="unsupported" data-i18n="download.unsupported">macOS 和 iOS 暂未支持。</p>
-          <div id="cli-panel" class="cli-panel">
-            <div class="cli-tools" hidden>
-              <div class="cli-systems">
-                <button type="button" data-cli-system="linux" aria-pressed="true">Linux x64</button>
-                <button type="button" data-cli-system="windows" aria-pressed="false">Windows x64</button>
-              </div>
-              <button type="button" id="cli-copy">
-                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
-                <span aria-live="polite" data-i18n="cli.copy">复制命令</span>
-              </button>
-            </div>
-            <div data-cli="linux">
-              <noscript>mxm · Linux x64</noscript>
-              <code>curl -fsSL https://memo.djhx.site/install.sh | sh</code>
-              <div class="cli-links">
-                <a data-script href="https://memo.djhx.site/install.sh" target="_blank" rel="noopener noreferrer" data-i18n="cli.script">查看脚本</a>
-                <a data-package href="%MEMO_CLI_LINUX%" download><span data-i18n="cli.get">下载</span> .tar.gz</a>
-                <a data-alternate href="https://github.com/Koril33/djhx-memo/releases/latest/download/install.sh" data-i18n="cli.backup">GitHub 备用</a>
-              </div>
-            </div>
-            <div data-cli="windows">
-              <noscript>mxm · Windows x64</noscript>
-              <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://memo.djhx.site/install.ps1 | iex"</code>
-              <div class="cli-links">
-                <a data-script href="https://memo.djhx.site/install.ps1" target="_blank" rel="noopener noreferrer" data-i18n="cli.script">查看脚本</a>
-                <a data-package href="%MEMO_CLI_WINDOWS%" download><span data-i18n="cli.get">下载</span> .zip</a>
-                <a data-alternate href="https://github.com/Koril33/djhx-memo/releases/latest/download/install.ps1" data-i18n="cli.backup">GitHub 备用</a>
+          <dialog id="cli-panel" aria-labelledby="cli-title">
+            <div class="cli-body">
+              <header class="cli-header">
+                <h2 id="cli-title" data-i18n="cli.title">安装 mxm</h2>
+                <button type="button" id="cli-close" aria-label="关闭" data-i18n-aria="cli.close">
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+              </header>
+              <div class="cli-tools">
+                <div class="cli-systems" role="group" aria-label="安装平台" data-i18n-aria="cli.platform">
+                  <button type="button" data-cli-system="linux" aria-pressed="true">Linux x64</button>
+                  <button type="button" data-cli-system="windows" aria-pressed="false">Windows x64</button>
+                </div>
+                <button type="button" id="cli-copy">
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
+                  <span data-i18n="cli.copy">复制命令</span>
+                </button>
               </div>
             </div>
-            <p class="cli-update"><span data-i18n="cli.update">已安装？</span> <code>mxm update</code></p>
-          </div>
+          </dialog>
+          <details id="cli-fallback">
+            <summary data-i18n="cli.label">命令行 mxm</summary>
+            <div class="cli-commands">
+              <div data-cli="linux">
+                <strong>Linux x64</strong>
+                <code>curl -fsSL https://memo.djhx.site/install.sh | sh</code>
+                <div class="cli-links">
+                  <a data-script href="https://memo.djhx.site/install.sh" target="_blank" rel="noopener noreferrer" data-i18n="cli.script">查看脚本</a>
+                  <a data-package href="%MEMO_CLI_LINUX%" download><span data-i18n="cli.get">下载</span> .tar.gz</a>
+                  <a data-alternate href="https://github.com/Koril33/djhx-memo/releases/latest/download/install.sh" data-i18n="cli.backup">GitHub 备用</a>
+                </div>
+              </div>
+              <div data-cli="windows">
+                <strong>Windows x64</strong>
+                <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://memo.djhx.site/install.ps1 | iex"</code>
+                <div class="cli-links">
+                  <a data-script href="https://memo.djhx.site/install.ps1" target="_blank" rel="noopener noreferrer" data-i18n="cli.script">查看脚本</a>
+                  <a data-package href="%MEMO_CLI_WINDOWS%" download><span data-i18n="cli.get">下载</span> .zip</a>
+                  <a data-alternate href="https://github.com/Koril33/djhx-memo/releases/latest/download/install.ps1" data-i18n="cli.backup">GitHub 备用</a>
+                </div>
+              </div>
+              <p class="cli-update">
+                <span id="cli-notice" role="status"></span>
+                <span><span data-i18n="cli.update">已安装？</span> <code>mxm update</code></span>
+              </p>
+            </div>
+          </details>
         </section>
 
         <div class="preview-stage" id="preview-stage" data-front="phone" hidden>

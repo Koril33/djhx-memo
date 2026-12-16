@@ -2,7 +2,14 @@
 export function initCli() {
   const toggle = document.getElementById('cli-toggle');
   const panel = document.getElementById('cli-panel');
+  if (!panel.showModal) return () => {};
+
+  // Keep a single copy of the release links, including without JavaScript.
+  const fallback = document.getElementById('cli-fallback');
+  panel.querySelector('.cli-body').append(fallback.querySelector('.cli-commands'));
+  fallback.remove();
   const copy = document.getElementById('cli-copy');
+  const notice = document.getElementById('cli-notice');
   const systems = [...panel.querySelectorAll('[data-cli-system]')];
   const platforms = [...panel.querySelectorAll('[data-cli]')].map(row => {
     const command = row.querySelector('code');
@@ -21,7 +28,7 @@ export function initCli() {
   function render() {
     generation++;
     clearTimeout(timer);
-    copy.querySelector('span').textContent = labels['cli.copy'];
+    notice.textContent = '';
     for (const button of systems) {
       button.setAttribute('aria-pressed', String(button.dataset.cliSystem === current));
     }
@@ -35,16 +42,31 @@ export function initCli() {
     }
   }
 
-  function expand(open) {
-    toggle.setAttribute('aria-expanded', String(open));
-    panel.hidden = !open;
-    render();
-  }
-
   toggle.hidden = false;
-  panel.hidden = true;
-  panel.querySelector('.cli-tools').hidden = false;
-  toggle.addEventListener('click', () => expand(panel.hidden));
+  toggle.addEventListener('click', () => {
+    // WebKit doesn't focus a clicked button. Give the dialog a consistent
+    // return target and close the platform menu before entering the top layer.
+    toggle.focus({ preventScroll: true });
+    const root = document.documentElement;
+    root.style.setProperty('--cli-gutter', (window.innerWidth - root.clientWidth) + 'px');
+    for (const button of systems) button.autofocus = button.dataset.cliSystem === current;
+    render();
+    panel.showModal();
+    panel.scrollTop = 0;
+  });
+  panel.addEventListener('close', () => {
+    if (panel.open) return;
+    document.documentElement.style.removeProperty('--cli-gutter');
+    render();
+  });
+  document.getElementById('cli-close').addEventListener('click', () => panel.close());
+  // A selection dragged from the command onto the backdrop isn't a dismissal.
+  let pressedOutside = false;
+  panel.addEventListener('pointerdown', event => { pressedOutside = event.target === panel; });
+  panel.addEventListener('click', event => {
+    if (pressedOutside && event.target === panel) panel.close();
+    pressedOutside = false;
+  });
   for (const button of systems) {
     button.addEventListener('click', () => {
       current = button.dataset.cliSystem;
@@ -55,6 +77,7 @@ export function initCli() {
     // The fallback link becomes a local source switch after enhancement.
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.alternate = '';
     button.addEventListener('click', () => { github = !github; render(); });
     item.alternate.replaceWith(button);
     item.alternate = button;
@@ -68,7 +91,7 @@ export function initCli() {
       await navigator.clipboard.writeText(code.textContent);
       message = 'cli.copied';
     } catch {
-      if (id !== generation) return;
+      if (id !== generation || !panel.open) return;
       const range = document.createRange();
       range.selectNodeContents(code);
       const selection = window.getSelection();
@@ -76,18 +99,11 @@ export function initCli() {
       selection.addRange(range);
       message = 'cli.selected';
     }
-    if (id !== generation) return;
-    const status = copy.querySelector('span');
-    status.textContent = labels[message];
-    timer = setTimeout(() => { status.textContent = labels['cli.copy']; }, 2500);
-  });
-  document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.key !== 'Escape' || panel.hidden) return;
-    // WebKit leaves focus on the document when clicking a button with a mouse.
-    if (!event.target.closest('textarea, [contenteditable], input:not([type=radio])')) {
-      expand(false);
-      toggle.focus();
-    }
+    if (id !== generation || !panel.open) return;
+    notice.textContent = labels[message];
+    // Long commands can put the status below the fold in landscape.
+    notice.scrollIntoView({ block: 'nearest' });
+    timer = setTimeout(() => { notice.textContent = ''; }, 2500);
   });
   return dict => { labels = dict; render(); };
 }
