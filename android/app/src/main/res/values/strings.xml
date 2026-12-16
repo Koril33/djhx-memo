@@ -378,6 +378,8 @@
     <string name="camera_shutter">Take photo</string>
     <string name="camera_retake">Retake</string>
     <string name="camera_use">Use photo</string>
+    <string name="camera_wait_busy">Wait for the current task to finish, then tap Use photo.</string>
+    <string name="camera_wait_update">Editing is paused for an update. Tap Use photo when editing resumes.</string>
     <string name="attachment_image">Local image</string>
     <string name="image_unavailable">Image unavailable: %1$s</string>
     <string name="image_read_failed">Could not read the selected image.</string>

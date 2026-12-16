@@ -282,7 +282,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     }
     model.imageEdit?.let { edit ->
         key(edit.token) {
-            if (showInsertImage && !model.updateLocked) {
+            if (showInsertImage && (!model.updateLocked || edit.shot != null)) {
                 ImageInputPanel(model, edit)
             } else {
                 LaunchedEffect(edit) { model.completeImage(edit.token, null) }

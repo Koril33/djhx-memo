@@ -264,12 +264,15 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
     internal val canInsertImage: Boolean get() = editor.canInsertImage
     internal val imageEdit: ImageEdit? get() = editor.imageEdit
+    internal val cameraWaitMessage: Int? get() = photoWaitMessage(busy, updateLocked)
 
     internal fun beginImage(selection: ImageSelection?, pasted: Uri? = null, launch: (String) -> Unit = {}) = action {
         editor.beginImage(selection, pasted, launch)
     }
 
     internal fun finishImage(token: String, image: ImageSource?) {
+        // A click can already be queued when the button becomes disabled. Keep the pending edit for manual retry.
+        if (image is ImageSource.Capture && !image.canConfirm(imageEdit?.shot, cameraWaitMessage)) return
         val operation = editor.takeImageEdit(token) ?: return
         operation.shot = null
         if (image == null || busy || updateLocked) return

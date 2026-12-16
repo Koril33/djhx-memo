@@ -59,7 +59,8 @@ class ImageInputTest {
             scenario.onActivity {
                 model.edit(text + "!")
                 stale.shot = photo
-                model.confirmPhoto(stale)
+                model.finishImage(stale.token, photo)
+                assertNull(stale.shot)
             }
             await { !model.busy }
             assertEquals(text + "!", model.content)
@@ -68,12 +69,24 @@ class ImageInputTest {
                 model.completeImage(cancelled.token, null)
                 assertSame(current, model.imageEdit)
                 current.shot = photo
+                model.finishImage(current.token, ImageSource.Capture(photo.jpeg.copyOf()))
+                assertSame(photo, current.shot)
+                // The local sync action yields to JNI. A queued click must not consume the preview.
+                model.sync()
+                assertTrue(model.busy)
+                model.finishImage(current.token, photo)
+                assertSame(current, model.imageEdit)
+                assertSame(photo, current.shot)
             }
+            await { !model.busy }
+            assertEquals(text + "!", model.content)
+            assertSame(photo, current.shot)
             scenario.recreate()
             scenario.onActivity {
                 assertSame(current, ViewModelProvider(it)[MemoModel::class.java].imageEdit)
-                model.confirmPhoto(current)
-                model.confirmPhoto(current)
+                model.finishImage(current.token, photo)
+                model.finishImage(current.token, photo)
+                assertNull(current.shot)
             }
             await { !model.busy && model.imageEdit == null }
             val content = model.content

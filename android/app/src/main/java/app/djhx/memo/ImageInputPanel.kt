@@ -59,8 +59,10 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
         }
     }
     if (external) return
-    if (expanded && allowed) {
-        PhotoDialog(edit, onBack = { expanded = false }, onConfirm = { model.confirmPhoto(edit) })
+    if (edit.shot != null || (expanded && allowed)) {
+        PhotoDialog(edit, model.cameraWaitMessage, onBack = { expanded = false }) { photo ->
+            model.finishImage(edit.token, photo)
+        }
         return
     }
     ModalBottomSheet(

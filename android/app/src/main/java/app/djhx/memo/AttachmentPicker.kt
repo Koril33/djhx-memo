@@ -12,6 +12,8 @@ import java.io.InputStream
 
 internal data class ImageSelection(val start: Int, val end: Int)
 
+internal const val MAX_IMAGE_INPUT_BYTES = 64L * 1024 * 1024
+
 internal class ImageSelectionSource {
     var editor: android.widget.EditText? = null
 
@@ -38,9 +40,15 @@ internal sealed interface ImageSource {
 
 internal fun MemoModel.completeImage(token: String, uri: Uri?) = finishImage(token, uri?.let(ImageSource::Picked))
 
-internal fun MemoModel.confirmPhoto(edit: ImageEdit) {
-    finishImage(edit.token, edit.shot ?: return)
+internal fun photoWaitMessage(busy: Boolean, updateLocked: Boolean): Int? = when {
+    updateLocked -> R.string.camera_wait_update
+    busy -> R.string.camera_wait_busy
+    else -> null
 }
+
+/** A retake shares the editor token, so the button must identify the exact frame it displayed. */
+internal fun ImageSource.Capture.canConfirm(reviewed: ImageSource.Capture?, waitMessage: Int?): Boolean =
+    this === reviewed && waitMessage == null
 
 internal class ImageEdit(val revision: Long, val request: JSONObject) {
     val token: String get() = request.getString("request_id")
@@ -77,7 +85,7 @@ private fun importStaging(context: Context): File {
 }
 
 private fun copyBoundedImage(source: InputStream, output: java.io.OutputStream) {
-    val maximum = 64L * 1024 * 1024
+    val maximum = MAX_IMAGE_INPUT_BYTES
     val buffer = ByteArray(64 * 1024)
     var total = 0L
     while (true) {

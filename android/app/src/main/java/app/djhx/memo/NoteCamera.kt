@@ -37,18 +37,24 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 @Composable
-internal fun PhotoDialog(edit: ImageEdit, onBack: () -> Unit, onConfirm: () -> Unit) {
+internal fun PhotoDialog(
+    edit: ImageEdit,
+    waitMessage: Int?,
+    onBack: () -> Unit,
+    onConfirm: (ImageSource.Capture) -> Unit
+) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     var front by rememberSaveable { mutableStateOf(false) }
@@ -73,7 +79,7 @@ internal fun PhotoDialog(edit: ImageEdit, onBack: () -> Unit, onConfirm: () -> U
                     if (photo == null) {
                         LiveCamera(front = front, onSwitch = { front = !front }) { edit.shot = it }
                     } else {
-                        PhotoReview(photo, back, onConfirm)
+                        PhotoReview(photo, waitMessage, back) { onConfirm(photo) }
                     }
                 }
             }
@@ -82,7 +88,12 @@ internal fun PhotoDialog(edit: ImageEdit, onBack: () -> Unit, onConfirm: () -> U
 }
 
 @Composable
-private fun ColumnScope.PhotoReview(photo: ImageSource.Capture, retake: () -> Unit, confirm: () -> Unit) {
+private fun ColumnScope.PhotoReview(
+    photo: ImageSource.Capture,
+    waitMessage: Int?,
+    retake: () -> Unit,
+    confirm: () -> Unit
+) {
     var bitmap by remember(photo) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(photo) { mutableStateOf(false) }
     LaunchedEffect(photo) {
@@ -107,13 +118,22 @@ private fun ColumnScope.PhotoReview(photo: ImageSource.Capture, retake: () -> Un
             else -> CircularProgressIndicator()
         }
     }
+    if (waitMessage != null) {
+        Text(
+            stringResource(waitMessage),
+            Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
     Row(
         Modifier.fillMaxWidth().padding(vertical = 16.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         TextButton(onClick = retake) { Text(stringResource(R.string.camera_retake), color = Color.White) }
-        Button(onClick = confirm, enabled = bitmap != null) { Text(stringResource(R.string.camera_use)) }
+        Button(onClick = confirm, enabled = bitmap != null && waitMessage == null) {
+            Text(stringResource(R.string.camera_use))
+        }
     }
 }
 
@@ -202,7 +222,7 @@ internal fun LiveCamera(
                     scope.launch {
                         runMemoOperation {
                             capture.targetRotation = view.display.rotation
-                            capture.jpeg(context.mainExecutor)
+                            capture.jpeg(context.cacheDir, context.mainExecutor)
                         }
                             .onSuccess(onShot).onFailure { captureFailed = true }
                         shooting = false
@@ -262,21 +282,22 @@ private fun photoCapture(): ImageCapture {
     // Bound the encoded source before allocating it. The normal core pipeline still validates and sanitizes it.
     val strategy = ResolutionStrategy(Size(2048, 1536), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER)
     val resolution = ResolutionSelector.Builder().setResolutionStrategy(strategy).build()
-    return ImageCapture.Builder().setResolutionSelector(resolution).build()
+    return ImageCapture.Builder().setResolutionSelector(resolution).setIoExecutor(photoIo.asExecutor()).build()
 }
 
-private suspend fun ImageCapture.jpeg(executor: Executor): ImageSource.Capture {
-    val target = ByteArrayOutputStream()
+private suspend fun ImageCapture.jpeg(cache: File, executor: Executor) = stagedPhoto(cache) { target ->
     val options = ImageCapture.OutputFileOptions.Builder(target).build()
-    suspendCancellableCoroutine { continuation ->
-        takePicture(
-            options,
-            executor,
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(result: ImageCapture.OutputFileResults) = continuation.resume(Unit)
-                override fun onError(exception: ImageCaptureException) = continuation.resumeWithException(exception)
-            }
-        )
+    withContext(Dispatchers.Main.immediate) {
+        // A canceled preview must not delete the directory underneath CameraX's JPEG/EXIF writer.
+        suspendCoroutine<Unit> { continuation ->
+            takePicture(
+                options,
+                executor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(result: ImageCapture.OutputFileResults) = continuation.resume(Unit)
+                    override fun onError(exception: ImageCaptureException) = continuation.resumeWithException(exception)
+                }
+            )
+        }
     }
-    return withContext(Dispatchers.Default) { ImageSource.Capture(target.toByteArray()) }
 }

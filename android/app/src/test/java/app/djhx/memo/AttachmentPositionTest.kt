@@ -7,6 +7,23 @@ import org.junit.Test
 import uniffi.djhx_memo_core.LocalPreviewNode
 
 class AttachmentPositionTest {
+    @Test fun photoConfirmationRequiresTheDisplayedShotAndAnUnlockedEditor() {
+        val reviewed = ImageSource.Capture(byteArrayOf(1))
+        val retake = ImageSource.Capture(reviewed.jpeg.copyOf())
+        val busy = photoWaitMessage(busy = true, updateLocked = false)
+        val locked = photoWaitMessage(busy = false, updateLocked = true)
+        assertEquals(R.string.camera_wait_busy, busy)
+        assertEquals(R.string.camera_wait_update, locked)
+        assertEquals(locked, photoWaitMessage(busy = true, updateLocked = true))
+        assertEquals(false, reviewed.canConfirm(reviewed, busy))
+        assertEquals(false, reviewed.canConfirm(reviewed, locked))
+        val ready = photoWaitMessage(busy = false, updateLocked = false)
+        assertNull(ready)
+        assertEquals(false, reviewed.canConfirm(null, ready))
+        assertEquals(false, reviewed.canConfirm(retake, ready))
+        assertEquals(true, retake.canConfirm(retake, ready))
+    }
+
     @Test fun viewerDefersUnrelatedTransfersUntilDismissal() {
         val node = LocalPreviewNode(0u, 12u, "example", 23u, 14u, null)
         val pages = PreviewPages(listOf(node), "4")
