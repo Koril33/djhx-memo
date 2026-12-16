@@ -17,6 +17,8 @@ export function decodeCore<T>(raw: string): T {
   return result.data;
 }
 const errorKeys: Record<string, MessageKey> = {
+  STORAGE_OWNERSHIP_MISMATCH: 'storageOwnership',
+  STORAGE_RECOVERY_REQUIRED: 'storageRecovery',
   IME_COMPOSING: 'finishComposition',
   DEVICE_NOT_REVOKED: 'deviceNotRevoked',
   ATTACHMENT_UNSUPPORTED_FORMAT: 'attachmentFormat',
@@ -50,7 +52,6 @@ const errorKeys: Record<string, MessageKey> = {
   CURSOR_INVALID: 'errorCursor',
   PROTOCOL_UNSUPPORTED: 'errorProtocol',
   INVALID_REQUEST: 'errorInvalid',
-  LOCAL_STORAGE_FAILED: 'errorStorage',
   LOCAL_SCHEMA_TOO_NEW: 'errorSchema',
   NOT_FOUND: 'errorMissing',
   NETWORK_UNAVAILABLE: 'errorNetwork',
@@ -68,6 +69,8 @@ const errorKeys: Record<string, MessageKey> = {
 // Native commands expose fixed safe messages. Translate the known surface and never display
 // arbitrary native/server error payloads, which could contain user data or untranslated text.
 const nativeErrorKeys: Record<string, MessageKey> = {
+  STORAGE_OWNERSHIP_MISMATCH: 'storageOwnership',
+  STORAGE_RECOVERY_REQUIRED: 'storageRecovery',
   ATTACHMENT_READ_FAILED: 'attachmentReadFailed',
   ATTACHMENT_UNAVAILABLE: 'attachmentUnavailable',
   IMPORT_READ_FAILED: 'importReadFailed',
@@ -91,17 +94,52 @@ const nativeErrorKeys: Record<string, MessageKey> = {
   '导出任务未完成。': 'errorExport',
   '救援导出未完成。': 'errorExport',
 };
-export function coreErrorText(error: CoreError, language: Language): string {
+const storageMessages = {
+  busy: 'storageBusy',
+  permission: 'storagePermission',
+  full: 'storageFull',
+  corrupt: 'storageCorrupt',
+  io: 'storageIo',
+  database: 'storageDatabase',
+} as const satisfies Record<string, MessageKey>;
+
+interface ErrorMessage {
+  key: MessageKey;
+  code?: string;
+}
+
+function coreMessage({ code, storage_cause: cause }: CoreError): ErrorMessage | null {
+  if (code === 'LOCAL_STORAGE_FAILED') {
+    const key =
+      typeof cause === 'string' && Object.hasOwn(storageMessages, cause)
+        ? storageMessages[cause as keyof typeof storageMessages]
+        : 'errorStorage';
+    return { key, code };
+  }
+  return typeof code === 'string' && Object.hasOwn(errorKeys, code)
+    ? { key: errorKeys[code], code }
+    : null;
+}
+
+/** Only fixed translation keys and allowlisted codes may outlive a failed request. */
+export function fixedErrorMessage(error: unknown): ErrorMessage | null {
+  if (error instanceof InvokeError) return coreMessage(error.detail);
+  if (error instanceof LocalizedError) return { key: error.key };
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+  return Object.hasOwn(nativeErrorKeys, message) ? { key: nativeErrorKeys[message] } : null;
+}
+
+export function errorMessageText(message: ErrorMessage | null, language: Language): string {
   const t = createTranslator(language);
-  if (!Object.hasOwn(errorKeys, error.code)) return t('genericError');
-  return `${t(errorKeys[error.code])} (${error.code})`;
+  if (!message) return t('genericError');
+  return message.code ? `${t(message.key)} (${message.code})` : t(message.key);
+}
+
+export function coreErrorText(error: CoreError, language: Language): string {
+  return errorMessageText(coreMessage(error), language);
 }
 export function errorText(error: unknown, language: Language = 'zh-CN'): string {
-  if (error instanceof InvokeError) return coreErrorText(error.detail, language);
-  const t = createTranslator(language);
-  if (error instanceof LocalizedError) return t(error.key);
-  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
-  return t(Object.hasOwn(nativeErrorKeys, message) ? nativeErrorKeys[message] : 'genericError');
+  return errorMessageText(fixedErrorMessage(error), language);
 }
 export const native = invoke;
 

@@ -3,7 +3,7 @@ use sha2::Digest;
 use std::io::Read;
 
 #[derive(Default)]
-struct MemoryCredentials(Mutex<HashMap<String, String>>);
+pub(super) struct MemoryCredentials(Mutex<HashMap<String, String>>);
 impl CredentialStore for MemoryCredentials {
     fn load(&self, id: String) -> Option<String> {
         self.0.lock().unwrap().get(&id).cloned()
@@ -268,7 +268,7 @@ fn status_server(
     (address, handle)
 }
 
-fn install_account(app: &Engine, server: String) -> Profile {
+pub(super) fn install_account(app: &Engine, server: String) -> Profile {
     let mut profile = account();
     profile.server_url = Some(server);
     app.dataset
@@ -299,6 +299,35 @@ fn only_current_account_revocation_invalidates_picture_selection() {
     assert_ne!(after["selection_revision"], before["selection_revision"]);
     assert_ne!(after["revision"], before["revision"]);
     assert_eq!(app.profile(&json!({})).unwrap().id, profile.id);
+}
+
+#[test]
+fn unreadable_session_registry_is_not_an_expired_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Engine::open(
+        dir.path().join("qa"),
+        Arc::new(MemoryCredentials::default()),
+        true,
+    )
+    .unwrap();
+    let profile = install_account(&app, "http://127.0.0.1:1".into());
+    let request = json!({"action":"state"});
+    let before = app.dispatch(&request).unwrap();
+    let path = app.root.join("profiles.json");
+    let saved = app.root.join("profiles.saved");
+    std::fs::rename(&path, &saved).unwrap();
+    let error = app.dispatch(&request).unwrap_err();
+    assert_eq!(error.code, "LOCAL_STORAGE_FAILED");
+    assert_eq!(error.storage_cause, Some(StorageCause::Io));
+    std::fs::rename(&saved, &path).unwrap();
+    let restored = app.dispatch(&request).unwrap();
+    assert_eq!(restored["sync"], before["sync"]);
+    assert_ne!(restored["sync"]["state"], "auth_required");
+    app.tokens.lock().unwrap().remove(&profile.id);
+    assert_eq!(
+        app.dispatch(&request).unwrap()["sync"]["state"],
+        "auth_required"
+    );
 }
 
 #[test]

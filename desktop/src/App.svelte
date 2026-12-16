@@ -34,15 +34,16 @@
     native,
     confirmSettingsRemoval,
     errorText,
+    errorMessageText,
     coreErrorText,
     decodeCore,
-    InvokeError,
   } from './lib/bridge';
   import { previewFrameKey, type ImageNode } from './lib/attachment-preview';
   import { previewContent } from './lib/preview-content';
   import { imageActions } from './lib/image-actions';
   import { nativePictures } from './lib/native-pictures';
   import { EditorSession } from './lib/editor-session';
+  import { StatusRefresh, type RefreshIssue, type RefreshRequest } from './lib/status-refresh';
   import { NoteNavigation } from './lib/note-navigation';
   import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './lib/draft-focus';
   import { renderMarkdown } from './lib/markdown';
@@ -562,6 +563,12 @@
   let lifecyclePending = false;
   let notice: Message | null = null;
   let failure: unknown = null;
+  let refreshIssue: RefreshIssue | null = null;
+  let lastRefreshError: RefreshIssue | null = null;
+  const statusRefresh = new StatusRefresh((issue) => {
+    refreshIssue = issue;
+    if (issue?.message?.code === 'LOCAL_STORAGE_FAILED') lastRefreshError = issue;
+  });
   let settings = false;
   let settingsTab: Category = 'appearance';
   let settingsNav: SettingsNav;
@@ -687,6 +694,7 @@
   let revoking: string | null = null;
   let revokeError: unknown = null;
   let showImport = false;
+  let pendingBootstrapImport = false;
   let importSource = 'local';
   let imageCopy: {
     source: string;
@@ -699,7 +707,6 @@
   let activeMismatch = false;
   let latestState: AppState | null = null;
   let requestCounter = 0;
-  let stateRequestCounter = 0;
   const processedRedirects = new Set<string>();
   let pendingRedirect: { profile: string; source: string; target: string } | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -924,7 +931,7 @@
           local: t('localOnly'),
           pending: t('pending', { count: state.sync.pending }),
           syncing: t('syncing'),
-          synced: t('synced'),
+          synced: refreshIssue ? t('refreshDelayed') : t('synced'),
           offline: t('offline'),
           auth_required: t('authRequired'),
           recovery_required: t('recoveryRequired'),
@@ -934,11 +941,13 @@
   $: syncSummaryLabel = bootstrapInfo
     ? t('bootstrapTitle')
     : state
-      ? ['pending', 'syncing', 'synced'].includes(state.sync.state)
-        ? t('cloudStatus')
-        : state.sync.state === 'local'
-          ? t('localOnly')
-          : syncLabel
+      ? refreshIssue && ['local', 'pending', 'syncing', 'synced'].includes(state.sync.state)
+        ? t('refreshDelayed')
+        : ['pending', 'syncing', 'synced'].includes(state.sync.state)
+          ? t('cloudStatus')
+          : state.sync.state === 'local'
+            ? t('localOnly')
+            : syncLabel
       : t('opening');
   $: readOnly =
     (noteNavigating && !editor.composing) ||
@@ -1034,40 +1043,56 @@
       busy = false;
     }
   }
-  async function refreshNotes(): Promise<void> {
-    if (!state) return;
+  async function refreshNotes(refresh?: RefreshRequest): Promise<boolean> {
+    if (!state) return false;
     const profileId = state.profile.id;
     const request = ++requestCounter;
+    let readingNote: string | undefined;
+    const current = () =>
+      request === requestCounter &&
+      state?.profile.id === profileId &&
+      (!refresh ||
+        (refresh.current() && (readingNote === undefined || readingNote === editor.note?.id)));
     if (state.sync.bootstrap) {
       notes = [];
-      return;
+      return true;
     }
-    const next = await call<Note[]>({
-      action: 'list',
-      profile_id: profileId,
-      query,
-      deleted: trash,
-    });
-    if (request !== requestCounter || state.profile.id !== profileId) return;
-    notes = next;
-    selection = new Set([...selection].filter((id) => next.some((n) => n.id === id)));
-    if (editor.note) {
-      const selected = notes.find((note) => note.id === editor.note?.id);
-      if (selected) editor.acceptRemote(selected);
-      else {
-        const current = await call<Note>({
+    try {
+      if (refresh) refresh.operation = 'readList';
+      const next = await call<Note[]>({
+        action: 'list',
+        profile_id: profileId,
+        query,
+        deleted: trash,
+      });
+      if (!current()) return false;
+      // Commit the list only once the active note (possibly filtered out) is also available.
+      let selected = next.find((note) => note.id === editor.note?.id);
+      if (editor.note && !selected) {
+        if (refresh) refresh.operation = 'readNote';
+        readingNote = editor.note.id;
+        selected = await call<Note>({
           action: 'get',
           profile_id: profileId,
-          id: editor.note.id,
+          id: readingNote,
         });
-        if (state.profile.id === profileId) editor.acceptRemote(current);
+        if (!current()) return false;
       }
+      notes = next;
+      selection = new Set([...selection].filter((id) => next.some((n) => n.id === id)));
+      if (selected) editor.acceptRemote(selected);
+      return true;
+    } catch (error) {
+      if (refresh && !current()) return false;
+      throw error;
     }
   }
-  async function refreshState(force = false): Promise<void> {
-    const request = ++stateRequestCounter;
+  function refreshState(force = false): Promise<void> {
+    return statusRefresh.run(force, readState);
+  }
+  async function readState(request: RefreshRequest): Promise<boolean> {
     const next = await call<AppState>({ action: 'state' });
-    if (request !== stateRequestCounter) return;
+    if (!request.current()) return false;
     if (state && next.profile.id !== state.profile.id) {
       noteNavigation.cancel();
       invalidateDevices();
@@ -1075,9 +1100,9 @@
         latestState = next;
         activeMismatch = true;
         failure = new LocalizedError('profileChanged');
-        return;
+        return false;
       }
-      await editor.open(null);
+      if (!(await editor.open(null, request.current))) return false;
       enterWelcome();
       documentKey++;
       clearListActions();
@@ -1087,17 +1112,26 @@
       query = '';
     }
     const changed =
-      force || !state || next.profile.id !== state.profile.id || next.event_seq !== state.event_seq;
+      request.reloadList ||
+      !state ||
+      next.profile.id !== state.profile.id ||
+      next.event_seq !== state.event_seq;
     const bootstrapCompleted =
       state?.profile.id === next.profile.id && !!state.sync.bootstrap && !next.sync.bootstrap;
+    // A failed first list read must not consume the deferred import prompt.
+    if (state?.profile.id !== next.profile.id || next.sync.bootstrap)
+      pendingBootstrapImport = false;
+    else if (bootstrapCompleted) pendingBootstrapImport = true;
     if (state?.profile.id === next.profile.id && state?.share_session !== next.share_session)
       invalidateDevices();
     if (state?.profile.id !== next.profile.id) {
+      notes = [];
       invalidateDevices();
       clearListActions();
       clearUndo();
       pendingMarkdown = null;
     }
+    if (changed || bootstrapCompleted) request.requireList();
     state = next;
     editor.profileId = next.profile.id;
     activeMismatch = false;
@@ -1113,11 +1147,13 @@
       if (redirect.profile !== next.profile.id || editor.note?.id !== redirect.source)
         pendingRedirect = null;
       else if (!editor.unsaved && !editor.saving && !editor.composing && !editor.error) {
+        request.operation = 'readNote';
         const target = await call<Note>({
           action: 'get',
           profile_id: redirect.profile,
           id: redirect.target,
         });
+        if (!request.current()) return false;
         // Input typed while this read was in flight is kept; retry migration on the next poll.
         if (
           !editor.unsaved &&
@@ -1126,23 +1162,24 @@
           !editor.error &&
           editor.note?.id === redirect.source
         ) {
-          await editor.open(target);
+          if (!(await editor.open(target, request.current))) return false;
           enterNote();
           documentKey++;
           pendingRedirect = null;
-          notify('conflictOpened');
+          notice = { key: 'conflictOpened' };
         }
       }
     }
-    if (changed || bootstrapCompleted) await refreshNotes();
-    if (
-      bootstrapCompleted &&
-      state?.profile.id === next.profile.id &&
-      next.local_import_count > 0
-    ) {
-      closeSettings();
-      showImport = true;
+    if ((changed || bootstrapCompleted) && !(await refreshNotes(request))) return false;
+    if (!request.current()) return false;
+    if (pendingBootstrapImport) {
+      pendingBootstrapImport = false;
+      if (next.local_import_count > 0) {
+        closeSettings();
+        showImport = true;
+      }
     }
+    return true;
   }
   const noteNavigation = new NoteNavigation({
     prepare: () => editor.flush(),
@@ -1318,7 +1355,7 @@
     if (state?.profile.id === id) return true;
     await editor.flush();
     if (!confirmed && !(await confirmLeaveImages(resume))) return false;
-    stateRequestCounter++;
+    statusRefresh.invalidate();
     await call({ action: 'switch', profile_id: id });
     await editor.open(null);
     enterWelcome();
@@ -1359,7 +1396,7 @@
       throw new LocalizedError('invalidDevice');
     if (authMode === 'register' && !invite.trim()) throw new LocalizedError('missingInvite');
     await editor.flush();
-    stateRequestCounter++;
+    statusRefresh.invalidate();
     try {
       const result = await call<{ import_count: number; profile: Profile }>({
         action: submittedMode,
@@ -1440,7 +1477,7 @@
     await editor.flush();
     if (!profile || profile !== state?.profile.id) return;
     if (!confirmed && !(await confirmLeaveImages(() => logout(true, profile)))) return;
-    stateRequestCounter++;
+    statusRefresh.invalidate();
     const result = await call<{ remote_revoked: boolean }>({
       action: 'logout',
       profile_id: profile,
@@ -2444,14 +2481,9 @@
         poll = setInterval(() => {
           if (polling || busy || lifecyclePending) return;
           polling = true;
-          void refreshState()
-            .catch((error) => {
-              if (!(error instanceof InvokeError && error.detail.code === 'UPDATE_BUSY'))
-                failure = error;
-            })
-            .finally(() => {
-              polling = false;
-            });
+          void refreshState().finally(() => {
+            polling = false;
+          });
         }, 1000);
       } catch (error) {
         failure = error;
@@ -2465,6 +2497,7 @@
   onDestroy(() => {
     draftFocus.cancel();
     editorDisposed = true;
+    statusRefresh.invalidate();
     noteNavigation.cancel();
     ++highlightRequest;
     clearTimeout(highlightTimer);
@@ -2991,6 +3024,12 @@
     {#if state?.profile.read_only}<div class="info-strip">
         {t('readOnlyHelp')}
       </div>{/if}
+    {#if refreshIssue?.warn}
+      <div class="info-strip warning-strip" role="status">
+        {t('refreshRetrying')}
+        {#if refreshIssue.message}{errorMessageText(refreshIssue.message, language)}{/if}
+      </div>
+    {/if}
     {#if failure}<div class="message error-message" role="alert">
         <span>{errorText(failure, language)}</span><button
           aria-label={t('dismiss')}
@@ -3358,6 +3397,10 @@
             <dd>{syncLabel}</dd>
             <dt>{t('lastSync')}</dt>
             <dd>{time(state?.sync.last_success ?? null, language, preferences.timeZone)}</dd>
+            {#if lastRefreshError?.message}
+              <dt>{t('lastRefreshError')}</dt>
+              <dd>{t(lastRefreshError.operation)} · {t(lastRefreshError.message.key)}</dd>
+            {/if}
           </dl>
           {#if runtime && !runtime.tray_available}<p class="help-text">
               {t('trayUnavailable')}

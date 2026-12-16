@@ -186,6 +186,7 @@ fn invalid() -> AppError {
 fn obsolete() -> AppError {
     AppError {
         code: "SESSION_CHANGED".into(),
+        storage_cause: None,
         message: "首次同步空间或会话已变化".into(),
         retryable: true,
     }

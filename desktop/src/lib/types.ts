@@ -2,6 +2,7 @@ export interface CoreError {
   code: string;
   message: string;
   retryable: boolean;
+  storage_cause?: string;
 }
 export interface Conflict {
   source_note_id: string;

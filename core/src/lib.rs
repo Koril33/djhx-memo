@@ -1154,7 +1154,14 @@ impl Engine {
         if status.last_success.is_none() {
             status.last_success = db::get_state(&db, "last_success")?;
         }
-        if profile.kind == "account" && !self.cli_mode && self.token(&profile).is_err() {
+        if profile.kind == "account"
+            && !self.cli_mode
+            && let Err(error) = self.token(&profile)
+        {
+            // Reading the registry can fail before the cached session is checked.
+            if error.code != "AUTH_REQUIRED" {
+                return Err(error);
+            }
             status.state = "auth_required".into();
         } else if status.state == "synced" && status.pending > 0 {
             status.state = "pending".into();

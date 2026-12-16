@@ -658,6 +658,7 @@ pub(crate) fn acknowledge_operation(
             tx.commit()?;
         }
         return Err(AppError {
+            storage_cause: None,
             code: result["error"]["code"]
                 .as_str()
                 .unwrap_or("INTERNAL_ERROR")
