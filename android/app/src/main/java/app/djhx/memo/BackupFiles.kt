@@ -136,7 +136,7 @@ internal class BackupFiles(
     private fun perform(action: suspend () -> Unit) {
         busy = true
         activity.lifecycleScope.launch {
-            if (app.updates.installing || !app.updateExclusion.enterStorage()) {
+            if (app.updates.coreLocked || !app.updateExclusion.enterStorage()) {
                 busy = false
                 show(R.string.preferences_busy)
                 return@launch
