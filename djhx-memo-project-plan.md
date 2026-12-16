@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 0.3.9 待集成修复
+
+桌面端空闲时偶发 `LOCAL_STORAGE_FAILED`。修复 Windows 在 SQLite 清理辅助文件时的检查竞争，区分后台刷新与正文保存失败，保留真实存储异常和会话校验结果。详见[桌面后台状态刷新](spec/product-v1.md#桌面后台状态刷新)及[复现和回归记录](docs/verification/idle-storage-0.3.9.md)。本条只跟踪此项修复，未发布。
+
 ## 历史发行范围
 
 ### 0.3.8
