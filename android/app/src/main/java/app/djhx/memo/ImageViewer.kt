@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -52,7 +51,12 @@ internal fun ImageViewer(
             index += step
         }
     }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // A floating dialog can measure the full display but clip its bottom controls at
+    // the system bars. Let ViewerPage apply safeDrawingPadding to the full window once.
+    LocalizedDialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
         // A position owns the decoded bitmap, grant, transform, output callback
         // and information sheet. Switching cancels the previous request scope.
         key(index) {
