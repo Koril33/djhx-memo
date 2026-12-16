@@ -378,8 +378,14 @@ impl Session {
         Ok(result)
     }
 
-    pub fn call(&self, mut request: Value) -> Result<Value> {
-        request["profile_id"] = json!(self.space);
+    pub fn call(&self, request: Value) -> Result<Value> {
+        self.call_for(&self.space, request)
+    }
+
+    /// A login can change the selected account. Bind subsequent calls to the
+    /// resulting ID, letting core reject a mismatch without changing selection.
+    pub fn call_for(&self, profile: &str, mut request: Value) -> Result<Value> {
+        request["profile_id"] = json!(profile);
         invoke(&self.app, request)
     }
     pub fn switch(&self, id: &str) -> Result<Value> {

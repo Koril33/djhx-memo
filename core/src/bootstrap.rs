@@ -168,7 +168,7 @@ pub(crate) fn unstage(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-fn pristine(db: &Connection) -> Result<bool> {
+pub(super) fn pristine(db: &Connection) -> Result<bool> {
     Ok(!db.query_row("SELECT EXISTS(SELECT 1 FROM notes) OR EXISTS(SELECT 1 FROM note_shadows) OR EXISTS(SELECT 1 FROM outbox) OR EXISTS(SELECT 1 FROM purge_requests) OR EXISTS(SELECT 1 FROM imports) OR EXISTS(SELECT 1 FROM local_requests) OR EXISTS(SELECT 1 FROM redirects) OR EXISTS(SELECT 1 FROM sync_state WHERE key='cursor')", [], |r| r.get::<_, bool>(0))?)
 }
 
@@ -727,6 +727,46 @@ fn activate(run: &Run<'_>, db: &mut Connection, job: &Job) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_initial_sync_rejects_stale_stopped_and_nonempty_spaces_before_network() {
+        let root = tempfile::tempdir().unwrap();
+        let mut engine =
+            Engine::open(root.path().join("qa"), Arc::new(TestCredentials), true).unwrap();
+        engine.cli_mode = true;
+        let profile = Profile {
+            id: id(),
+            kind: "account".into(),
+            server_url: Some("https://example.invalid".into()),
+            username: Some("fixture".into()),
+            user_id: Some(id()),
+            device_id: Some(id()),
+            read_only: false,
+            ..Profile::local()
+        };
+        {
+            let mut registry = engine.registry.lock().unwrap();
+            registry.selected = profile.id.clone();
+            engine.dataset.add_fixture(&mut registry, profile.clone());
+        }
+        let checked = |profile_id: &str| {
+            engine.dispatch(&json!({"action":"sync","wait":true,"bootstrap_only":true,"profile_id":profile_id}))
+                .unwrap_err().code
+        };
+        let db = engine.open_db(&profile).unwrap();
+        assert_eq!(checked("local"), "PROFILE_CHANGED");
+        db::set_state(&db, "bootstrap", "complete").unwrap();
+        assert_eq!(checked(&profile.id), "BOOTSTRAP_NOT_READY");
+        db::set_state(&db, "bootstrap", "pending").unwrap();
+        engine.control_bootstrap(&profile, true).unwrap();
+        assert_eq!(checked(&profile.id), "BOOTSTRAP_NOT_READY");
+        assert!(Job::read(&db).unwrap().unwrap().paused);
+        engine.control_bootstrap(&profile, false).unwrap();
+        assert!(!inactive(&db).unwrap());
+        db::set_state(&db, "cursor", "7").unwrap();
+        assert_eq!(checked(&profile.id), "BOOTSTRAP_NOT_READY");
+        assert_eq!(db::get_state(&db, "cursor").unwrap().as_deref(), Some("7"));
+    }
 
     #[test]
     fn activation_rolls_back_notes_shadows_fts_and_cursor_together() {
