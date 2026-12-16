@@ -5,11 +5,26 @@ use serde_json::{Value, json};
 pub(crate) const MAX_CONTENT: usize = 1_048_576;
 pub(crate) type Result<T> = std::result::Result<T, AppError>;
 
+/// Local diagnostic metadata. Neither native error text nor server-provided
+/// fields are trusted as a storage classification or a reason to replay writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StorageCause {
+    Busy,
+    Full,
+    Permission,
+    Corrupt,
+    Io,
+    Database,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AppError {
     pub code: String,
     pub message: String,
     pub retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage_cause: Option<StorageCause>,
 }
 
 impl AppError {
@@ -18,6 +33,7 @@ impl AppError {
             code: code.into(),
             message: message.into(),
             retryable: false,
+            storage_cause: None,
         }
     }
     pub fn network() -> Self {
@@ -25,28 +41,130 @@ impl AppError {
             code: "NETWORK_UNAVAILABLE".into(),
             message: "网络暂时不可用，已保存的本地内容不受影响".into(),
             retryable: true,
+            storage_cause: None,
         }
     }
 }
 impl From<rusqlite::Error> for AppError {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::new(
-            "LOCAL_STORAGE_FAILED",
-            "本地数据库操作失败，请保留编辑内容后重试",
-        )
+    fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::*;
+        let cause = match error.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => StorageCause::Busy,
+            Some(DiskFull) => StorageCause::Full,
+            Some(PermissionDenied | ReadOnly) => StorageCause::Permission,
+            Some(DatabaseCorrupt | NotADatabase) => StorageCause::Corrupt,
+            Some(SystemIoFailure | CannotOpen) => StorageCause::Io,
+            _ => StorageCause::Database,
+        };
+        Self {
+            storage_cause: Some(cause),
+            ..Self::new(
+                "LOCAL_STORAGE_FAILED",
+                "本地数据库操作失败，请保留编辑内容后重试",
+            )
+        }
     }
 }
 impl From<std::io::Error> for AppError {
-    fn from(_: std::io::Error) -> Self {
-        Self::new(
-            "LOCAL_STORAGE_FAILED",
-            "无法读写本地文件，请检查权限和剩余空间",
-        )
+    fn from(error: std::io::Error) -> Self {
+        use std::io::ErrorKind::*;
+        let cause = match error.kind() {
+            #[cfg(windows)]
+            _ if matches!(error.raw_os_error(), Some(32 | 33)) => StorageCause::Busy,
+            ResourceBusy | WouldBlock => StorageCause::Busy,
+            StorageFull | QuotaExceeded => StorageCause::Full,
+            PermissionDenied | ReadOnlyFilesystem => StorageCause::Permission,
+            _ => StorageCause::Io,
+        };
+        Self {
+            storage_cause: Some(cause),
+            ..Self::new(
+                "LOCAL_STORAGE_FAILED",
+                "无法读写本地文件，请检查权限和剩余空间",
+            )
+        }
     }
 }
 impl From<serde_json::Error> for AppError {
     fn from(_: serde_json::Error) -> Self {
         Self::new("INVALID_REQUEST", "数据格式不符合要求")
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use rusqlite::{Connection, ffi};
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn storage_errors_expose_a_category_without_native_error_details() {
+        let check = |error: AppError, expected: &str| {
+            let value = json!(error);
+            assert_eq!(value["code"], "LOCAL_STORAGE_FAILED");
+            assert_eq!(value["storage_cause"], expected);
+            assert_eq!(value["retryable"], false);
+            assert!(!value.to_string().contains("private"));
+        };
+        for (code, cause) in [
+            (ffi::SQLITE_BUSY_SNAPSHOT, "busy"),
+            (ffi::SQLITE_LOCKED, "busy"),
+            (ffi::SQLITE_FULL, "full"),
+            (ffi::SQLITE_READONLY, "permission"),
+            (ffi::SQLITE_PERM, "permission"),
+            (ffi::SQLITE_CORRUPT, "corrupt"),
+            (ffi::SQLITE_NOTADB, "corrupt"),
+            (ffi::SQLITE_IOERR, "io"),
+            (ffi::SQLITE_CANTOPEN, "io"),
+            (ffi::SQLITE_CONSTRAINT, "database"),
+        ] {
+            let error =
+                rusqlite::Error::SqliteFailure(ffi::Error::new(code), Some("private".into()));
+            check(error.into(), cause);
+        }
+        check(rusqlite::Error::InvalidQuery.into(), "database");
+        for (kind, cause) in [
+            (ErrorKind::WouldBlock, "busy"),
+            (ErrorKind::StorageFull, "full"),
+            (ErrorKind::PermissionDenied, "permission"),
+            (ErrorKind::NotFound, "io"),
+        ] {
+            check(Error::new(kind, "private").into(), cause);
+        }
+        #[cfg(windows)]
+        for (code, cause) in [(5, "permission"), (32, "busy"), (33, "busy")] {
+            check(Error::from_raw_os_error(code).into(), cause);
+        }
+        for error in [
+            AppError::new("LOCAL_STORAGE_FAILED", "unknown"),
+            AppError::network(),
+        ] {
+            assert!(json!(error).get("storage_cause").is_none());
+        }
+    }
+
+    #[test]
+    fn sqlite_writer_contention_is_busy_without_replaying_the_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let first = Connection::open(&path).unwrap();
+        let second = Connection::open(&path).unwrap();
+        first
+            .execute_batch("CREATE TABLE items (id INTEGER); BEGIN IMMEDIATE")
+            .unwrap();
+        second.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let error = AppError::from(
+            second
+                .execute("INSERT INTO items VALUES(1)", [])
+                .unwrap_err(),
+        );
+        assert_eq!(error.storage_cause, Some(StorageCause::Busy));
+        assert!(!error.retryable);
+        first.execute_batch("COMMIT").unwrap();
+        let count: i64 = second
+            .query_row("SELECT count(*) FROM items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }
 

@@ -830,6 +830,46 @@ fn transfer_error(response: Response) -> TransferResult {
 mod tests {
     use super::*;
 
+    // Remove the periodic waits to exercise short-lived WAL connections.
+    // Keep this timing-dependent stress run separate from deterministic CI tests.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Windows idle storage stress"]
+    fn windows_idle_state_during_empty_attachment_checks() {
+        use crate::tests::{MemoryCredentials, install_account};
+        let root = tempfile::tempdir().unwrap();
+        let app = Engine::open(
+            root.path().join("qa"),
+            Arc::new(MemoryCredentials::default()),
+            true,
+        )
+        .unwrap();
+        let profile = install_account(&app, "http://127.0.0.1:1".into());
+        {
+            let db = app.open_db(&profile).unwrap();
+            let epoch = id();
+            db::set_state(&db, "epoch", &epoch).unwrap();
+            db::set_state(&db, "attachment_epoch", &epoch).unwrap();
+            db::set_state(&db, "attachment_enabled", "1").unwrap();
+            assert!(enabled(&db).unwrap() && !bootstrap::pending(&db).unwrap());
+        }
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                for _ in 0..1900 {
+                    assert_eq!(app.attachment_step(None).unwrap(), None);
+                }
+            });
+            barrier.wait();
+            for _ in 0..750 {
+                let state = app.dispatch(&json!({"action":"state"})).unwrap();
+                assert_ne!(state["sync"]["state"], "auth_required");
+            }
+        });
+        app.dataset.verify_session(&profile).unwrap();
+    }
+
     #[test]
     fn cloud_usage_rejects_invalid_limits_but_accepts_over_quota() {
         let maximum = (1_u64 << 53) - 1;

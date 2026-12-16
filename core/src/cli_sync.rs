@@ -179,6 +179,7 @@ impl Attempt {
         value["retry_after_seconds"] = json!(wait);
         value["error"] = json!(error.map(|code| AppError {
             code: code.into(),
+            storage_cause: None,
             message: sync::public_message(code).into(),
             retryable: self.retryable
         }));

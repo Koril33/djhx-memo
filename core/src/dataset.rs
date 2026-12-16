@@ -1424,9 +1424,33 @@ fn check_db_files(path: &Path) -> Result<()> {
         "notes.sqlite-shm",
         "notes.sqlite-journal",
     ] {
-        file_exists(&parent.join(name))?;
+        let sidecar = parent.join(name);
+        #[cfg(windows)]
+        check_windows_sidecar(|| file_exists(&sidecar))?;
+        #[cfg(not(windows))]
+        file_exists(&sidecar)?;
     }
     Ok(())
+}
+
+// The last SQLite connection can be unlinking a WAL/SHM file just as
+// symlink_metadata opens it. Windows can report access denied in this gap.
+// Recheck only these optional files, never accept a failed check as absence.
+#[cfg(any(windows, test))]
+fn check_windows_sidecar(mut check: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
+    let mut delays = [1, 4, 12].into_iter();
+    loop {
+        match check() {
+            Ok(_) => return Ok(()),
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                let Some(ms) = delays.next() else {
+                    return Err(e);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 pub(crate) fn verify_identity(db: &Connection, dataset: &str, entry: &Entry) -> Result<()> {
@@ -1507,6 +1531,42 @@ mod tests {
 
     fn open(paths: &StoragePaths) -> (Dataset, Registry, File) {
         Dataset::open(paths, APPLICATION_ID, true).unwrap()
+    }
+
+    #[test]
+    fn windows_sidecar_rechecks_only_delete_and_sharing_races() {
+        for (code, present) in [(5, false), (32, true), (33, false)] {
+            let mut results = [Err(io::Error::from_raw_os_error(code)), Ok(present)].into_iter();
+            check_windows_sidecar(|| results.next().unwrap()).unwrap();
+            assert!(results.next().is_none());
+        }
+        let mut calls = 0;
+        let error = check_windows_sidecar(|| {
+            calls += 1;
+            Err(io::Error::from_raw_os_error(5))
+        })
+        .unwrap_err();
+        assert_eq!((calls, error.raw_os_error()), (4, Some(5)));
+        let mut results = [Err(io::Error::from_raw_os_error(5)), Err(invalid())].into_iter();
+        let error = check_windows_sidecar(|| results.next().unwrap()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn sidecars_are_optional_but_must_be_regular_files_and_main_is_required() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("notes.sqlite");
+        assert!(check_db_files(&path).is_err());
+        File::create(&path).unwrap();
+        check_db_files(&path).unwrap();
+        for suffix in ["wal", "shm", "journal"] {
+            let sidecar = temp.path().join(format!("notes.sqlite-{suffix}"));
+            fs::create_dir(&sidecar).unwrap();
+            assert!(check_db_files(&path).is_err());
+            fs::remove_dir(&sidecar).unwrap();
+            File::create(&sidecar).unwrap();
+            check_db_files(&path).unwrap();
+        }
     }
 
     fn account(label: &str, url: &str) -> Profile {
