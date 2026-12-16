@@ -209,8 +209,8 @@
     <string name="empty_notes_quiet">还没有笔记</string>
     <string name="export_trash">导出回收站</string>
     <string name="export_space">导出当前空间</string>
-    <string name="export_trash_zip">导出回收站 ZIP</string>
-    <string name="export_note_set_zip">导出笔记集 ZIP</string>
+    <string name="export_trash_zip">导出回收站 (ZIP)</string>
+    <string name="export_note_set_zip">导出笔记 (ZIP)</string>
     <string name="export_current_note">导出当前笔记</string>
     <string name="export_expired">导出请求无法恢复，请打开笔记重新导出。未改用当前笔记写入旧请求。</string>
     <string name="export_short">导出</string>
@@ -377,7 +377,10 @@
     <string name="camera_wait_update">更新期间已暂停编辑，恢复后请点「使用照片」。</string>
     <string name="attachment_image">本机图片</string>
     <string name="image_unavailable">图片不可用：%1$s</string>
-    <string name="image_read_failed">无法读取所选图片。</string>
+    <string name="image_pick_hint">可选 JPEG、PNG 图片，每次最多 %1$d 张。</string>
+    <string name="image_pending_limit">待上传的图片过多，请同步后重试。</string>
+    <string name="image_batch_limit">一次最多选择 9 张图片，本次未插入图片。</string>
+    <string name="image_read_failed">无法读取所选图片，请重新选择或从文件插入。</string>
     <string name="image_input_too_large">图片超过 64 MiB。</string>
     <string name="image_format_failed">请选择静态 JPEG 或 PNG 图片。</string>
     <string name="image_resize_needed">请缩小图片后重试。</string>

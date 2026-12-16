@@ -6,6 +6,7 @@
   import Editor from './Editor.svelte';
   import type { EditorView } from '@codemirror/view';
   import { Transaction } from '@codemirror/state';
+  import { isolateHistory } from '@codemirror/commands';
   import { splitScroll } from './lib/split-scroll';
   import { installImageDrop, type DroppedImage, type NativeImageDrop } from './lib/image-drop';
   import GlobalSearch from './GlobalSearch.svelte';
@@ -1815,7 +1816,7 @@
           view.dispatch({
             changes: { from, to, insert: result.note.content.slice(from, end) },
             selection: { anchor: end },
-            annotations: Transaction.remote.of(true),
+            annotations: [Transaction.remote.of(true), isolateHistory.of('full')],
             scrollIntoView: true,
           });
         }
@@ -1829,18 +1830,24 @@
   }
 
   async function transferImageFile(
-    file: File,
+    input: File | File[],
     request: object,
     current: () => boolean,
     dropped: boolean,
   ) {
-    const id = await native<string>('begin_image_paste', { size: file.size, dropped });
+    const files = Array.isArray(input) ? input : [input];
+    const id = await native<string>('begin_image_paste', {
+      sizes: files.map((file) => file.size),
+      dropped,
+    });
     try {
-      for (let i = 0; i < file.size; i += 65536) {
-        if (!current()) throw new LocalizedError('profileChanged');
-        await native('image_paste_chunk', await file.slice(i, i + 65536).arrayBuffer(), {
-          headers: { 'x-paste-id': id },
-        });
+      for (const file of files) {
+        for (let i = 0; i < file.size; i += 65536) {
+          if (!current()) throw new LocalizedError('profileChanged');
+          await native('image_paste_chunk', await file.slice(i, i + 65536).arrayBuffer(), {
+            headers: { 'x-paste-id': id },
+          });
+        }
       }
       if (!current()) throw new LocalizedError('profileChanged');
       return await native<string>('finish_image_paste', {
@@ -2435,9 +2442,11 @@
         editorPage !== 'welcome'
           ? sourceView
           : undefined,
-      (file, at) =>
+      (file, at, error) =>
         run(async () => {
-          if (!file) throw new LocalizedError('dropSingleImage');
+          if (error === 'ATTACHMENT_BATCH_LIMIT') throw new LocalizedError('imageBatchLimit');
+          if (error === 'ATTACHMENT_READ_FAILED') throw new LocalizedError('attachmentReadFailed');
+          if (!file) throw new LocalizedError('attachmentFormat');
           await insertImage(file, at);
         }),
       () => !!runtime?.linux,
@@ -2849,9 +2858,6 @@
                   ><Icon name="file-output" />{t(
                     trash ? 'exportTrashZip' : 'exportNoteSetZip',
                   )}</button
-                >
-                <button on:click={(event) => menuAction(event, () => openSettings())}
-                  ><Icon name="settings" />{t('settings')}</button
                 >
               </div>
             </details>

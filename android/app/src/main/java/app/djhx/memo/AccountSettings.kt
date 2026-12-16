@@ -1,6 +1,7 @@
 package app.djhx.memo
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,10 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import org.json.JSONObject
 
 private data class AuthDraft(
@@ -118,10 +120,11 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
             AuthDraft(store.serverDraft)
         }
     }
-    LocalizedDialog(
-        onDismissRequest = back,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    // Share the Activity's insets from the first frame. A second window can remeasure
+    // after first draw, moving content by the status bar height and exposing the list.
+    BackHandler(onBack = back)
+    val title = stringResource(if (authVisible) R.string.settings_spaces else page.title)
+    Box(Modifier.semantics { paneTitle = title }) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 if (shareManager && shareBinding != null) {
@@ -148,7 +151,7 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                         onClick = back
                     )
                     Text(
-                        stringResource(if (authVisible) R.string.settings_spaces else page.title),
+                        title,
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f).padding(start = 8.dp)
                     )

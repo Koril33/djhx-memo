@@ -188,7 +188,7 @@ class QuietUiPreviewTest {
 
     private fun verifyZipPickerCancellation(model: MemoModel, restored: String) {
         val beforeExport = model.state.getJSONObject("profile").getString("id")
-        click("Export note collection (ZIP)")
+        click("Export notes (ZIP)")
         waitFor { instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui") == true }
         back()
         waitFor {

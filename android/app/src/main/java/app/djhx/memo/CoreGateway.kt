@@ -107,10 +107,9 @@ class CoreGateway(context: Context) : CoreBridge {
         Dispatchers.IO
     ) {
         try {
-            withImageSource(
-                appContext,
-                image
-            ) { input -> resultData(core.insertLocalImage(request.toString(), input)) as JSONObject }
+            withImageSources(appContext, image) { inputs ->
+                resultData(core.insertLocalImages(request.toString(), inputs)) as JSONObject
+            }
         } catch (_: SecurityException) {
             throw CoreFailure("ATTACHMENT_READ_FAILED", "")
         } catch (_: java.io.IOException) {

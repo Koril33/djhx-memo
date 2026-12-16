@@ -328,11 +328,10 @@ internal fun SourceEditor(
                 editor.textSelectHandleRight?.setTint(accentColor)
                 editor.textSelectHandle?.setTint(accentColor)
                 // 用户编辑后的 Compose 重组不重设文本；远端更新只在 model 无未提交输入时到达。
-                if (editor.text.toString() != text) {
+                val current = editor.text.toString()
+                if (current != text) {
                     viewport.fling(0)
-                    val position = editor.selectionStart.coerceAtLeast(0).coerceAtMost(text.length)
-                    editor.setText(text)
-                    editor.setSelection(position)
+                    editor.applyCommittedText(current, text, imageSelectionSource?.takeInsertion?.invoke())
                 }
                 val appearance = dark to codeSpans
                 if (editor.tag != appearance) {
@@ -343,6 +342,19 @@ internal fun SourceEditor(
                 findHost.value?.updateHighlightColor(findColor)
             },
         )
+    }
+}
+
+private fun EditText.applyCommittedText(current: String, next: String, insert: ImageInsertion?) {
+    val replacement = insert?.replacement(current, next)
+    if (insert != null && replacement != null) {
+        // setText clears EditText's undo history. One local replace keeps the entire batch undoable.
+        text.replace(insert.range.start, insert.range.end, replacement)
+        setSelection(insert.cursor)
+    } else {
+        val position = selectionStart.coerceIn(0, next.length)
+        setText(next)
+        setSelection(position)
     }
 }
 

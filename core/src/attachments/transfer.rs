@@ -44,23 +44,6 @@ pub(crate) fn resume_attachment_downloads(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_pending_budget(db: &Connection, digest: &str, bytes: i64) -> Result<()> {
-    let queued: i64 = db.query_row(
-        "SELECT COALESCE(SUM(o.size),0) FROM active_attachment_uploads t
-         JOIN attachment_objects o ON o.digest=t.digest
-         WHERE t.digest<>?1",
-        [digest],
-        |r| r.get(0),
-    )?;
-    if queued.saturating_add(bytes) > PENDING_LIMIT {
-        return Err(AppError::new(
-            "ATTACHMENT_PENDING_LIMIT",
-            "待上传图片已达本机上限",
-        ));
-    }
-    Ok(())
-}
-
 fn pending_bytes(db: &Connection) -> Result<i64> {
     Ok(db.query_row(
         "SELECT COALESCE(SUM(o.size),0) FROM active_attachment_uploads t

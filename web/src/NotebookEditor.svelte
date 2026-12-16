@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import type { EditorView } from '@codemirror/view';
+  import { isolateHistory } from '@codemirror/commands';
+  import { installImageDrop, MAX_IMAGE_BATCH } from '../../desktop/src/lib/image-drop';
   import Editor from '../../desktop/src/Editor.svelte';
   import Icon from '../../desktop/src/Icon.svelte';
   import { describePreview } from '../../desktop/src/lib/attachment-preview';
@@ -14,7 +16,7 @@
   import type { Preferences } from '../../desktop/src/lib/preferences';
   import { splitScroll } from '../../desktop/src/lib/split-scroll';
   import type { EditorFindApi } from '../../desktop/src/lib/types';
-  import { privateImage } from './browser-images';
+  import { privateImage, type ImageInput } from './browser-images';
 
   export let value: string;
   export let title: string;
@@ -28,12 +30,7 @@
   export let onBlur: () => void;
   export let onComposition: (active: boolean) => void;
   export let onPreference: <K extends keyof Preferences>(key: K, value: Preferences[K]) => void;
-  export let onImage: (
-    file: File | (() => Promise<File>) | null,
-    source: string,
-    from: number,
-    to: number,
-  ) => void;
+  export let onImage: (file: ImageInput, source: string, from: number, to: number) => void;
   export let fetchImage: (digest: string, signal: AbortSignal) => Promise<Blob>;
   export let imageSerial = 0;
   export let imageSession: string;
@@ -109,6 +106,28 @@
   onMount(() => {
     if (preview && initialPosition?.previewTop !== undefined)
       preview.scrollTop = initialPosition.previewTop;
+    const drop = installImageDrop(
+      () =>
+        allowImages &&
+        canUploadImages &&
+        !readOnly &&
+        !composing &&
+        !view?.compositionStarted &&
+        mode !== 'preview'
+          ? view
+          : undefined,
+      (files, at, error) => {
+        if (files && 'token' in files) return;
+        sendImage(error === 'ATTACHMENT_BATCH_LIMIT' ? error : files, {
+          source: value,
+          from: at,
+          to: at,
+        });
+      },
+      () => false,
+      () => titleVersion,
+    );
+    return drop.stop;
   });
 
   export async function focusEditor(): Promise<void> {
@@ -134,14 +153,41 @@
     filePicker.click();
   }
 
-  function sendImage(file: File | (() => Promise<File>) | null, anchor = selection()): void {
+  /** Commit all references through the same user edit, isolated from adjacent typing. */
+  export function insertImages(source: string, from: number, to: number, text: string): boolean {
+    if (
+      !view ||
+      view.state.doc.toString() !== source ||
+      readOnly ||
+      composing ||
+      view.compositionStarted ||
+      !allowImages ||
+      mode === 'preview'
+    )
+      return false;
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: { anchor: from + text.length },
+      annotations: isolateHistory.of('full'),
+      userEvent: 'input.image',
+      scrollIntoView: true,
+    });
+    view.focus();
+    return true;
+  }
+
+  function sendImage(file: ImageInput, anchor = selection()): void {
     if (canUploadImages && !readOnly && !composing)
       onImage(file, anchor.source, anchor.from, anchor.to);
   }
 
   function selectedFile(): void {
-    const file = filePicker.files?.[0];
-    if (file && imageSelection) sendImage(file, imageSelection);
+    const files = filePicker.files;
+    if (files?.length && imageSelection)
+      sendImage(
+        files.length > MAX_IMAGE_BATCH ? 'ATTACHMENT_BATCH_LIMIT' : Array.from(files),
+        imageSelection,
+      );
     filePicker.value = '';
     imageSelection = null;
   }
@@ -389,6 +435,7 @@
         on:change={selectedFile}
         type="file"
         accept="image/png,image/jpeg"
+        multiple
         hidden
       />
     </div>

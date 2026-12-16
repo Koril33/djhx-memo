@@ -45,7 +45,10 @@ internal class MemoEditor(
     private var saveJob: Job? = null
     private var firstUncommittedAt = 0L
     var revision = 0L
-        private set
+        private set(value) {
+            field = value
+            inserted = null
+        }
     private var compositionActive = false
 
     private var editorProfileId = "local"
@@ -411,11 +414,18 @@ internal class MemoEditor(
             .put("source", source).put("start", start).put("end", end)
             .put("id", selected?.optString("id") ?: JSONObject.NULL)
             .put("expected_generation", selected?.optString("generation") ?: JSONObject.NULL)
-        return ImageEdit(captured, request)
+        return ImageEdit(captured, request, range)
     }
 
-    fun takeImageEdit(token: String): ImageEdit? {
+    private var inserted: ImageInsertion? = null
+
+    fun takeInsertion(): ImageInsertion? = inserted.also { inserted = null }
+
+    fun takeImageEdit(token: String, image: ImageSource?, waitMessage: Int?): ImageEdit? {
         val operation = imageEdit?.takeIf { it.token == token } ?: return null
+        // A queued photo click must not consume a stale or temporarily blocked frame.
+        if (image is ImageSource.Capture && !image.canConfirm(operation.shot, waitMessage)) return null
+        operation.shot = null
         imageEdit = null
         return operation
     }
@@ -446,6 +456,7 @@ internal class MemoEditor(
         selected = note
         content = note.getString("content")
         revision++
+        inserted = ImageInsertion(request.getString("source"), content, operation.range)
         pending = false
         firstUncommittedAt = 0
         localStatus = UiText(R.string.save_success)

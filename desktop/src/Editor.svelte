@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+  import { bindImageDropHint, MAX_IMAGE_BATCH, type ImageDropHint } from './lib/image-drop';
   import { createTranslator, type Language } from './lib/i18n';
   import type { CodeHighlights } from './lib/code-highlights';
   import { onMount } from 'svelte';
@@ -111,6 +113,7 @@
       lintState = { phase: 'failed', issues: [], truncated: false };
     }
   }
+  let dropHint: ImageDropHint | null = null;
   $: t = createTranslator(language);
   $: if (view) void configureLint(lintEnabled);
   $: lintController.update(value, lintEnabled, composing);
@@ -278,6 +281,7 @@
       state: createDocument(value, initialPosition?.selection),
       scrollTo: initialPosition?.scroll,
     });
+    const unbindDrop = bindImageDropHint(editor, (hint) => (dropHint = hint));
     // Seed the scroller before the first layout. CodeMirror then refines its
     // estimated line heights using the saved document anchor.
     const initialScroll = initialPosition?.scroll;
@@ -394,6 +398,7 @@
       onOutlineApi?.(undefined);
       editor.contentDOM.removeEventListener('paste', blank, true);
       editor.contentDOM.removeEventListener('beforeinput', before, true);
+      unbindDrop();
       editor.destroy();
     };
   });
@@ -490,7 +495,34 @@
           >{t('lintCheck')}</button
         >{/if}
     </div>{/if}
-  <div class="code-editor" bind:this={host}></div>
+  <div class="code-editor" bind:this={host}>
+    {#if dropHint}
+      <div
+        class="image-drop-hint"
+        aria-hidden="true"
+        style:left={dropHint.left + 'px'}
+        style:top={dropHint.top + 'px'}
+        style:width={dropHint.width + 'px'}
+        style:height={dropHint.height + 'px'}
+      >
+        <div
+          class="drop-label"
+          style:align-self={dropHint.placement}
+          class:compact={dropHint.height < 270 || dropHint.width < 270}
+        >
+          <Icon name="image" size={24} />
+          <strong
+            >{dropHint.count
+              ? dropHint.count > MAX_IMAGE_BATCH
+                ? t('imageBatchLimit')
+                : t('dropImageCount', { count: dropHint.count })
+              : t('dropImages')}</strong
+          >
+          <span>{t('dropFormats')}</span>
+        </div>
+      </div>
+    {/if}
+  </div>
   {#if lintEnabled && lintPanel}<section class="lint-panel" aria-label={t('lintProblems')}>
       <button
         type="button"
@@ -521,7 +553,53 @@
 </div>
 
 <style>
+  .image-drop-hint {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    color: var(--ink);
+    display: grid;
+    place-items: center;
+  }
+  .image-drop-hint::before {
+    content: '';
+    position: absolute;
+    inset: 8px;
+    border: 1.5px dashed var(--accent);
+    border-radius: 10px;
+  }
+  .drop-label {
+    margin: 14px;
+    display: grid;
+    justify-items: center;
+    gap: 5px;
+    background: var(--surface);
+    padding: 14px 22px;
+    box-shadow: 0 3px 18px var(--shadow);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 14px;
+    text-align: center;
+  }
+  .drop-label :global(svg) {
+    color: var(--accent);
+    margin-bottom: 3px;
+  }
+  .drop-label.compact {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .drop-label.compact :global(svg) {
+    display: none;
+  }
+  .drop-label span {
+    color: var(--muted);
+    font-size: 12px;
+  }
   .code-editor {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: hidden;

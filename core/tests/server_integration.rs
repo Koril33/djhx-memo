@@ -504,6 +504,99 @@ fn first_sync_hides_partial_pages_cancels_and_chases_real_http() {
 }
 
 #[test]
+#[ignore = "requires isolated DJHX_SERVER_BIN"]
+fn image_batch_round_trips_in_order_and_transfers_each_digest_once() {
+    use base64::Engine as _;
+    use djhx_memo_core::attachments::image_references;
+
+    let mut service = Service::new();
+    let writer = Client::new();
+    writer.register(&service, "batch_images", &service.url);
+    writer.sync();
+    let user = writer.state()["profile"]["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    service.stop();
+    service.start_with_capabilities(None, false, Some(&user));
+    writer.sync();
+
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../spec/conformance/attachment-images.json"
+    ))
+    .unwrap();
+    let input = |i: usize| {
+        base64::engine::general_purpose::STANDARD
+            .decode(fixtures["cases"][i]["bytes_base64"].as_str().unwrap())
+            .unwrap()
+    };
+    let (png, jpg) = (input(0), input(1));
+    let anchor = |client: &Client| {
+        call(
+            &client.app,
+            json!({"action":"attachment_editor_anchor","profile_id":client.profile()}),
+        )["selection_revision"]
+            .clone()
+    };
+    let request = json!({"profile_id":writer.profile(),"selection_revision":anchor(&writer),
+        "request_id":uid(),"source":"","start":0,"end":0})
+    .to_string();
+    let response: Value = serde_json::from_str(
+        &writer
+            .app
+            .insert_local_images_from(&request, vec![&png[..], &jpg[..], &png[..]]),
+    )
+    .unwrap();
+    assert_eq!(response["ok"], true);
+    assert_eq!(writer.state()["attachments"]["uploads"], 2);
+    let note = &response["data"]["note"];
+    let writer = writer.restart();
+    writer.sync();
+    call(&writer.app, json!({"action":"foreground","active":true}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while writer.state()["attachments"]["uploads"] != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "image batch did not finish uploading"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let reader = Client::new();
+    reader.login("batch_images", &service.url);
+    reader.sync();
+    call(&reader.app, json!({"action":"foreground","active":true}));
+    let saved = reader.get(note["id"].as_str().unwrap());
+    assert!(saved["content"] == note["content"]);
+    let refs = image_references(saved["content"].as_str().unwrap()).unwrap();
+    assert_eq!(refs.len(), 3);
+    assert_eq!(refs[0].digest, refs[2].digest);
+    assert_ne!(refs[0].digest, refs[1].digest);
+    for image in &refs[..2] {
+        let lookup = json!({"profile_id":reader.profile(),"selection_revision":anchor(&reader),
+             "id":saved["id"],"expected_generation":saved["generation"],"digest":image.digest});
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let object = loop {
+            if let Ok(object) = reader.app.read_local_image(lookup.to_string()) {
+                break object;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "image batch did not finish downloading"
+            );
+            thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(
+            format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(&object.bytes)
+            ),
+            image.digest
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires DJHX_SERVER_BIN; exercises Linux private objects and both real bootstrap routes"]
 fn account_attachments_resume_and_wait_for_both_bootstrap_publications() {
     use base64::Engine as _;

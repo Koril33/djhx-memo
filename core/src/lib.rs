@@ -409,7 +409,7 @@ pub(crate) struct Engine {
     auto_blocked: Mutex<HashSet<String>>,
     requested: Mutex<HashSet<String>>,
     manual_requested: Mutex<HashSet<String>>,
-    running: Mutex<HashSet<String>>,
+    running: Mutex<HashMap<String, sync::RunningRound>>,
     finished: Condvar,
     redirects_seen: Mutex<HashMap<String, Value>>,
     http: reqwest::blocking::Client,
@@ -417,6 +417,7 @@ pub(crate) struct Engine {
     foreground: AtomicBool,
     event: AtomicU64,
     selection_revision: AtomicU64,
+    refresh_revision: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
@@ -510,7 +511,7 @@ impl Engine {
             auto_blocked: Mutex::new(HashSet::new()),
             requested: Mutex::new(HashSet::new()),
             manual_requested: Mutex::new(HashSet::new()),
-            running: Mutex::new(HashSet::new()),
+            running: Mutex::new(HashMap::new()),
             finished: Condvar::new(),
             redirects_seen: Mutex::new(HashMap::new()),
             http,
@@ -518,6 +519,7 @@ impl Engine {
             foreground: AtomicBool::new(true),
             event: AtomicU64::new(1),
             selection_revision: AtomicU64::new(0),
+            refresh_revision: AtomicU64::new(0),
         };
         Ok(this)
     }
@@ -568,6 +570,13 @@ impl Engine {
         } else {
             id
         }
+    }
+    // Called under the registry lock for a switch or a replacement session.
+    // Passive credential expiry invalidates grants separately: its 401 must
+    // still reach a refresh waiting for this selected account.
+    fn invalidate_profile_selection(&self) {
+        self.selection_revision.fetch_add(1, Ordering::SeqCst);
+        self.refresh_revision.fetch_add(1, Ordering::SeqCst);
     }
     fn profile(&self, request: &Value) -> Result<Profile> {
         let registry = lock(&self.registry)?;
@@ -831,7 +840,7 @@ impl Engine {
                 .ok_or_else(|| AppError::new("NOT_FOUND", "空间不存在"))?;
             self.open_db(&target_profile)?;
             if registry.selected != target {
-                self.selection_revision.fetch_add(1, Ordering::SeqCst);
+                self.invalidate_profile_selection();
                 registry.selected = target;
                 *lock(&self.share)? = None;
             }
@@ -872,6 +881,9 @@ impl Engine {
             }
             drop(_activity);
             return self.attachment_usage(profile, selection);
+        }
+        if action == "sync" && !self.cli_mode && request["join_running"] == true {
+            return Ok(json!(self.refresh_sync(request)?));
         }
         let profile = self.profile(request)?;
         if action == "state" {

@@ -1,8 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
-  account,
   authenticate,
   operation,
   send,
@@ -11,25 +10,7 @@ import {
   writeHeaders,
   type Session,
 } from './support';
-
-async function loginUI(page: Page) {
-  await page.goto('/app/');
-  const user = account();
-  await page.getByTestId('auth-user').fill(user.username);
-  await page.getByTestId('auth-password').fill(user.password);
-  await page.getByTestId('auth-submit').click();
-  await expect(page.getByTestId('new-note')).toBeVisible();
-}
-
-function nextSave(page: Page, text: string) {
-  return page.waitForResponse((response) => {
-    const request = response.request();
-    if (new URL(response.url()).pathname !== '/web-api/v1/sync/push' || request.method() !== 'POST')
-      return false;
-    const submitted = request.postDataJSON() as { ops: { content: string }[] };
-    return submitted.ops.some(({ content }) => content === text);
-  });
-}
+import { loginUI, nextSave } from './notebook-support';
 
 test('signs in, saves Markdown and previews tasks without loading external images', async ({
   page,

@@ -1,7 +1,10 @@
 package app.djhx.memo
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,9 +15,39 @@ import java.io.InputStream
 
 internal data class ImageSelection(val start: Int, val end: Int)
 
+internal const val MAX_PICKED_IMAGES = 9
 internal const val MAX_IMAGE_INPUT_BYTES = 64L * 1024 * 1024
 
-internal class ImageSelectionSource {
+/**
+ * Use AndroidX to choose the available picker, but keep every returned ClipData position.
+ * Its default parser collects a set and drops missing URIs, which can silently shorten a batch.
+ * Only an explicit cancellation may finish without an image or an error.
+ */
+internal class ImagePickerContract<I>(private val picker: ActivityResultContract<I, List<Uri>>) :
+    ActivityResultContract<I, Result<ImageSource.Picked?>>() {
+    override fun createIntent(context: Context, input: I): Intent = picker.createIntent(context, input)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Result<ImageSource.Picked?> {
+        if (resultCode == Activity.RESULT_CANCELED) return Result.success(null)
+        return runMemoOperation {
+            if (resultCode != Activity.RESULT_OK || intent == null) throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            // A picker may mirror one clip entry in data. A separate URI would make the batch ambiguous.
+            val clip = intent.clipData
+            val single = intent.data
+            val count = clip?.itemCount ?: 1
+            if (count > MAX_PICKED_IMAGES) throw CoreFailure("ATTACHMENT_BATCH_LIMIT", "")
+            if (count == 0) throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            val uris = List(count) { index ->
+                val uri = if (clip == null) single else clip.getItemAt(index).uri
+                uri?.takeIf { it.scheme == "content" } ?: throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            }
+            if (single != null && single !in uris) throw CoreFailure("ATTACHMENT_READ_FAILED", "")
+            ImageSource.Picked(uris)
+        }
+    }
+}
+
+internal class ImageSelectionSource(val takeInsertion: () -> ImageInsertion? = { null }) {
     var editor: android.widget.EditText? = null
 
     fun selection(text: String): ImageSelection? {
@@ -34,7 +67,9 @@ internal fun imageByteOffset(text: String, offset: Int): Int? {
 }
 
 internal sealed interface ImageSource {
-    class Picked(val uri: Uri) : ImageSource
+    class Picked(val uris: List<Uri>) : ImageSource {
+        constructor(uri: Uri) : this(listOf(uri))
+    }
     class Capture(val jpeg: ByteArray) : ImageSource
 }
 
@@ -50,7 +85,18 @@ internal fun photoWaitMessage(busy: Boolean, updateLocked: Boolean): Int? = when
 internal fun ImageSource.Capture.canConfirm(reviewed: ImageSource.Capture?, waitMessage: Int?): Boolean =
     this === reviewed && waitMessage == null
 
-internal class ImageEdit(val revision: Long, val request: JSONObject) {
+/** A single native undo record for one core edit, anchored to the exact pre-commit source. */
+internal class ImageInsertion(val before: String, val after: String, val range: ImageSelection) {
+    val cursor = after.length - (before.length - range.end)
+
+    fun replacement(current: String, expected: String): String? {
+        if (current != before || expected != after || cursor < range.start) return null
+        if (!after.startsWith(before.substring(0, range.start)) || !after.endsWith(before.substring(range.end))) return null
+        return after.substring(range.start, cursor)
+    }
+}
+
+internal class ImageEdit(val revision: Long, val request: JSONObject, val range: ImageSelection) {
     val token: String get() = request.getString("request_id")
 
     // Keep the unconfirmed shot with its editor operation across rotation, never in a Bundle.
@@ -60,10 +106,23 @@ internal class ImageEdit(val revision: Long, val request: JSONObject) {
         note?.optString("generation") == request.nullableString("expected_generation")
 }
 
-/** Only the camera and granted picker/clipboard content reach the core input stream. */
-internal fun <T> withImageSource(context: Context, image: ImageSource, consume: (AttachmentInput) -> T): T {
-    if (image is ImageSource.Capture) return image.jpeg.inputStream().use { consume(FileImageInput(it)) }
-    val uri = (image as ImageSource.Picked).uri
+/** Stage granted content one file at a time before entering core. Each scope owns one stream and temp file. */
+internal fun <T> withImageSources(context: Context, image: ImageSource, consume: (List<AttachmentInput>) -> T): T {
+    if (image is ImageSource.Capture) return image.jpeg.inputStream().use { consume(listOf(FileImageInput(it))) }
+    val uris = (image as ImageSource.Picked).uris
+    if (uris.size !in 1..MAX_PICKED_IMAGES) throw CoreFailure("ATTACHMENT_BATCH_LIMIT", "")
+    val inputs = mutableListOf<AttachmentInput>()
+    fun stage(index: Int): T {
+        if (index == uris.size) return consume(inputs)
+        return withPickedImage(context, uris[index]) {
+            inputs.add(it)
+            stage(index + 1)
+        }
+    }
+    return stage(0)
+}
+
+private fun <T> withPickedImage(context: Context, uri: Uri, consume: (AttachmentInput) -> T): T {
     if (uri.scheme != "content") throw CoreFailure("ATTACHMENT_READ_FAILED", "")
     val staged = File.createTempFile("memo-picked-image-", ".tmp", importStaging(context))
     try {

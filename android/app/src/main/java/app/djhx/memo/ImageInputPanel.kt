@@ -2,7 +2,6 @@ package app.djhx.memo
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,9 +37,21 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var external by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableIntStateOf(0) }
-    val finish: (Uri?) -> Unit = { model.completeImage(edit.token, it) }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), finish)
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), finish)
+    val dismiss = { model.finishImage(edit.token, null) }
+    val finish: (Result<ImageSource.Picked?>) -> Unit = { result ->
+        if (model.imageEdit === edit) {
+            model.finishImage(edit.token, result.getOrNull())
+            result.exceptionOrNull()?.let(model::report)
+        }
+    }
+    val gallery = rememberLauncherForActivityResult(
+        remember { ImagePickerContract(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICKED_IMAGES)) },
+        finish
+    )
+    val files = rememberLauncherForActivityResult(
+        remember { ImagePickerContract(ActivityResultContracts.OpenMultipleDocuments()) },
+        finish
+    )
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
         expanded = granted
@@ -66,7 +77,7 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
         return
     }
     ModalBottomSheet(
-        onDismissRequest = { finish(null) },
+        onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
@@ -77,7 +88,7 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge
                     )
-                    MemoIconButton(R.drawable.ic_ui_x, stringResource(R.string.close)) { finish(null) }
+                    MemoIconButton(R.drawable.ic_ui_x, stringResource(R.string.close), onClick = dismiss)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth().height(176.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -100,6 +111,12 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
                         }
                     }
                 }
+                Text(
+                    stringResource(R.string.image_pick_hint, MAX_PICKED_IMAGES),
+                    Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (message != 0) {
                     Text(
                         stringResource(message),

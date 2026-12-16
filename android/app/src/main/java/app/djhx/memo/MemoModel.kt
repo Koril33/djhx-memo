@@ -264,6 +264,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
     internal val canInsertImage: Boolean get() = editor.canInsertImage
     internal val imageEdit: ImageEdit? get() = editor.imageEdit
+    internal fun takeInsertion(): ImageInsertion? = editor.takeInsertion()
     internal val cameraWaitMessage: Int? get() = photoWaitMessage(busy, updateLocked)
 
     internal fun beginImage(selection: ImageSelection?, pasted: Uri? = null, launch: (String) -> Unit = {}) = action {
@@ -271,12 +272,8 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     internal fun finishImage(token: String, image: ImageSource?) {
-        // A click can already be queued when the button becomes disabled. Keep the pending edit for manual retry.
-        if (image is ImageSource.Capture && !image.canConfirm(imageEdit?.shot, cameraWaitMessage)) return
-        val operation = editor.takeImageEdit(token) ?: return
-        operation.shot = null
-        if (image == null || busy || updateLocked) return
-        action { editor.applyImage(operation, image) }
+        val operation = editor.takeImageEdit(token, image, cameraWaitMessage) ?: return
+        if (image != null) action { editor.applyImage(operation, image) }
     }
 
     internal val imageExportConfirmation: ImageExportConfirmation? get() = noteExport.imageConfirmation
@@ -346,6 +343,8 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     fun takeExportData(): JSONObject? = noteExport.takeExportData()
     private fun currentProfileId() = state.optJSONObject("profile")?.optString("id") ?: "local"
 
+    internal val listRefresh = ListRefresh(this, gateway, ::refresh) { actionNotice = UiText(it) }
+
     init {
         viewModelScope.launch {
             while (true) {
@@ -368,6 +367,11 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     suspend fun flush(): Boolean = editor.flush()
 
     private fun acceptState(next: JSONObject) {
+        // Opening a cross-space search hit can replace the profile without going through refresh().
+        if (currentProfileId() != next.optJSONObject("profile")?.optString("id")) {
+            listRefresh.invalidate()
+            actionNotice = null
+        }
         state = next
         // Revoke before recomposition or a pending clipboard callback can run,
         // including a 401 which can change the session without switching profiles.
@@ -388,7 +392,6 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         if (previousProfileId != nextProfileId) {
             cancelSelection()
             dismissTrashUndo()
-            actionNotice = null
             markdownImport.cancel()
             globalSearch.invalidate()
             deviceRecords.invalidate()
@@ -508,7 +511,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     fun sync() = action {
         if (!flush()) return@action
         if (bootstrap == null) {
-            gateway.call("sync")
+            if (!listRefresh.running) gateway.call("sync")
         } else {
             gateway.call("resume_bootstrap", "profile_id" to currentProfileId())
             refresh()
@@ -673,6 +676,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     private fun clearSelection() {
+        listRefresh.invalidate()
         cancelSelection()
         dismissTrashUndo()
         actionNotice = null

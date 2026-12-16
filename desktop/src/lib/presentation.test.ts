@@ -173,6 +173,11 @@ describe('bilingual UI contract', () => {
   it('uses complete English singular forms for one and plural forms for zero or two', () => {
     const expected = {
       selectedCount: ['1 selected', '0 selected', '2 selected'],
+      dropImageCount: [
+        'Drop to insert 1 image',
+        'Drop to insert 0 images',
+        'Drop to insert 2 images',
+      ],
       batchResult: [
         '1 moved to trash · {failed} failed',
         '0 moved to trash · {failed} failed',

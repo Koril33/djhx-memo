@@ -47,7 +47,7 @@ CLI 在登录或注册成功后可对明确的当前账号空间发起 `sync(wai
 | logout | 无 | `{remote_revoked}`；即使离线也清除凭据、回本机空间 |
 | devices | 无 | 设备数组，字段同 OpenAPI Device |
 | revoke_device | id | `{revoked:true}` |
-| sync | wait=false | SyncInfo；默认只排队，wait=true 供后台任务和测试等待本轮完成 |
+| sync | wait=false，join_running=false | SyncInfo。默认只排队，wait=true 供后台任务、下拉刷新和测试等待本轮完成 |
 | foreground | active=true | `{active}`；前后台与 WorkManager 共用实例 |
 
 ProfileInfo：`id,kind,label,server_url,user_id,username,device_id,read_only`，非适用字段为 null。kind 为 local/account/recovery。
@@ -57,6 +57,12 @@ NoteView：`id,content,title,generation,deleted,purge_state,created_at,updated_a
 SyncInfo：`state,pending,last_success,error`。state 为 local/pending/syncing/synced/offline/auth_required/recovery_required/error；error 为可空的稳定错误对象。时间为 RFC3339 字符串或 null。
 
 构造原生客户端状态时，只有会话检查明确返回 `AUTH_REQUIRED` 才据此显示 `auth_required`。读取登记、核验归属或存储恢复检查失败时，保留桥接错误及其分类，不将检查失败视为凭据失效，不清除会话。mxm 继续使用独立的会话状态查询。
+
+Android 笔记列表下拉使用 `sync(profile_id, wait=true, join_running=true)`，仅适用于当前可写账号。若相同空间已有轮次（包含尚在获取服务状态、未展示同步中的阶段），等待该轮结束并使用该轮结果，不再追加下一轮，不改变该轮建立的自动重试限制。若没有正在执行的轮次，正常发起一次同步。两种情况下都返回该轮结束时的 `SyncInfo` 快照，后续轮次不得覆盖已完成的回执。普通手动、后台任务和 CLI 沿用原策略，服务端协议不变。
+
+下拉等待期间切换空间（包括切走再切回）或重新登录则返回 `PROFILE_CHANGED`，不把旧结果报告给新会话。若该轮收到当前账号会话已失效的 `401 AUTH_REQUIRED`，仍选中同一账号且未更换会话时，保留图片授权失效处理，返回 `state=auth_required`、`error.code=AUTH_REQUIRED`。
+
+同一账号重新登录后，新下拉请求只复用新会话的轮次。如果旧轮尚未结束，先等待其释放该空间的执行权，再加入新会话正在执行的轮次或发起一轮。新旧会话不得并行同步同一个空间。
 
 sync 的 wait=true 仍返回成功桥接结果与 SyncInfo；认证、网络和协议失败记录于 SyncInfo.error，本地存储不可读等无法构造状态的错误才返回桥接错误。后台任务据此区分需要重试和需要重新登录。
 
@@ -112,7 +118,8 @@ Android 离线多账号联调仅使用一次性测试数据和隔离的回环服
 - `state.attachments` 返回 `insert` 和十进制字符串 `revision`。账号另返回待上传 `uploads`、待下载 `downloads` 和带退避或阻塞的 `stalled`。`attachment_retry_downloads(profile_id)` 重新调度已耗尽次数且仍有引用的下载。
 - `import` 的 `attachments` 可选 `complete`（默认）或 `text`。返回 `imported`、未完整复制的 `blocked[{id,reason,digests}]` 和仅文本模式的 `omitted_attachments`。UI 可在原空间锚点下确认仅复制受影响笔记的文字。
 - 原生 `prepare_note_set_export` 接受 `profile_id`、`selection_revision`、`include_deleted`、`deleted_only`、`text_only`，与单篇入口共用分块作业。无图片引用时使用[整空间文字导出的 ZIP 清单](client/list-actions.md#整空间文字导出)。
-- `MemoApp.insert_local_image(request, input)` 是 UniFFI 方法，桌面 Rust 等价入口为 `insert_local_image_from(request, reader)`。`request` 是 JSON：`profile_id`、`selection_revision`、稳定 UUID `request_id`、`source`、UTF-8 半开区间 `start/end`，已有笔记还带 `id/expected_generation`。回调 `AttachmentInput.read_chunk(maximum)` 返回至多请求长度（最多 64 KiB）的字节、空数组表示 EOF、`None` 表示失败；不得在回调中重入 Core。总输入不超过 64 MiB。响应使用 JSON 信封，成功的 `data` 为 `{note,may_shift_color}`，不含图片或路径。平台须独立锁定编辑会话或拒绝过期选择，旧笔记代次不会覆盖新正文。
+- 单图 UniFFI 入口为 `MemoApp.insert_local_image(request, input)`，桌面 Rust 等价入口为 `insert_local_image_from(request, reader)`。批量入口依次为 `insert_local_images(request, inputs)`、`insert_local_images_from(request, readers)`。一批包含 1 到 9 个按交付次序排列的 `AttachmentInput` 回调或 Rust `Read` 句柄，超出数量返回 `ATTACHMENT_BATCH_LIMIT`。按序读取，每张输入不超过 64 MiB。回调 `AttachmentInput.read_chunk(maximum)` 不得重入 core，返回至多请求长度的字节（最多 64 KiB），空数组表示 EOF，`None` 表示失败。
+- 整批共用一份 JSON `request`，包括 `profile_id`、`selection_revision`、稳定 UUID `request_id`、`source`、UTF-8 半开区间 `start/end`，已有笔记还带 `id/expected_generation`。响应使用 JSON 信封，成功的 `data` 含 `note`、有序摘要 `digests`、首个摘要 `digest` 和整批色偏提示 `may_shift_color`，不含图片或路径。平台须独立锁定编辑会话或拒绝过期选择，旧笔记代次不会覆盖新正文。失败回滚、去重和幂等见[原生批量插入](attachments.md#原生批量插入)。
 - `local_image_receipt(profile_id,selection_revision,request_id)` 可不重读图片就确认落盘结果。成功回执含 `committed:true,note_id,generation,may_shift_color`；只在原保存代次仍是活动笔记时返回 `note`，否则为 `null`，不得据此覆盖新编辑。尚无回执为 `{committed:false}`。
 - `MemoApp.read_local_image(request)` 只返回与 `profile_id,selection_revision,id,expected_generation,digest` 一致的当前本机正文所引用且已校验的二进制 `LocalImage{bytes,mime,width,height}`，不会取网，也不返回文件路径。预览使用 `local_preview_nodes`（桌面 `prepare_local_preview`）：对已保存快照返回 UTF-16 `start/end`、纯文本 `alt` 和可空的不透明对象授权。`read_local_preview_object`（桌面 `read_preview_object`）复核确切文件代次；失败为 `ATTACHMENT_BUSY` 或 `ATTACHMENT_UNAVAILABLE`。平台还要绑定当前窗口和正文快照、精确匹配节点、限制可见图片并发，不按全局 digest 或 Markdown URL 暴露文件。
 - `prepare_local_note_export(request)` 使用 `profile_id,selection_revision,id,expected_generation,content,text_only` 捕获本机单篇缓冲。草稿省略 `id/expected_generation`，已有笔记仍复核其保存代次，不要求缓冲已提交。返回 `{filename,zip,missing,omitted,over_budget,job}`；缺图或超预算的完整导出没有作业，只有用户显式确认才能用 `text_only` 重试。有作业时仅原生持有，`read_chunk()` 每次至多 64 KiB，空块为结束；取消可 `discard()` 或释放句柄。无附件时仍导出 Markdown；图片 ZIP 使用 manifest v2，不跨桥接传整包或文件路径。

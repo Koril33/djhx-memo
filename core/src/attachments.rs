@@ -21,11 +21,13 @@ pub use local::{
 };
 pub use references::{ImageReference, ReferenceError, image_references};
 
-/// Open a file granted by a native Linux drop, never a path supplied by a WebView.
-/// The caller must verify the returned handle against the grant and pass that
-/// same handle to `MemoApp::insert_local_image_from`. Reject non-regular files
-/// and final symlinks without blocking on a FIFO.
-#[cfg(target_os = "linux")]
+/// Maximum number of selected or dropped images per atomic editor insertion.
+pub const MAX_IMAGE_BATCH: usize = 9;
+
+/// Open a file granted by a native picker or drop, never a path supplied by a WebView.
+/// The adapter must pass the same checked handle to the insertion method.
+/// Reject non-regular files and final symlinks or reparse points.
+#[cfg(any(target_os = "linux", windows))]
 pub fn open_local_image_input(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     files::open_input(path)
 }

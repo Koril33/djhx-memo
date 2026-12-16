@@ -30,10 +30,10 @@ export const messages = {
     'zh-CN': '请一次粘贴一张静态图片。',
     en: 'Paste one static image at a time.',
   },
-  dropSingleImage: {
-    'zh-CN': '请一次拖入一张静态 JPEG 或 PNG 图片。',
-    en: 'Drop one static JPEG or PNG image at a time.',
-  },
+  dropImageCount: { 'zh-CN': '松开以插入 {count} 张图片', en: 'Drop to insert {count} images' },
+  dropImages: { 'zh-CN': '松开以插入图片', en: 'Drop to insert images' },
+  dropFormats: { 'zh-CN': '支持 JPEG、PNG', en: 'JPEG and PNG supported' },
+  imageBatchLimit: { 'zh-CN': '每次最多插入 9 张图片。', en: 'Insert up to 9 images at a time.' },
   spaceUsed: { 'zh-CN': '已用 {used} / {limit}', en: '{used} used / {limit}' },
   localImageBytes: { 'zh-CN': '本机图片占用 {size}', en: 'Local images use {size}' },
   spacePolicy: { 'zh-CN': '查看空间说明', en: 'About image space' },
@@ -363,7 +363,7 @@ export const messages = {
     en: 'Trash',
   },
   exportTrashZip: {
-    'zh-CN': '导出回收站 ZIP',
+    'zh-CN': '导出回收站 (ZIP)',
     en: 'Export trash (ZIP)',
   },
   exportNotes: {
@@ -371,8 +371,8 @@ export const messages = {
     en: 'Export notes',
   },
   exportNoteSetZip: {
-    'zh-CN': '导出笔记集 ZIP',
-    en: 'Export note collection (ZIP)',
+    'zh-CN': '导出笔记 (ZIP)',
+    en: 'Export notes (ZIP)',
   },
   settings: {
     'zh-CN': '账号与设置',
@@ -1063,6 +1063,10 @@ export const messages = {
   attachmentRetry: { 'zh-CN': '重试图片下载', en: 'Retry image downloads' },
   attachmentUnavailable: { 'zh-CN': '图片暂不可用', en: 'Image unavailable' },
   attachmentReadFailed: { 'zh-CN': '无法读取所选图片。', en: 'Could not read the selected image.' },
+  attachmentPendingLimit: {
+    'zh-CN': '待上传图片已达本机上限，请同步后重试。',
+    en: 'Pending images have reached the local limit. Sync and try again.',
+  },
   attachmentFormat: { 'zh-CN': '请选择静态 JPEG 或 PNG。', en: 'Choose a static JPEG or PNG.' },
   attachmentResize: {
     'zh-CN': '图片超出大小或处理上限，请缩小后重试。',
@@ -1332,6 +1336,7 @@ export type CountMessageKey = {
 // Every count-bearing English message must explicitly define its singular form.
 // Keep the plural catalogue as the default, including zero and nonnumeric display values.
 export const englishSingularMessages = {
+  dropImageCount: 'Drop to insert {count} image',
   selectedCount: '{count} selected',
   batchResult: '{count} moved to trash · {failed} failed',
   undoResult: '{count} restored · {failed} failed',
