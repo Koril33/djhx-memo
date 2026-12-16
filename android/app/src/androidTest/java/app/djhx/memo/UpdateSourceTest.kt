@@ -84,17 +84,21 @@ class UpdateSourceTest {
                 click("More")
                 click("Settings")
                 click("Updates")
-                waitFor { node("Download source") != null && node("memo.djhx.site") != null && node("GitHub") != null }
+                waitFor { node("Download source") != null }
+                assertNull(node("GitHub"))
+                click("Download source")
+                waitFor { node("memo.djhx.site") != null && node("GitHub") != null }
                 click("GitHub")
                 waitFor { app.updates.status.optString("download_source") == "github" && !app.updates.preferencesPending }
                 assertNull(app.updates.status.nullableString("source_error"))
                 scenario.recreate()
-                // The existing settings dialog resets its tab on recreation.
-                click("Updates")
-                waitFor { node("Download source") != null }
+                // Restore the destination as well as the native preference.
+                waitFor { node("Download source") != null && node("GitHub") != null }
                 assertEquals("github", app.updates.status.optString("download_source"))
+                click("Download source")
                 click("memo.djhx.site")
                 waitFor { app.updates.status.optString("download_source") == "memo" && !app.updates.preferencesPending }
+                click("Back")
                 click("Close settings")
             }
         } finally {

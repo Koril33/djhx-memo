@@ -4,13 +4,13 @@ import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -28,7 +28,7 @@ private data class AuthDraft(
     val device: String = "${Build.MANUFACTURER} ${Build.MODEL}"
 )
 
-/** 展示、空间、设备与数据分屏；所有切换和复制仍交由既有 model/core 执行。 */
+/** 分组设置及定向入口，返回至调用层。切换、复制和授权仍经 model/core 校验。 */
 @Composable
 @Suppress("CyclomaticComplexMethod")
 fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: () -> Unit = {}, onClose: () -> Unit) {
@@ -36,26 +36,31 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
     val profile = model.state.optJSONObject("profile")
     val profileId = profile?.optString("id")
     val isAccount = profile?.optString("kind") == "account"
-    var tab by remember { mutableStateOf(initialTab) }
+    var pages by rememberSaveable(initialTab) { mutableStateOf(listOf(SettingsPage.fromEntry(initialTab))) }
+    val page = pages.last()
+    val navigate: (SettingsPage) -> Unit = { pages = pages + it }
+    val dataActions = DataSettingsAccess(
+        modelBusy = model.busy,
+        bootstrapPending = model.bootstrap != null,
+        filesBusy = LocalBackupFiles.current?.busy == true
+    )
+    val scroll = SettingsPage.entries.map { rememberLazyListState() }
+    val formScroll = rememberLazyListState()
     var register by remember { mutableStateOf(false) }
     var authVisible by remember { mutableStateOf(false) }
     var reauth by remember { mutableStateOf(false) }
     var reauthProfileId by remember { mutableStateOf<String?>(null) }
     var authRequest by remember { mutableIntStateOf(0) }
-    val hasAccounts = model.state.optJSONArray(
-        "profiles"
-    )?.objects().orEmpty().any { it.optString("kind") == "account" }
     val needsAuth = isAccount && model.state.optJSONObject("sync")?.optString("state") == "auth_required"
     val local = profile?.optString("kind") == "local"
     val accountCanInsertImages = isAccount && !needsAuth &&
         model.state.optJSONObject("attachments")?.optBoolean("insert") == true
     val canShowImageUsage = local || accountCanInsertImages
-    val imageUsage = if (tab == "spaces" && profileId != null && canShowImageUsage) {
+    val imageUsage = if (page == SettingsPage.SPACES && profileId != null && canShowImageUsage) {
         rememberImageUsagePanel(model, profileId, local)
     } else {
         null
     }
-    val spacesScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val shareBinding = model.shareBinding()
     var shareManager by remember(shareBinding) { mutableStateOf(false) }
 
@@ -83,13 +88,42 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
             draft = AuthDraft(store.serverDraft)
         }
     }
-    LaunchedEffect(tab, isAccount) { if (tab == "devices" && isAccount) model.loadDevices() }
+    LaunchedEffect(page, profileId) {
+        if (page == SettingsPage.DEVICES && isAccount) model.loadDevices()
+    }
+    val back: () -> Unit = {
+        when {
+            shareManager -> shareManager = false
+            model.busy -> Unit
+            authVisible -> {
+                authVisible = false
+                reauth = false
+                reauthProfileId = null
+                authRequest++
+                draft = draft.copy(password = "", invite = "")
+            }
+            pages.size > 1 -> pages = pages.dropLast(1)
+            else -> onClose()
+        }
+    }
+    val login: (Boolean) -> Unit = { again ->
+        reauth = again
+        reauthProfileId = if (again) profileId else null
+        authVisible = true
+        register = false
+        authRequest++
+        draft = if (again) {
+            AuthDraft(profile?.nullableString("server_url").orEmpty(), profile?.nullableString("username").orEmpty())
+        } else {
+            AuthDraft(store.serverDraft)
+        }
+    }
     LocalizedDialog(
-        onDismissRequest = { if (shareManager) shareManager = false else onClose() },
+        onDismissRequest = back,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 if (shareManager && shareBinding != null) {
                     SharePanel(
                         model,
@@ -103,308 +137,241 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
                 ) {
                     MemoIconButton(
                         R.drawable.ic_ui_arrow_left,
-                        stringResource(R.string.close_settings),
+                        stringResource(
+                            when {
+                                authVisible -> R.string.close
+                                pages.size > 1 -> R.string.back
+                                else -> R.string.close_settings
+                            }
+                        ),
                         enabled = !model.busy,
-                        onClick = onClose
+                        onClick = back
                     )
                     Text(
-                        stringResource(R.string.settings_short),
+                        stringResource(if (authVisible) R.string.settings_spaces else page.title),
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f).padding(start = 8.dp)
                     )
-                    MemoIconButton(
-                        R.drawable.ic_ui_info,
-                        stringResource(R.string.about_app, stringResource(R.string.app_name))
-                    ) { about = true }
                 }
-                SettingsTabs(tab, !model.busy) { tab = it }
                 LazyColumn(
                     Modifier.weight(1f),
-                    state = spacesScroll,
-                    contentPadding = PaddingValues(24.dp),
+                    state = if (authVisible) formScroll else scroll[page.ordinal],
+                    contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    when (tab) {
-                        "display" -> item { PresentationSettings() }
-                        "updates" -> item { UpdateSettings(model) }
-                        "spaces" -> {
-                            item { SectionTitle(R.string.current_space_short) }
-                            profiles.forEach { saved ->
-                                item(key = "profile-${saved.optString("id")}") {
-                                    ProfileRow(
-                                        saved,
-                                        saved.optString("id") == profileId,
-                                        !model.busy
-                                    ) { model.switchProfile(saved.getString("id")) }
-                                }
-                            }
-                            if (isAccount) {
-                                item {
-                                    val sync = model.state.optJSONObject("sync")
-                                    Text(cloudLabel(sync))
-                                    if (sync?.nullableString("last_success") == null) {
-                                        Text(
-                                            stringResource(R.string.not_yet_synced)
-                                        )
-                                    } else {
-                                        Text(
-                                            stringResource(
-                                                R.string.last_sync,
-                                                formattedTime(sync.optString("last_success"))
-                                            )
-                                        )
+                    if (authVisible) {
+                        item(key = "login") {
+                            AuthFields(
+                                draft,
+                                register,
+                                !model.busy,
+                                reauth,
+                                onDraft = { next ->
+                                    if (next.server != draft.server) store.serverDraft = next.server
+                                    draft = next
+                                },
+                                onRegister = { if (!model.busy) register = !register },
+                                onSubmit = {
+                                    if (reauth && reauthProfileId != profileId) return@AuthFields
+                                    val request = ++authRequest
+                                    model.authenticate(
+                                        register,
+                                        draft.server.trim(),
+                                        draft.username.trim(),
+                                        draft.password,
+                                        draft.invite,
+                                        draft.device.trim()
+                                    ) {
+                                        if (request == authRequest) {
+                                            authVisible = false
+                                            reauth = false
+                                            reauthProfileId = null
+                                            draft = draft.copy(password = "", invite = "")
+                                        }
                                     }
+                                    draft = draft.copy(password = "", invite = "")
                                 }
-                            }
-                            if (imageUsage != null) {
-                                item(key = "usage-$profileId") { ImageStorageSettings(imageUsage) }
-                            }
-                            if (isAccount) {
-                                if (shareBinding != null) {
-                                    item {
-                                        TextButton(enabled = !model.busy, onClick = { shareManager = true }) {
-                                            Text(stringResource(R.string.share_manage))
+                            )
+                        }
+                    } else {
+                        when (page) {
+                            SettingsPage.OVERVIEW -> item { SettingsOverview(model, navigate) { about = true } }
+                            SettingsPage.UPDATES -> item { UpdateSettings(model) }
+                            SettingsPage.SPACES -> {
+                                item { SectionTitle(R.string.current_space_short) }
+                                profiles.forEach { saved ->
+                                    item(key = "profile-${saved.optString("id")}") {
+                                        ProfileRow(saved, saved.optString("id") == profileId, !model.busy) {
+                                            model.switchProfile(saved.getString("id"))
                                         }
                                     }
                                 }
                                 item {
-                                    TextButton(onClick = model::logout, enabled = !model.busy) {
-                                        MemoIcon(R.drawable.ic_ui_log_out)
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(stringResource(R.string.logout_short))
-                                    }
-                                }
-                            }
-                            if (needsAuth) {
-                                item {
-                                    Text(stringResource(R.string.cloud_auth), color = MaterialTheme.colorScheme.error)
-                                    Button(enabled = !model.busy, onClick = {
-                                        reauth = true
-                                        reauthProfileId = profileId
-                                        register = false
-                                        authVisible = true
-                                        authRequest++
-                                        draft = AuthDraft(
-                                            profile?.nullableString("server_url").orEmpty(),
-                                            profile?.nullableString("username").orEmpty()
-                                        )
-                                    }) { Text(stringResource(R.string.sign_in_again)) }
-                                }
-                            }
-                            if (hasAccounts) {
-                                item {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                    TextButton(enabled = !model.busy, onClick = {
-                                        reauth = false
-                                        reauthProfileId = null
-                                        register = false
-                                        authVisible = true
-                                        authRequest++
-                                        draft = AuthDraft(store.serverDraft)
-                                    }) {
+                                    TextButton(enabled = !model.busy, onClick = { login(false) }) {
                                         MemoIcon(R.drawable.ic_ui_plus)
                                         Spacer(Modifier.width(12.dp))
                                         Text(stringResource(R.string.add_account))
                                     }
                                 }
-                            }
-                            if (authVisible || (!hasAccounts && profile?.optString("kind") == "local")) {
-                                item {
-                                    if (hasAccounts) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End
-                                        ) {
-                                            MemoIconButton(
-                                                R.drawable.ic_ui_x,
-                                                stringResource(R.string.close),
+                                item(key = "summary-$profileId") {
+                                    SettingsGroup {
+                                        if (isAccount) SyncSummary(model.state.optJSONObject("sync"))
+                                        if (needsAuth) {
+                                            Button(
+                                                onClick = { login(true) },
+                                                enabled = !model.busy,
+                                                modifier = Modifier.padding(horizontal = 16.dp)
+                                            ) { Text(stringResource(R.string.sign_in_again)) }
+                                        }
+                                        if (imageUsage != null) {
+                                            if (isAccount) SettingsDivider()
+                                            ImageStorageSettings(imageUsage)
+                                        }
+                                        if (isAccount && shareBinding != null) {
+                                            SettingsDivider()
+                                            SettingsRow(
+                                                R.drawable.ic_ui_link_2,
+                                                stringResource(R.string.share_manage),
                                                 !model.busy
                                             ) {
-                                                authVisible = false
-                                                reauth = false
-                                                reauthProfileId = null
-                                                authRequest++
-                                                draft = draft.copy(password = "", invite = "")
+                                                shareManager = true
                                             }
                                         }
                                     }
-                                    AuthFields(
-                                        draft,
-                                        register,
-                                        !model.busy,
-                                        reauth,
-                                        onDraft = { next ->
-                                            if (next.server != draft.server) store.serverDraft = next.server
-                                            draft = next
-                                        },
-                                        onRegister = { if (!model.busy) register = !register },
-                                        onSubmit = {
-                                            if (reauth && reauthProfileId != profileId) return@AuthFields
-                                            val request = ++authRequest
-                                            model.authenticate(
-                                                register,
-                                                draft.server.trim(),
-                                                draft.username.trim(),
-                                                draft.password,
-                                                draft.invite,
-                                                draft.device.trim()
-                                            ) {
-                                                if (request == authRequest) {
-                                                    authVisible = false
-                                                    reauth = false
-                                                    reauthProfileId = null
-                                                    draft = draft.copy(password = "", invite = "")
-                                                }
-                                            }
-                                            draft = draft.copy(password = "", invite = "")
+                                }
+                                if (isAccount) {
+                                    item {
+                                        TextButton(
+                                            onClick = model::logout,
+                                            enabled = !model.busy,
+                                            colors = ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error
+                                            )
+                                        ) {
+                                            MemoIcon(R.drawable.ic_ui_log_out)
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(stringResource(R.string.logout))
                                         }
-                                    )
+                                    }
                                 }
                             }
-                        }
-                        "devices" -> {
-                            if (!isAccount) {
-                                item {
-                                    EmptySettings(R.string.sign_in_for_devices) { tab = "spaces" }
-                                }
-                            } else {
-                                item {
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            shortProfileLabel(profile),
-                                            modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        MemoIconButton(
-                                            R.drawable.ic_ui_refresh_cw,
-                                            stringResource(R.string.refresh_devices),
-                                            !model.devicesLoading && !model.devicesRefreshing && !model.revoking,
-                                            onClick = model::loadDevices
-                                        )
-                                    }
-                                }
-                                model.forgetError?.let { error ->
-                                    item { DevicesErrorRow(error, model::loadDevices) }
-                                }
-                                if (needsAuth) {
-                                    // 凭据失效在设备区域内提供重新登录入口，云状态如实反映，保留本地笔记。
+                            SettingsPage.DEVICES -> {
+                                if (!isAccount) {
                                     item {
-                                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                            Text(
-                                                stringResource(R.string.cloud_auth),
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                            Button(enabled = !model.busy, onClick = {
-                                                reauth = true
-                                                reauthProfileId = profileId
-                                                register = false
-                                                authVisible = true
-                                                authRequest++
-                                                draft = AuthDraft(
-                                                    profile?.nullableString("server_url").orEmpty(),
-                                                    profile?.nullableString("username").orEmpty()
-                                                )
-                                            }) { Text(stringResource(R.string.sign_in_again)) }
-                                        }
+                                        EmptySettings(R.string.sign_in_for_devices) { navigate(SettingsPage.SPACES) }
                                     }
                                 } else {
-                                    when {
-                                        model.devicesLoading -> item { DevicesLoadingRow() }
-                                        model.devicesError -> item {
-                                            DevicesErrorRow(R.string.devices_load_failed, model::loadDevices)
-                                        }
-                                        else -> {
-                                            if (model.devicesStale) {
-                                                item { DevicesStaleRow() }
-                                            }
-                                            if (model.revokeError) {
-                                                item {
-                                                    DevicesErrorRow(R.string.revoke_failed, model::loadDevices)
-                                                }
-                                            }
-                                            model.devices.forEach { entry ->
-                                                item(key = "device-${entry.optString("id")}") {
-                                                    DeviceEntryRow(
-                                                        entry,
-                                                        model.revoking,
-                                                        { deviceDetails = entry },
-                                                        { revoke = entry },
-                                                        {
-                                                            forget = JSONObject(entry.toString())
-                                                                .put("confirm_profile", profileId)
-                                                                .put("confirm_session", model.deviceSession)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        "data" -> {
-                            item {
-                                LocalBackupFiles.current?.let {
-                                    BackupControls(
-                                        it,
-                                        !model.busy && model.bootstrap == null
-                                    )
-                                }
-                            }
-                            item {
-                                LocalBackupSchedule.current?.let { scheduler ->
-                                    TextButton(onClick = scheduler::show, enabled = !model.busy) {
-                                        Text(stringResource(R.string.backup_schedule_title))
-                                    }
-                                }
-                                LocalStorageInventory.current?.let { inventory ->
-                                    TextButton(onClick = inventory, enabled = !model.busy) {
-                                        Text(stringResource(R.string.storage_overview))
-                                    }
-                                }
-                                LocalStorageInspection.current?.let { inspect ->
-                                    TextButton(onClick = inspect, enabled = !model.busy) {
-                                        Text(stringResource(R.string.storage_inspection))
-                                    }
-                                }
-                            }
-                            item {
-                                SectionTitle(R.string.export_short)
-                                TextButton(onClick = onExport, enabled = !model.busy && model.bootstrap == null) {
-                                    MemoIcon(R.drawable.ic_ui_file_output)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        stringResource(
-                                            if (model.trash) R.string.export_trash else R.string.export_space
-                                        )
-                                    )
-                                }
-                            }
-                            if (isAccount && model.bootstrap == null) {
-                                item {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                    SectionTitle(R.string.copy_import)
-                                    TextButton(
-                                        onClick = { importSource = JSONObject().put("id", "local").put("kind", "local") },
-                                        enabled = !model.busy
-                                    ) {
-                                        MemoIcon(R.drawable.ic_ui_copy)
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(
-                                            pluralStringResource(
-                                                R.plurals.import_count,
-                                                model.state.optInt("local_import_count"),
-                                                model.state.optInt("local_import_count")
+                                    item {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                shortProfileLabel(profile),
+                                                modifier = Modifier.weight(1f),
+                                                style = MaterialTheme.typography.titleMedium
                                             )
+                                            MemoIconButton(
+                                                R.drawable.ic_ui_refresh_cw,
+                                                stringResource(R.string.refresh_devices),
+                                                !model.devicesLoading && !model.devicesRefreshing && !model.revoking,
+                                                onClick = model::loadDevices
+                                            )
+                                        }
+                                    }
+                                    model.forgetError?.let { error ->
+                                        item { DevicesErrorRow(error, model::loadDevices) }
+                                    }
+                                    if (needsAuth) {
+                                        // 凭据失效在设备区域内提供重新登录入口，云状态如实反映，保留本地笔记。
+                                        item {
+                                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                                Text(
+                                                    stringResource(R.string.cloud_auth),
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                                Button(
+                                                    enabled = !model.busy,
+                                                    onClick = { login(true) }
+                                                ) { Text(stringResource(R.string.sign_in_again)) }
+                                            }
+                                        }
+                                    } else {
+                                        when {
+                                            model.devicesLoading -> item { DevicesLoadingRow() }
+                                            model.devicesError -> item {
+                                                DevicesErrorRow(R.string.devices_load_failed, model::loadDevices)
+                                            }
+                                            else -> {
+                                                if (model.devicesStale) {
+                                                    item { DevicesStaleRow() }
+                                                }
+                                                if (model.revokeError) {
+                                                    item {
+                                                        DevicesErrorRow(R.string.revoke_failed, model::loadDevices)
+                                                    }
+                                                }
+                                                model.devices.forEach { entry ->
+                                                    item(key = "device-${entry.optString("id")}") {
+                                                        DeviceEntryRow(
+                                                            entry,
+                                                            model.revoking,
+                                                            { deviceDetails = entry },
+                                                            { revoke = entry },
+                                                            {
+                                                                forget = JSONObject(entry.toString())
+                                                                    .put("confirm_profile", profileId)
+                                                                    .put("confirm_session", model.deviceSession)
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsPage.BACKUP, SettingsPage.CREATE, SettingsPage.RESTORE -> item {
+                                BackupActions(page, dataActions, navigate)
+                            }
+                            SettingsPage.STORAGE -> item { StorageActions(dataActions) }
+                            SettingsPage.TRANSFER -> {
+                                item {
+                                    SettingsGroup(R.string.export_short) {
+                                        SettingsRow(
+                                            R.drawable.ic_ui_file_output,
+                                            stringResource(
+                                                if (model.trash) R.string.export_trash else R.string.export_space
+                                            ),
+                                            !model.busy && model.bootstrap == null,
+                                            onClick = onExport
                                         )
                                     }
                                 }
-                                profiles.filter { it.optString("kind") == "recovery" }.forEach { recovery ->
-                                    item(key = "recover-${recovery.optString("id")}") {
-                                        TextButton(onClick = { importSource = recovery }, enabled = !model.busy) {
-                                            MemoIcon(R.drawable.ic_ui_rotate_ccw)
+                                item { PreferenceFileActions() }
+                                if (isAccount && model.bootstrap == null) {
+                                    item {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        SectionTitle(R.string.copy_import)
+                                        TextButton(
+                                            onClick = { importSource = JSONObject().put("id", "local").put("kind", "local") },
+                                            enabled = !model.busy
+                                        ) {
+                                            MemoIcon(R.drawable.ic_ui_copy)
                                             Spacer(Modifier.width(12.dp))
-                                            Text(stringResource(R.string.copy_recovery, profileLabel(recovery)))
+                                            Text(
+                                                pluralStringResource(
+                                                    R.plurals.import_count,
+                                                    model.state.optInt("local_import_count"),
+                                                    model.state.optInt("local_import_count")
+                                                )
+                                            )
+                                        }
+                                    }
+                                    profiles.filter { it.optString("kind") == "recovery" }.forEach { recovery ->
+                                        item(key = "recover-${recovery.optString("id")}") {
+                                            TextButton(onClick = { importSource = recovery }, enabled = !model.busy) {
+                                                MemoIcon(R.drawable.ic_ui_rotate_ccw)
+                                                Spacer(Modifier.width(12.dp))
+                                                Text(stringResource(R.string.copy_recovery, profileLabel(recovery)))
+                                            }
                                         }
                                     }
                                 }
@@ -484,36 +451,6 @@ fun AccountSettings(model: MemoModel, initialTab: String = "display", onExport: 
             },
             confirmButton = { TextButton(onClick = { about = false }) { Text(stringResource(R.string.done)) } }
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SettingsTabs(selected: String, enabled: Boolean, onSelect: (String) -> Unit) {
-    val tabs = listOf(
-        "display" to R.string.tab_display,
-        "spaces" to R.string.tab_spaces,
-        "devices" to R.string.tab_devices,
-        "data" to R.string.tab_data,
-        "updates" to R.string.update_title
-    )
-    val index = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val content: @Composable () -> Unit = {
-        tabs.forEach { (value, label) ->
-            Tab(
-                selected = selected == value,
-                enabled = enabled,
-                onClick = { onSelect(value) },
-                text = { Text(stringResource(label), maxLines = 1) }
-            )
-        }
-    }
-    val configuration = LocalConfiguration.current
-    // 四个等宽分组在窄屏或大字号时会拆开英文单词，改用原生可横向滚动的单行分组。
-    if (configuration.screenWidthDp < 600 || configuration.fontScale > 1.15f) {
-        ScrollableTabRow(index, containerColor = MaterialTheme.colorScheme.background, edgePadding = 8.dp) { content() }
-    } else {
-        TabRow(index, containerColor = MaterialTheme.colorScheme.background) { content() }
     }
 }
 
@@ -715,94 +652,6 @@ private fun DeviceEntryRow(
                 !revoking,
                 onClick = onForget
             )
-        }
-    }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-}
-
-@Composable
-private fun PresentationSettings() {
-    val store = LocalPresentation.current
-    val prefs = store.preferences
-    val files = LocalPreferenceFiles.current
-    PreferenceMenu(
-        R.drawable.ic_ui_globe,
-        R.string.language,
-        prefs.language,
-        listOf("system" to R.string.follow_system, "zh-CN" to R.string.language_zh, "en" to R.string.language_en),
-        enabled = files?.busy != true,
-    ) { store.update(prefs.copy(language = it)) }
-    PreferenceMenu(
-        if (LocalDarkAppearance.current) R.drawable.ic_ui_moon else R.drawable.ic_ui_sun,
-        R.string.appearance,
-        prefs.theme,
-        listOf("system" to R.string.follow_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark),
-        enabled = files?.busy != true,
-    ) { store.update(prefs.copy(theme = it)) }
-    PreferenceMenu(
-        R.drawable.ic_ui_globe,
-        R.string.time_zone,
-        prefs.timeZone,
-        listOf(
-            "Asia/Shanghai" to R.string.zone_shanghai,
-            "UTC" to R.string.zone_utc,
-            "system" to R.string.follow_system
-        ),
-        enabled = files?.busy != true,
-    ) { store.update(prefs.copy(timeZone = it)) }
-    if (files != null) {
-        TextButton(onClick = files::pickImport, enabled = !files.busy) {
-            Text(stringResource(R.string.preferences_import))
-        }
-        TextButton(onClick = files::pickExport, enabled = !files.busy) {
-            Text(stringResource(R.string.preferences_export))
-        }
-    }
-}
-
-@Composable
-private fun PreferenceMenu(
-    icon: Int,
-    label: Int,
-    selected: String,
-    options: List<Pair<String, Int>>,
-    enabled: Boolean,
-    onSelect: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    var expanded by remember { mutableStateOf(false) }
-    val selectedLabel = options.first { it.first == selected }.second
-    Box {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(enabled = enabled) {
-                expanded = true
-            },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            MemoIcon(icon, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    stringResource(selectedLabel),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            MemoIcon(R.drawable.ic_ui_chevron_down, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
-                options.forEach { (value, name) ->
-                    DropdownMenuItem(text = {
-                        Text(stringResource(name))
-                    }, onClick = {
-                        expanded = false
-                        onSelect(value)
-                    })
-                }
-            }
         }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
