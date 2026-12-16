@@ -5,12 +5,16 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
+import android.view.inspector.WindowInspector
 import android.widget.EditText
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
@@ -189,6 +193,90 @@ class PresentationLifecycleTest {
         } finally {
             store.serverDraft = originalServer
             store.update(originalPreferences)
+        }
+    }
+
+    // Android 15 起全屏设置与主窗口都要覆盖系统栏。Compose 以整 dp 测量，允许不足 1 dp 的取整误差。
+    @SdkSuppress(minSdkVersion = 35)
+    @Test
+    fun settingsCoverTheHostAndBothWindowsTrackTheSelectedTheme() {
+        val context = ApplicationProvider.getApplicationContext<MemoApplication>()
+        val original = PresentationStore(context).preferences
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai")) }
+                clickText("More")
+                clickText("Settings")
+                waitFor { visibleText("Close settings") != null }
+                assertSettingsWindow(scenario, light = true)
+                clickText("Appearance")
+                clickText("Dark")
+                assertSettingsWindow(scenario, light = false)
+                clickText("Close settings")
+            }
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { PresentationStore(context).update(original) }
+        }
+    }
+
+    private fun assertSettingsWindow(scenario: ActivityScenario<MainActivity>, light: Boolean) {
+        val flag = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+        waitFor {
+            var matches = false
+            scenario.onActivity { activity ->
+                val host = activity.window.decorView
+                val dialog = WindowInspector.getGlobalWindowViews().firstOrNull { it !== host && it.hasWindowFocus() }
+                    ?: return@onActivity
+                val tolerance = host.resources.displayMetrics.density
+                val flags = (dialog.layoutParams as WindowManager.LayoutParams).flags
+                matches = kotlin.math.abs(host.width - dialog.width) <= tolerance &&
+                    kotlin.math.abs(host.height - dialog.height) <= tolerance &&
+                    flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0 &&
+                    flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND == 0 &&
+                    listOf(host, dialog).all { view ->
+                        val appearance = view.windowInsetsController?.systemBarsAppearance ?: return@all false
+                        (appearance and flag != 0) == light
+                    }
+            }
+            matches
+        }
+    }
+
+    @Test fun groupedSettingsKeepBackupOptionsAndFileActionsInTheirOwnFlows() {
+        val app = ApplicationProvider.getApplicationContext<MemoApplication>()
+        val original = PresentationStore(app).preferences
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai")) }
+                clickText("More")
+                clickText("Settings")
+                clickText("Backup and restore")
+                waitFor { visibleText("Verify backup…") != null && visibleText("Scheduled backup") != null }
+                assertNull(visibleText("Encrypt with a passphrase"))
+                clickText("Create backup…")
+                val plain = "A plain archive contains readable note contents."
+                val apply = "Apply preferences included in the archive"
+                waitFor { visibleText(plain) != null }
+                assertNull(visibleText(apply))
+                clickText("Encrypt with a passphrase")
+                waitFor { visibleText(plain) == null && visibleText("Set passphrase") != null }
+                clickText("Back")
+                clickText("Restore from backup…")
+                waitFor { visibleText(apply) != null }
+                assertNull(visibleText("Include portable preferences"))
+                clickText("Back")
+                clickText("Back")
+                clickText("Import and export")
+                waitFor { visibleText("Import preferences") != null && visibleText("Export preferences") != null }
+                assertNotNull(visibleText("Export current space"))
+                clickText("Back")
+                clickText("Local storage")
+                waitFor { visibleText("Inspect local storage") != null && visibleText("Switch dataset…") != null }
+                clickText("Back")
+                clickText("Close settings")
+            }
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { PresentationStore(app).update(original) }
         }
     }
 

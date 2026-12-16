@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -43,7 +44,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,18 +81,11 @@ class MainActivity : ComponentActivity() {
     )
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         updateInstallers.restore((application as MemoApplication).updates.systemInstallerCallbacks)
         setContent {
             MemoPresentation(presentation) {
-                val dark = LocalDarkAppearance.current
-                SideEffect {
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = !dark
-                        isAppearanceLightNavigationBars = !dark
-                    }
-                    window.statusBarColor = android.graphics.Color.TRANSPARENT
-                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                }
+                ThemeSystemBars(window)
                 CompositionLocalProvider(
                     LocalPreferenceFiles provides preferenceFiles,
                     LocalBackupFiles provides backupFiles,
@@ -287,6 +280,8 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     val export: () -> Unit = { scope.launch { model.export()?.let { exporter.launch(it.getString("filename")) } } }
     val statusLabel = stringResource(R.string.status_details)
     Scaffold(
+        modifier = Modifier.background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         snackbarHost = {
             SnackbarHost(snackbar, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { data ->
                 Snackbar(
@@ -301,7 +296,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(Modifier.statusBarsPadding().fillMaxWidth()) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp).background(
                         if (model.selecting) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
@@ -1296,7 +1291,13 @@ private fun AttentionBanner(model: MemoModel, onSettings: (String) -> Unit) {
     if (resource != null) {
         Row(
             Modifier.fillMaxWidth().clickable {
-                if (sync == "error") model.sync() else onSettings(if (sync == "recovery_required") "data" else "spaces")
+                if (sync == "error") {
+                    model.sync()
+                } else {
+                    onSettings(
+                        if (sync == "recovery_required") "transfer" else "spaces"
+                    )
+                }
             }
                 .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

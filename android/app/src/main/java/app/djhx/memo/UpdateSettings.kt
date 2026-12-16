@@ -2,8 +2,8 @@ package app.djhx.memo
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -65,26 +66,14 @@ fun UpdateSettings(model: MemoModel) {
     val nativeError = state.nullableString("error")?.takeUnless { it == "UPDATE_CANCELED" }
     val error = updates.installError ?: updates.platformFailure ?: nativeError
     val information = error in setOf("UPDATE_INSTALL_CANCELED", "UPDATE_INSTALL_WAIT_CANCELED", "UPDATE_INSTALL_UNKNOWN")
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    MemoIcon(R.drawable.ic_ui_download, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "v${BuildConfig.VERSION_NAME} · ${stringResource(R.string.update_stable)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        UpdateSourcePreference(updates, working)
-        VerifiedUpdateExport(updates, model, !working)
-        UpdateStatus(updates, error, phase)
-        UpdateCard {
+    val managed = state.optString("target") == "android-universal-apk"
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            UpdateStatus(updates, error, phase)
             if (candidate != null) {
                 Text(
                     stringResource(R.string.update_candidate_version, candidate.optString("version")),
@@ -94,12 +83,6 @@ fun UpdateSettings(model: MemoModel) {
                     mib(candidate.optLong("size")) + " MiB",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(candidate.optString("notes"), style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Text(
-                    stringResource(if (phase == "up_to_date") R.string.update_current else R.string.update_maintain),
-                    style = MaterialTheme.typography.titleSmall
                 )
             }
             if (phase == "downloading" && candidate != null) {
@@ -113,44 +96,58 @@ fun UpdateSettings(model: MemoModel) {
                 )
             }
             if (error != null) UpdateFailureNotice(error, information)
-            if (state.optString("target") == "android-universal-apk" || updates.canCancelInstallation) {
+            if (managed || updates.canCancelInstallation) {
                 UpdateActions(model, updates, phase, working, candidate != null)
             } else {
                 Text(stringResource(R.string.update_not_managed))
             }
-        }
-        if (state.optString("target") == "android-universal-apk") {
-            UpdateCard {
-                Text(stringResource(R.string.update_preferences), style = MaterialTheme.typography.titleSmall)
-                val enabled = !updates.installing && !updates.preferencesPending && !updates.recoveryRequired
-                DownloadPreference(updates, enabled)
+            // 更新说明可能很长，不能把安装、重试和取消操作挤出首屏。
+            candidate?.nullableString("notes")?.takeIf { it.isNotBlank() }?.let {
+                Text(it, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
             }
         }
+        SettingsGroup(R.string.update_preferences) {
+            if (managed) {
+                DownloadPreference(
+                    updates,
+                    !updates.installing && !updates.preferencesPending && !updates.recoveryRequired
+                )
+                SettingsDivider()
+            }
+            UpdateSourcePreference(updates, working)
+            VerifiedUpdateExport(updates, model, !working)
+        }
+        UpdateDetails(updates)
     }
 }
 
 @Composable
 private fun UpdateStatus(updates: AppUpdates, error: String?, phase: String) {
     val state = updates.status
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = if (phase == "up_to_date") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    ) {
-        Text(
-            stringResource(
-                when {
-                    updates.recoveryRequired -> R.string.update_recovery_state
-                    updates.waitingForSystemInstaller -> R.string.update_external_wait
-                    error == "UPDATE_INSTALL_CANCELED" -> R.string.update_install_cancelled_state
-                    error == "UPDATE_INSTALL_WAIT_CANCELED" -> R.string.update_wait_cancelled_state
-                    state.optBoolean("cache_pending") -> R.string.update_pending_check
-                    else -> updatePhase(phase)
-                }
-            ),
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium
-        )
+    val status = when {
+        updates.recoveryRequired -> R.string.update_recovery_state
+        updates.waitingForSystemInstaller -> R.string.update_external_wait
+        error == "UPDATE_INSTALL_CANCELED" -> R.string.update_install_cancelled_state
+        error == "UPDATE_INSTALL_WAIT_CANCELED" -> R.string.update_wait_cancelled_state
+        state.optBoolean("cache_pending") -> R.string.update_pending_check
+        else -> updatePhase(phase)
     }
+    val icon = when (status) {
+        R.string.update_current, R.string.update_ready -> R.drawable.ic_ui_check
+        R.string.update_failed, R.string.update_recovery_state -> R.drawable.ic_ui_circle_alert
+        else -> R.drawable.ic_ui_download
+    }
+    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+            MemoIcon(icon, Modifier.size(32.dp), MaterialTheme.colorScheme.primary)
+        }
+    }
+    Text(stringResource(status), style = MaterialTheme.typography.titleLarge)
+    Text(
+        stringResource(R.string.app_name) + " v" + BuildConfig.VERSION_NAME + " · " + stringResource(R.string.update_stable),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
     if (state.optLong("last_checked") > 0) {
         Text(
             stringResource(
@@ -266,21 +263,7 @@ private fun UpdateFailureNotice(error: String, information: Boolean) {
 }
 
 @Composable
-internal fun UpdateCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
-    }
-}
-
-@Composable
 private fun DownloadPreference(updates: AppUpdates, enabled: Boolean) {
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled) { if (!enabled) expanded = false }
     val state = updates.status
     val policy = state.optString("download_policy", "unmetered")
     val mode = when {
@@ -288,51 +271,44 @@ private fun DownloadPreference(updates: AppUpdates, enabled: Boolean) {
         policy == "notify" -> "notify"
         else -> "auto"
     }
-    val choices = listOf(
-        "auto" to R.string.automatic_downloads,
-        "notify" to R.string.update_notify,
-        "manual" to R.string.update_manual
-    )
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.update_auto), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Box {
-            TextButton(onClick = { expanded = true }, enabled = enabled) {
-                Text(stringResource(choices.first { it.first == mode }.second))
-                Spacer(Modifier.width(4.dp))
-                MemoIcon(R.drawable.ic_ui_chevron_down)
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                choices.forEach { (value, text) ->
-                    DropdownMenuItem(enabled = enabled, text = { Text(stringResource(text)) }, onClick = {
-                        expanded = false
-                        if (value != mode) updates.preferences(value != "manual", policyForMode(value, policy))
-                    }, trailingIcon = { if (mode == value) MemoIcon(R.drawable.ic_ui_check) })
-                }
-            }
-        }
+    SettingsChoice(
+        R.drawable.ic_ui_refresh_cw,
+        R.string.settings_update_mode,
+        mode,
+        listOf(
+            "auto" to stringResource(R.string.automatic_downloads),
+            "notify" to stringResource(R.string.update_notify),
+            "manual" to stringResource(R.string.update_manual)
+        ),
+        enabled
+    ) { value ->
+        if (value != mode) updates.preferences(value != "manual", policyForMode(value, policy))
     }
-    if (mode == "auto") {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.update_any), Modifier.weight(1f))
-            Switch(
-                checked = policy == "any",
-                enabled = enabled,
-                onCheckedChange = { updates.preferences(true, if (it) "any" else "unmetered") }
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+        if (mode == "auto") {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(policy == "any", enabled, Role.Switch) {
+                    updates.preferences(true, if (it) "any" else "unmetered")
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.update_any), Modifier.weight(1f))
+                Switch(checked = policy == "any", enabled = enabled, onCheckedChange = null)
+            }
+            Text(
+                stringResource(if (policy == "any") R.string.update_metered_warning else R.string.update_unmetered),
+                style = MaterialTheme.typography.bodySmall
             )
         }
-        Text(
-            stringResource(if (policy == "any") R.string.update_metered_warning else R.string.update_unmetered),
-            style = MaterialTheme.typography.bodySmall
-        )
+        val network = when (state.optString("network")) {
+            "unmetered" -> R.string.update_unmetered_short
+            "metered" -> R.string.update_network_metered
+            "offline" -> R.string.update_network_offline
+            else -> R.string.update_network_unknown
+        }
+        Text(stringResource(network), style = MaterialTheme.typography.bodySmall)
+        if (updates.preferencesPending) Text(stringResource(R.string.update_saving))
     }
-    val network = when (state.optString("network")) {
-        "unmetered" -> R.string.update_unmetered_short
-        "metered" -> R.string.update_network_metered
-        "offline" -> R.string.update_network_offline
-        else -> R.string.update_network_unknown
-    }
-    Text(stringResource(network), style = MaterialTheme.typography.bodySmall)
-    if (updates.preferencesPending) Text(stringResource(R.string.update_saving))
 }
 
 internal fun policyForMode(mode: String, existing: String): String = when (mode) {

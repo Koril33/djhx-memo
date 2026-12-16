@@ -147,7 +147,7 @@
     <string name="confirm_revoke">Revoke device</string>
     <string name="language">Language</string>
     <string name="appearance">Appearance</string>
-    <string name="time_zone">Display time zone</string>
+    <string name="time_zone">Time zone</string>
     <string name="follow_system">Follow system</string>
     <string name="language_zh">简体中文</string>
     <string name="language_en">English</string>
@@ -222,10 +222,7 @@
     <string name="space_settings">Space settings</string>
     <string name="tab_display">Display</string>
     <string name="tab_spaces">Spaces</string>
-    <string name="tab_devices">Devices</string>
-    <string name="tab_data">Data</string>
     <string name="current_space_short">Spaces on this device</string>
-    <string name="logout_short">Sign out</string>
     <string name="add_account">Add account</string>
     <string name="hide_account_form">Hide sign-in form</string>
     <string name="sign_in_for_devices">Sign in to manage devices</string>
@@ -243,7 +240,6 @@
     <string name="update_download">Download update</string>
     <string name="update_later">Later</string>
     <string name="update_continue">Continue system installation</string>
-    <string name="update_auto">Check automatically</string>
     <string name="update_notify">Notify only</string>
     <string name="update_unmetered">Download on unmetered networks</string>
     <string name="update_any">Allow metered downloads</string>
@@ -287,7 +283,6 @@
     <string name="update_stable">Stable</string>
     <string name="update_preferences">Update preferences</string>
     <string name="update_candidate_version">Available version %1$s</string>
-    <string name="update_maintain">Keep up to date</string>
     <string name="update_unmetered_short">Current network is unmetered</string>
     <string name="update_manual">Check manually</string>
     <string name="update_pending_check">Downloaded package requires online verification</string>
@@ -400,7 +395,7 @@
     <string name="storage_inspection">Inspect local storage</string>
     <string name="storage_yes">Yes</string>
     <string name="storage_no">No</string>
-    <string name="storage_recovery_required">Could not open local storage safely. Preserve the original files and open Settings → Data → Inspect local storage.</string>
+    <string name="storage_recovery_required">Could not open local storage safely. Preserve the original files and open Settings → Local storage → Inspect local storage.</string>
     <string name="storage_inspection_summary">Registry valid: %1$s\nPrevious registry available: %2$s\nPending transaction: %3$s\nUnavailable spaces: %4$d\nUnregistered database candidates: %5$d</string>
     <string name="update_mirror_base">HTTPS download mirror</string>
     <string name="update_mirror_save">Save mirror</string>
@@ -437,7 +432,6 @@
     <string name="storage_scope_preferences">Optional in full backup</string>
     <string name="storage_scope_excluded">Excluded from full backup</string>
     <string name="storage_size_unavailable">Size unavailable</string>
-    <string name="backup_title">Full backups and restore</string>
     <string name="backup_encrypt">Encrypt with a passphrase</string>
     <string name="backup_preferences">Include portable preferences</string>
     <string name="backup_create">Create backup…</string>
@@ -493,4 +487,28 @@
     <string name="viewer_bytes">%1$,d bytes</string>
     <string name="viewer_retry">Retry</string>
     <string name="viewer_view">View image</string>
+    <string name="settings_spaces">Spaces and accounts</string>
+    <string name="settings_devices">Linked devices</string>
+    <string name="settings_app">App</string>
+    <string name="settings_data">Data management</string>
+    <string name="settings_backup">Backup and restore</string>
+    <string name="settings_transfer">Import and export</string>
+    <string name="settings_storage">Local storage</string>
+    <string name="settings_expanded">Expanded</string>
+    <string name="settings_collapsed">Collapsed</string>
+    <string name="settings_backup_warning">Missing attachments cannot be restored. The snapshot will be incomplete.</string>
+    <string name="settings_backup_system">Android system backups exclude your notes. Save a backup outside the app before uninstalling.</string>
+    <string name="settings_backup_location">Choose destination</string>
+    <string name="settings_backup_select">Select backup file</string>
+    <string name="settings_backup_next">Set passphrase</string>
+    <string name="settings_restore_info">Review the verified archive before confirming. Restoring creates a new dataset and keeps your current data.</string>
+    <string name="settings_updates_info">Verification and cache</string>
+    <string name="settings_update_mode">Update mode</string>
+    <string name="settings_no_package">No package downloaded</string>
+    <string name="settings_pending_package">Package verification pending</string>
+    <string name="settings_update_more">More</string>
+    <string name="settings_pref_files">Preferences file</string>
+    <string name="settings_image_amount">%1$s / %2$s</string>
+    <string name="settings_recent_sync">Last successful sync: %1$s</string>
+    <string name="settings_shanghai">Shanghai (UTC+8)</string>
 </resources>

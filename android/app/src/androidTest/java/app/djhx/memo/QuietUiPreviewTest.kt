@@ -202,10 +202,10 @@ class QuietUiPreviewTest {
     private fun verifyUpdateChannel(scenario: ActivityScenario<MainActivity>) {
         val nativeUpdates = application.packageName == "site.djhx.memo"
         if (nativeUpdates) {
-            waitFor { findNode("自动检查更新") != null }
+            waitFor { findNode("更新方式") != null }
         } else {
             waitFor { findNode("当前安装渠道不支持应用内更新。") != null }
-            assertNull(findNode("自动检查更新"))
+            assertNull(findNode("更新方式"))
             assertNull(findNode("检查更新"))
         }
         capture("zh-updates")
@@ -248,10 +248,13 @@ class QuietUiPreviewTest {
                 click("关闭")
                 click("更多")
                 click("设置")
-                waitFor { findNode("显示") != null && findNode("空间") != null && findNode("设备") != null && findNode("数据") != null }
+                waitFor {
+                    findNode("显示") != null && findNode("空间与账号") != null &&
+                        findNode("登录设备") != null && findNode("数据管理") != null
+                }
                 capture("zh-settings")
                 assertNull("Account form does not crowd display preferences", findNode("服务器地址"))
-                click("空间")
+                click("空间与账号")
                 waitFor { findNode("本机笔记") != null }
                 var currentSpace = checkNotNull(findNode("本机笔记"))
                 while (!currentSpace.isSelected && !currentSpace.isChecked && currentSpace.parent != null) {
@@ -261,8 +264,10 @@ class QuietUiPreviewTest {
                     "Current space must be announced as selected",
                     currentSpace.isSelected || currentSpace.isChecked
                 )
+                back()
                 click("软件更新")
                 verifyUpdateChannel(scenario)
+                click("返回")
                 click("关闭设置")
                 waitFor { findNode("预览") != null }
                 scenario.onActivity { it.presentation.update(DisplayPreferences("zh-CN", "dark", "Asia/Shanghai")) }
