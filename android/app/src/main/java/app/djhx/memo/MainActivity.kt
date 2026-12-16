@@ -20,12 +20,15 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +36,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -261,7 +265,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             }
         }
     }
-    val imageSelectionSource = remember { ImageSelectionSource() }
+    val imageSelectionSource = remember(model) { ImageSelectionSource(model::takeInsertion) }
     BackHandler(model.selecting && !settings) { if (!model.busy) model.cancelSelection() }
     BackHandler(model.editorOpen && !settings) { model.backToList() }
     val profile = model.state.optJSONObject("profile")
@@ -282,14 +286,16 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             }
         }
     }
+    val focusManager = LocalFocusManager.current
     val openSettings: (String) -> Unit = { tab ->
+        focusManager.clearFocus(force = true)
         settingsTab = tab
         settings = true
     }
     val export: () -> Unit = { scope.launch { model.export()?.let { exporter.launch(it.getString("filename")) } } }
     val statusLabel = stringResource(R.string.status_details)
     Scaffold(
-        modifier = Modifier.background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.coveredBySettings(settings).background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         snackbarHost = {
             SnackbarHost(snackbar, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { data ->
@@ -446,14 +452,6 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     LocalContext provides context,
                                     LocalConfiguration provides menuConfiguration
                                 ) {
-                                    if (showInsertImage) {
-                                        MemoMenuItem(
-                                            R.drawable.ic_ui_image,
-                                            stringResource(R.string.insert_image),
-                                            imageEnabled,
-                                            onClick = insertImage
-                                        )
-                                    }
                                     if (model.editorOpen && !preview && !readOnly) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_search,
@@ -474,6 +472,8 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                             outlineSheet = true
                                         }
                                     }
+                                    val hasEditorTools = model.editorOpen && !readOnly
+                                    if (hasEditorTools && (!preview || model.selected != null)) HorizontalDivider()
                                     if (shareBinding != null && model.editorOpen && model.selected?.optBoolean("deleted") == false) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_globe,
@@ -497,15 +497,6 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                                 more = false
                                                 model.setDeleted(false)
                                             }
-                                        }
-                                    }
-                                    if (!model.editorOpen) {
-                                        MemoMenuItem(
-                                            if (model.trash) R.drawable.ic_ui_arrow_left else R.drawable.ic_ui_recycle,
-                                            stringResource(if (model.trash) R.string.back_notes else R.string.trash)
-                                        ) {
-                                            more = false
-                                            model.showTrash(!model.trash)
                                         }
                                     }
                                     if (!model.editorOpen) {
@@ -540,15 +531,28 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                             more = false
                                             statusDetails = true
                                         }
-                                    }
-                                    MemoMenuItem(R.drawable.ic_ui_settings, stringResource(R.string.settings_short)) {
-                                        more = false
-                                        openSettings("display")
+                                    } else {
+                                        HorizontalDivider()
+                                        MemoMenuItem(
+                                            if (model.trash) R.drawable.ic_ui_arrow_left else R.drawable.ic_ui_recycle,
+                                            stringResource(if (model.trash) R.string.back_notes else R.string.trash)
+                                        ) {
+                                            more = false
+                                            model.showTrash(!model.trash)
+                                        }
+                                        MemoMenuItem(
+                                            R.drawable.ic_ui_settings,
+                                            stringResource(R.string.settings_short)
+                                        ) {
+                                            more = false
+                                            openSettings("display")
+                                        }
                                     }
                                     if (model.editorOpen && model.selected != null) {
                                         val deleted = model.selected!!.optBoolean("deleted")
                                         val purgeState = model.selected!!.optString("purge_state")
                                         if (!deleted || purgeState != "purged") {
+                                            HorizontalDivider()
                                             Spacer(Modifier.height(8.dp))
                                             if (deleted) {
                                                 MemoMenuItem(
@@ -621,7 +625,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         model.content,
                         enabled = !model.busy && !readOnly && !model.updateLocked,
                         codeSpans = codeHighlights?.sourceSpans.orEmpty(),
-                        visible = !preview && !readOnly,
+                        visible = !preview && !readOnly && !settings,
                         modifier = Modifier.fillMaxSize(),
                         findOpen = model.findOpen,
                         findQuery = model.findQuery,
@@ -674,6 +678,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
             } else {
                 NoteList(
                     model,
+                    deviceHasInternetRoute,
                     onOpen = { note ->
                         preview = false
                         model.open(note)
@@ -865,6 +870,15 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     }
 }
 
+/** Keep the underlying scroll and native undo state, but place and expose only the active screen. */
+private fun Modifier.coveredBySettings(covered: Boolean): Modifier {
+    if (!covered) return this
+    return clearAndSetSemantics {}.layout { measurable, constraints ->
+        val page = measurable.measure(constraints)
+        layout(page.width, page.height) {}
+    }
+}
+
 @Composable
 private fun BootstrapNotice(model: MemoModel, bootstrap: JSONObject) {
     val phase = bootstrap.optString("phase")
@@ -895,12 +909,17 @@ private fun BootstrapNotice(model: MemoModel, bootstrap: JSONObject) {
 }
 
 @Composable
-private fun NoteList(model: MemoModel, onOpen: (JSONObject) -> Unit, onOpenSearch: (JSONObject) -> Unit) {
+private fun NoteList(
+    model: MemoModel,
+    online: Boolean,
+    onOpen: (JSONObject) -> Unit,
+    onOpenSearch: (JSONObject) -> Unit
+) {
     if (model.trash) {
         TrashSearchField(model)
         NoteItems(model, onOpen)
     } else {
-        GlobalSearchEntry(model, onOpen, onOpenSearch)
+        GlobalSearchEntry(model, online, onOpen, onOpenSearch)
     }
 }
 
@@ -937,7 +956,12 @@ private fun TrashSearchField(model: MemoModel) {
 /** 全局搜索入口：M3 DockedSearchBar + 固定范围常驻提示 + 高亮结果列表。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GlobalSearchEntry(model: MemoModel, onOpen: (JSONObject) -> Unit, onOpenSearch: (JSONObject) -> Unit) {
+private fun GlobalSearchEntry(
+    model: MemoModel,
+    online: Boolean,
+    onOpen: (JSONObject) -> Unit,
+    onOpenSearch: (JSONObject) -> Unit
+) {
     var active by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     BackHandler(active) {
@@ -998,7 +1022,9 @@ private fun GlobalSearchEntry(model: MemoModel, onOpen: (JSONObject) -> Unit, on
             }
         }
     }
-    if (!active) NoteItems(model, onOpen)
+    if (!active) {
+        RefreshableNotes(model, online) { NoteItems(model, onOpen) }
+    }
 }
 
 @Composable
@@ -1123,7 +1149,11 @@ private fun segmentsToAnnotated(segments: JSONArray, highlightStyle: SpanStyle):
 @Composable
 private fun NoteItems(model: MemoModel, onOpen: (JSONObject) -> Unit) {
     if (model.notes.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        // An empty list still needs a nested scroll source for the first manual sync.
+        Box(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
                 stringResource(
                     when {

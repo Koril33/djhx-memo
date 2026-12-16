@@ -1,11 +1,36 @@
+import { Marked } from 'marked';
+
 const PNG_SIGNATURE = '89504e470d0a1a0a';
 const MAX_INPUT = 64 * 1024 * 1024;
 const MAX_OUTPUT = 3 * 1024 * 1024;
 
+// Marked resolves references and backslash escapes but leaves HTML entities
+// in image destinations. Only ASCII can participate in an attachment URI.
+function decodeDestination(value: string): string {
+  const names: Record<string, string> = {
+    amp: '&',
+    AMP: '&',
+    colon: ':',
+    sol: '/',
+    quest: '?',
+    equals: '=',
+    period: '.',
+    lowbar: '_',
+  };
+  return value.replace(
+    /&(#\d{1,7}|#[xX][\da-fA-F]{1,6}|amp|AMP|colon|sol|quest|equals|period|lowbar);/g,
+    (raw, key: string) => {
+      if (key[0] !== '#') return names[key];
+      const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+      return code > 0 && code < 128 ? String.fromCharCode(code) : raw;
+    },
+  );
+}
+
 export function privateImage(destination: string) {
   const match =
     /^djhx:attachment\/sha256\/([a-f0-9]{64})(?:\?([a-z0-9-]+=[A-Za-z0-9._~-]*(?:&[a-z0-9-]+=[A-Za-z0-9._~-]*)*))?$/.exec(
-      destination,
+      decodeDestination(destination),
     );
   if (!match) return null;
   const hints = new URLSearchParams(match[2]);
@@ -14,6 +39,26 @@ export function privateImage(destination: string) {
     return /^[0-9]{1,5}$/.test(value) && +value <= 65535 && +value > 0 ? +value : null;
   };
   return { digest: match[1], width: size('w'), height: size('h') };
+}
+
+// An image node requires a literal ![. Only parse near the limit, using the
+// same GFM rules and destination validation as the browser preview.
+export function withinImageLimit(source: string): boolean {
+  let at = -1;
+  for (let n = 0; n <= 100; n++) {
+    at = source.indexOf('![', at + 1);
+    if (at < 0) return true;
+  }
+  const parser = new Marked({ gfm: true, breaks: false, async: false });
+  let count = 0;
+  try {
+    parser.walkTokens(parser.lexer(source), (token) => {
+      if (token.type === 'image' && privateImage(token.href)) count++;
+    });
+  } catch {
+    return false;
+  }
+  return count <= 100;
 }
 
 function pngSize(bytes: DataView): [number, number] {
@@ -152,4 +197,15 @@ export async function prepareBrowserImage(file: File, maxBytes = MAX_OUTPUT): Pr
     canvas.width = 1;
     canvas.height = 1;
   }
+}
+
+export type ImageInput = File | File[] | (() => Promise<File>) | 'ATTACHMENT_BATCH_LIMIT' | null;
+
+/** Single Web images keep their existing inline layout. Use separate Markdown
+ * paragraphs for a batch, including separation from the surrounding text. */
+export function imageBlock(refs: string[], before: string, after: string): string {
+  if (refs.length === 1) return refs[0];
+  const left = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const right = !after || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+  return left + refs.join('\n\n') + right;
 }

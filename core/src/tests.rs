@@ -357,6 +357,116 @@ fn damaged_registry_stops_sync_before_network_and_releases_lease() {
 }
 
 #[test]
+fn list_refresh_joins_the_round_before_syncing_is_visible_and_rechecks_selection() {
+    use std::net::TcpListener;
+    for switch in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let app = Arc::new(engine());
+        let profile = install_account(&app, format!("http://{}", listener.local_addr().unwrap()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let background = {
+            let app = app.clone();
+            let profile = profile.clone();
+            std::thread::spawn(move || app.synchronize(&profile))
+        };
+        listener.set_nonblocking(true).unwrap();
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline && !background.is_finished());
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        drop(listener);
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        assert_ne!(app.sync_info(&profile).unwrap().state, "syncing");
+        let pull = {
+            let app = app.clone();
+            let request =
+                json!({"action":"sync","profile_id":profile.id,"wait":true,"join_running":true});
+            std::thread::spawn(move || app.dispatch(&request))
+        };
+        while app
+            .running
+            .lock()
+            .unwrap()
+            .get(&profile.id)
+            .is_none_or(Vec::is_empty)
+        {
+            assert!(Instant::now() < deadline && !pull.is_finished());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if switch {
+            invoke(&app, json!({"action":"switch","profile_id":"local"}));
+        }
+        let body = r#"{"protocol_version":99}"#;
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        drop(stream);
+        assert_eq!(
+            background.join().unwrap().unwrap_err().code,
+            "PROTOCOL_UNSUPPORTED"
+        );
+        let result = pull.join().unwrap();
+        if switch {
+            assert_eq!(result.unwrap_err().code, "PROFILE_CHANGED");
+        } else {
+            let info = result.unwrap();
+            assert_eq!(info["state"], "error");
+            assert_eq!(info["error"]["code"], "PROTOCOL_UNSUPPORTED");
+        }
+        assert!(app.running.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn list_refresh_requires_an_explicit_account_and_runs_when_idle() {
+    let app = engine();
+    let request = json!({"action":"sync","wait":true,"join_running":true});
+    assert_eq!(app.dispatch(&request).unwrap_err().code, "INVALID_REQUEST");
+    let (server, handle) = status_server(
+        json!({"error":{"code":"RATE_LIMITED","retryable":true}}),
+        "429 Too Many Requests",
+        "Retry-After: 60\r\n",
+        1,
+    );
+    let profile = install_account(&app, server);
+    assert_eq!(app.dispatch(&request).unwrap_err().code, "INVALID_REQUEST");
+    let result = invoke(
+        &app,
+        json!({"action":"sync","wait":true,"join_running":true,"profile_id":profile.id}),
+    );
+    assert_eq!(result["state"], "offline");
+    assert_eq!(result["error"]["code"], "RATE_LIMITED");
+    handle.join().unwrap();
+}
+
+#[test]
+fn cli_wait_uses_session_checks_even_if_supplied_the_refresh_option() {
+    let mut app = engine();
+    app.cli_mode = true;
+    let profile = install_account(&app, "http://127.0.0.1:1".to_owned());
+    // A GUI credential does not establish an active CLI session.
+    for join in [false, true] {
+        let request =
+            json!({"action":"sync","wait":true,"profile_id":profile.id,"join_running":join});
+        assert_eq!(app.dispatch(&request).unwrap_err().code, "AUTH_REQUIRED");
+        assert!(app.running.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
 fn retry_after_blocks_requests_and_wait_returns_sync_info() {
     let app = engine();
     let (server, handle) = status_server(

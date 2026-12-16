@@ -38,9 +38,13 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var external by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableIntStateOf(0) }
-    val finish: (Uri?) -> Unit = { model.completeImage(edit.token, it) }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), finish)
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), finish)
+    val finish: (List<Uri>) -> Unit = { uris ->
+        model.finishImage(edit.token, if (uris.isEmpty()) null else ImageSource.Picked(uris))
+    }
+    val gallery =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICKED_IMAGES), finish)
+    // DocumentsUI and the photo picker fallback may ignore the requested limit. Recheck it before opening any URI.
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), finish)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
         expanded = granted
@@ -66,7 +70,7 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
         return
     }
     ModalBottomSheet(
-        onDismissRequest = { finish(null) },
+        onDismissRequest = { finish(emptyList()) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
@@ -77,7 +81,7 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge
                     )
-                    MemoIconButton(R.drawable.ic_ui_x, stringResource(R.string.close)) { finish(null) }
+                    MemoIconButton(R.drawable.ic_ui_x, stringResource(R.string.close)) { finish(emptyList()) }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth().height(176.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -100,6 +104,12 @@ internal fun ImageInputPanel(model: MemoModel, edit: ImageEdit) {
                         }
                     }
                 }
+                Text(
+                    stringResource(R.string.image_pick_hint, MAX_PICKED_IMAGES),
+                    Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (message != 0) {
                     Text(
                         stringResource(message),

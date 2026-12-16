@@ -8,6 +8,8 @@ private val importErrors = mapOf(
     "IMPORT_READ_FAILED" to R.string.import_read_failed
 )
 private val attachmentErrors = mapOf(
+    "ATTACHMENT_BATCH_LIMIT" to R.string.image_batch_limit,
+    "ATTACHMENT_PENDING_LIMIT" to R.string.image_pending_limit,
     "ATTACHMENT_READ_FAILED" to R.string.image_read_failed,
     "ATTACHMENT_INPUT_TOO_LARGE" to R.string.image_input_too_large,
     "ATTACHMENT_UNSUPPORTED_FORMAT" to R.string.image_format_failed,

@@ -1,6 +1,7 @@
 //! WebKitGTK can deliver local files as plain text. Claim URI drops at the GTK
-//! boundary and give the editor only the location and a one-use file grant.
+//! boundary and give the editor only the location and a one-use batch grant.
 use crate::Backend;
+use djhx_memo_core::attachments::MAX_IMAGE_BATCH;
 use gtk::{gdk, glib, prelude::*};
 use std::{
     cell::RefCell,
@@ -17,6 +18,7 @@ use uuid::Uuid;
 const TTL: Duration = Duration::from_secs(15);
 const FAILED: &str = "ATTACHMENT_READ_FAILED";
 const MAX_URI_BYTES: usize = 16 * 1024;
+const MAX_URI_LIST_BYTES: usize = MAX_URI_BYTES * MAX_IMAGE_BATCH;
 const MAX_IMAGE_BYTES: u64 = 64 << 20;
 
 fn local_uri(bytes: &[u8]) -> Option<PathBuf> {
@@ -46,6 +48,22 @@ fn local_uri(bytes: &[u8]) -> Option<PathBuf> {
     Some(path)
 }
 
+// Keep the URI decoder strict for each entry, including the last one. An
+// invalid entry rejects the complete offer instead of changing its order.
+fn local_uris(bytes: &[u8]) -> Result<Vec<PathBuf>, &'static str> {
+    if bytes.is_empty() || bytes.len() > MAX_URI_LIST_BYTES {
+        return Err(FAILED);
+    }
+    let mut paths = Vec::new();
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        if paths.len() == MAX_IMAGE_BATCH {
+            return Err("ATTACHMENT_BATCH_LIMIT");
+        }
+        paths.push(local_uri(line).ok_or(FAILED)?);
+    }
+    Ok(paths)
+}
+
 #[derive(PartialEq)]
 struct Identity(u64, u64, u64, i64, i64);
 
@@ -66,18 +84,22 @@ fn file_identity(m: &fs::Metadata) -> Option<Identity> {
 
 struct Grant {
     token: String,
-    path: PathBuf,
-    identity: Identity,
+    entries: Vec<(PathBuf, Identity)>,
     issued: Instant,
 }
 
 impl Grant {
-    fn open_verified(self) -> Option<fs::File> {
-        // Reject symlinks in parents too. The leaf is opened with O_NOFOLLOW
-        // and O_NONBLOCK. Verify that very handle and never reopen the path.
-        require_canonical(&self.path)?;
-        let file = djhx_memo_core::attachments::open_local_image_input(&self.path).ok()?;
-        (file_identity(&file.metadata().ok()?)? == self.identity).then_some(file)
+    fn open_verified(self) -> Option<Vec<fs::File>> {
+        self.entries
+            .into_iter()
+            .map(|(path, expected)| {
+                // Reject symlinks in parents too. The leaf is opened with O_NOFOLLOW
+                // and O_NONBLOCK. Verify that very handle and never reopen the path.
+                require_canonical(&path)?;
+                let file = djhx_memo_core::attachments::open_local_image_input(&path).ok()?;
+                (file_identity(&file.metadata().ok()?)? == expected).then_some(file)
+            })
+            .collect()
     }
 }
 
@@ -91,16 +113,21 @@ impl Drops {
         }
     }
 
-    fn issue(&self, path: Option<PathBuf>, now: Instant) -> Option<String> {
+    fn issue(&self, paths: Vec<PathBuf>, now: Instant) -> Option<String> {
         let mut slot = self.0.lock().ok()?;
         *slot = None;
-        let path = path?;
-        let identity = identity(&path)?;
+        if !(1..=MAX_IMAGE_BATCH).contains(&paths.len()) {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(paths.len());
+        for path in paths {
+            let identity = identity(&path)?;
+            entries.push((path, identity));
+        }
         let token = Uuid::new_v4().to_string();
         *slot = Some(Grant {
             token: token.clone(),
-            path,
-            identity,
+            entries,
             issued: now,
         });
         Some(token)
@@ -137,17 +164,29 @@ pub(super) async fn insert_dropped_image(
     let grant = drops.consume(&token, Instant::now()).ok_or(FAILED)?;
     let core = backend.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let file = grant.open_verified().ok_or(FAILED)?;
-        Ok(core.insert_local_image_from(&request_json, file))
+        let files = grant.open_verified().ok_or(FAILED)?;
+        Ok(core.insert_local_images_from(&request_json, files))
     })
     .await
     .map_err(|_| FAILED)?
 }
 
-fn notify(app: &AppHandle, kind: &str, x: i32, y: i32, id: Option<Uuid>, token: Option<String>) {
+fn notify(
+    app: &AppHandle,
+    kind: &str,
+    x: i32,
+    y: i32,
+    id: Option<Uuid>,
+    grant: Option<Result<String, &'static str>>,
+) {
+    let (token, error) = match grant {
+        Some(Ok(token)) => (Some(token), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
+    };
     let _ = app.emit_to(
         "main", "memo-image-drop",
-        serde_json::json!({ "kind": kind, "x": x, "y": y, "id": id.map(|v| v.to_string()), "token": token }),
+        serde_json::json!({ "kind": kind, "x": x, "y": y, "id": id.map(|v| v.to_string()), "token": token, "error": error }),
     );
 }
 
@@ -261,17 +300,20 @@ pub(super) fn install(window: &WebviewWindow) -> tauri::Result<()> {
             let Some(drop) = pending.borrow_mut().take_if(|p| p.matches(ctx, stamp)) else {
                 return;
             };
-            let path = if drop.started.elapsed() < TTL
+            let grant = if drop.started.elapsed() < TTL
                 && data.format() == 8
-                && (1..=MAX_URI_BYTES as i32).contains(&data.length())
+                && (1..=MAX_URI_LIST_BYTES as i32).contains(&data.length())
             {
-                local_uri(&data.data())
+                local_uris(&data.data()).and_then(|paths| {
+                    app.state::<Drops>()
+                        .issue(paths, Instant::now())
+                        .ok_or(FAILED)
+                })
             } else {
-                None
+                Err(FAILED)
             };
-            let token = app.state::<Drops>().issue(path, Instant::now());
-            ctx.drag_finish(token.is_some(), false, stamp);
-            notify(&app, "drop", drop.x, drop.y, Some(drop.id), token);
+            ctx.drag_finish(grant.is_ok(), false, stamp);
+            notify(&app, "drop", drop.x, drop.y, Some(drop.id), Some(grant));
         });
     })
 }
@@ -282,7 +324,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn only_one_local_uri_is_accepted_and_plain_text_is_left_alone() {
+    fn each_entry_is_one_local_uri_and_plain_text_is_left_alone() {
         assert!(file_target("text/uri-list;charset=utf-8"));
         assert!(file_target("application/vnd.portal.filetransfer"));
         assert!(!file_target("text/plain;charset=utf-8"));
@@ -314,6 +356,29 @@ mod tests {
     }
 
     #[test]
+    fn delivery_order_and_repetitions_are_preserved_for_one_to_nine_local_uris() {
+        assert_eq!(
+            local_uris(b"file:///tmp/a%20b.png\r\nfile:///tmp/c.jpg\nfile:///tmp/a%20b.png")
+                .unwrap(),
+            ["/tmp/a b.png", "/tmp/c.jpg", "/tmp/a b.png"].map(PathBuf::from)
+        );
+        let line = b"file:///tmp/a.png\r\n";
+        assert_eq!(local_uris(&line.repeat(9)).unwrap().len(), 9);
+        assert_eq!(local_uris(&line.repeat(10)), Err("ATTACHMENT_BATCH_LIMIT"));
+        for bad in [
+            "",
+            "file:///tmp/a\r\n\r\n",
+            "file:///tmp/a\nhttps://example.com/b.png",
+            "file:///tmp/a\nfile:///tmp/../b.png\nfile:///tmp/c",
+            "file:///tmp/a\r\nfile:///tmp/b\0",
+        ] {
+            assert!(local_uris(bad.as_bytes()).is_err());
+        }
+        assert!(local_uris(&[b'x'; MAX_URI_BYTES + 1]).is_err());
+        assert!(local_uris(&vec![b'x'; MAX_URI_LIST_BYTES + 1]).is_err());
+    }
+
+    #[test]
     fn reject_empty_oversized_non_regular_inputs_and_symlinks_in_any_component() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
@@ -340,7 +405,7 @@ mod tests {
         fs::write(&path, b"first").unwrap();
         let grants = Drops::default();
         let now = Instant::now();
-        let issue = || grants.issue(Some(path.clone()), now).unwrap();
+        let issue = || grants.issue(vec![path.clone()], now).unwrap();
         let old = issue();
         grants.revoke();
         assert!(grants.consume(&old, now).is_none());
@@ -362,14 +427,62 @@ mod tests {
         fs::write(&path, b"first").unwrap();
         let grants = Drops::default();
         let now = Instant::now();
-        let token = grants.issue(Some(path.clone()), now).unwrap();
+        let token = grants.issue(vec![path.clone()], now).unwrap();
         let grant = grants.consume(&token, now).unwrap();
-        let mut input = grant.open_verified().unwrap();
+        let mut input = grant.open_verified().unwrap().pop().unwrap();
         fs::rename(&path, path.with_extension("old")).unwrap();
         fs::write(&path, b"other").unwrap();
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"first");
+    }
+
+    #[test]
+    fn batch_grant_preserves_order_and_rejects_a_changed_or_invalid_member() {
+        use std::io::Read;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let first = root.join("first.png");
+        let second = root.join("second.png");
+        fs::write(&first, b"1").unwrap();
+        fs::write(&second, b"2").unwrap();
+        let grants = Drops::default();
+        let now = Instant::now();
+        let issue = || {
+            grants
+                .issue(vec![second.clone(), first.clone(), second.clone()], now)
+                .unwrap()
+        };
+        let token = issue();
+        let files = grants
+            .consume(&token, now)
+            .unwrap()
+            .open_verified()
+            .unwrap();
+        assert!(grants.consume(&token, now).is_none());
+        let bytes: Vec<_> = files
+            .into_iter()
+            .map(|mut f| {
+                let mut data = [0];
+                f.read_exact(&mut data).unwrap();
+                data[0]
+            })
+            .collect();
+        assert_eq!(bytes, b"212");
+        let token = issue();
+        assert!(grants.issue(vec![first.clone(), root], now).is_none());
+        assert!(grants.consume(&token, now).is_none());
+        assert!(grants.issue(vec![first.clone(); 10], now).is_none());
+        let token = issue();
+        fs::rename(&first, first.with_extension("old")).unwrap();
+        fs::write(&first, b"3").unwrap();
+        assert!(
+            grants
+                .consume(&token, now)
+                .unwrap()
+                .open_verified()
+                .is_none()
+        );
     }
 
     #[test]

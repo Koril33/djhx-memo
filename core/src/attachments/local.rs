@@ -1,8 +1,9 @@
 use super::files::{Directory, Staged, read_full};
 use super::references::{PREFIX, valid_digest};
-use super::transfer::{check_pending_budget, enabled, enqueue_download, enqueue_upload};
+use super::transfer::{can_queue_uploads, enabled, enqueue_download, enqueue_upload};
 use super::{ImageError, ImageMime, PreparedImage, image_references, prepare_image};
 use crate::*;
+use batch::Batch;
 use rusqlite::TransactionBehavior::Immediate;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -101,47 +102,6 @@ impl Insertion {
             start,
             end,
         })
-    }
-
-    fn with_image(&self, prepared: &PreparedImage) -> Result<String> {
-        let node = format!(
-            "![]({PREFIX}{}?h={}&w={})",
-            prepared.digest, prepared.height, prepared.width
-        );
-        let start = self.start + if self.start == 0 { 0 } else { 2 };
-        let end = start + node.len();
-        let before = &self.source[..self.start];
-        let after = &self.source[self.end..];
-        let mut value = String::new();
-        value.push_str(before);
-        if !before.is_empty() {
-            value.push_str("\n\n");
-        }
-        value.push_str(&node);
-        if !after.is_empty() {
-            value.push_str("\n\n");
-        }
-        value.push_str(after);
-        let value = content(value)?;
-        let refs = image_references(&value).map_err(|_| {
-            AppError::new("ATTACHMENT_REFERENCE_LIMIT", "图片引用过多或正文过于复杂")
-        })?;
-        if refs.len() > MAX_NODES {
-            return Err(AppError::new(
-                "ATTACHMENT_REFERENCE_LIMIT",
-                "每篇笔记最多可插入 100 处图片",
-            ));
-        }
-        if !refs
-            .iter()
-            .any(|r| r.source == (start..end) && r.digest == prepared.digest)
-        {
-            return Err(AppError::new(
-                "ATTACHMENT_INVALID_POSITION",
-                "当前位置不能插入图片，请选择普通正文",
-            ));
-        }
-        Ok(value)
     }
 }
 
@@ -374,6 +334,17 @@ impl MemoApp {
         self.insert_local_image_from(&request, ChunkedInput(input))
     }
 
+    /// Atomically inserts one to nine ordered native inputs at a single anchor.
+    /// Callbacks are read sequentially. The JSON envelope includes the committed
+    /// note, ordered digests and aggregate color warning or one error for the batch.
+    pub fn insert_local_images(
+        &self,
+        request: String,
+        inputs: Vec<Box<dyn AttachmentInput>>,
+    ) -> String {
+        self.insert_local_images_from(&request, inputs.into_iter().map(ChunkedInput).collect())
+    }
+
     /// Reads binary bytes only for a valid reference in a saved local note at
     /// the supplied profile-selection and note generations. Does not fetch.
     pub fn read_local_image(
@@ -418,6 +389,13 @@ impl MemoApp {
     /// place inside the core's update barrier and image working-set slot.
     pub fn insert_local_image_from(&self, request: &str, input: impl Read) -> String {
         envelope(self.inner.insert_image(request, input))
+    }
+
+    /// Desktop equivalent of `insert_local_images` for handles already granted
+    /// by the user. A failed input rejects the whole edit. Never supply paths
+    /// derived from Markdown or WebView requests.
+    pub fn insert_local_images_from<R: Read>(&self, request: &str, inputs: Vec<R>) -> String {
+        envelope(self.inner.insert_images(request, inputs))
     }
 
     /// Native file-picker entry; the adapter must supply only the selected
@@ -576,6 +554,16 @@ impl Engine {
     }
 
     fn insert_image(&self, request: &str, reader: impl Read) -> Result<Value> {
+        self.insert_images(request, vec![reader])
+    }
+
+    fn insert_images(&self, request: &str, inputs: Vec<impl Read>) -> Result<Value> {
+        if !(1..=super::MAX_IMAGE_BATCH).contains(&inputs.len()) {
+            return Err(AppError::new(
+                "ATTACHMENT_BATCH_LIMIT",
+                "一次请选择 1 到 9 张图片",
+            ));
+        }
         let _activity = self.activity.enter()?;
         // Request JSON contains at most one note plus JSON string escaping.
         if request.len() > 6 * MAX_CONTENT + 4096 {
@@ -591,57 +579,11 @@ impl Engine {
             .attachment_work
             .try_lock()
             .map_err(|_| AppError::new("ATTACHMENT_BUSY", "正在处理其他图片，请稍后重试"))?;
-        let bytes = read_full(reader, MAX_INPUT).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::FileTooLarge {
-                classify(ImageError::InputTooLarge)
-            } else {
-                AppError::new("ATTACHMENT_READ_FAILED", "无法读取所选图片")
-            }
-        })?;
-        let prepared = prepare_image(&bytes, MAX_OUTPUT, DECODER_BUDGET).map_err(classify)?;
-        drop(bytes);
-        let new_content = edit.with_image(&prepared)?;
-        let fingerprint = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([
-                "local-image-v1",
-                edit.note,
-                edit.source,
-                edit.start,
-                edit.end,
-                prepared.digest
-            ]))?)
-        );
-
         let mut db = self.open_db(&profile)?;
-        let current = object(&db, &prepared.digest)?;
-        let mut staged = if current.is_some_and(|o| {
-            o.read(&self.dataset.space_dir(&profile), &prepared.digest)
-                .is_ok()
-        }) {
-            None
-        } else {
-            let generation = id();
-            let stage = Staged::prepare(
-                &self.dataset.space_dir(&profile),
-                &generation,
-                &prepared.bytes,
-            )?;
-            let mime = match prepared.mime {
-                ImageMime::Jpeg => "image/jpeg",
-                ImageMime::Png => "image/png",
-            };
-            Some((
-                stage,
-                Object {
-                    generation,
-                    mime: mime.into(),
-                    size: prepared.bytes.len() as u32,
-                    width: prepared.width,
-                    height: prepared.height,
-                },
-            ))
-        };
+        let mut batch = Batch::prepare(&db, &self.dataset.space_dir(&profile), inputs)?;
+        let new_content = edit.with_images(&batch)?;
+        let fingerprint = batch.fingerprint(&edit)?;
+
         let (guard, profile) = self.check_image_selection(&edit.profile, edit.selection)?;
         let tx = db.transaction_with_behavior(Immediate)?;
         self.require_image_write(&profile, &tx)?;
@@ -654,9 +596,7 @@ impl Engine {
                 ));
             }
             let saved = receipt.current_note(&tx, account)?.ok_or_else(conflict)?;
-            return Ok(
-                json!({"note":saved,"digest":prepared.digest,"may_shift_color":receipt.may_shift_color}),
-            );
+            return Ok(batch.response(saved, receipt.may_shift_color));
         }
         let note = if let Some((note_id, expected)) = &edit.note {
             let mut n = db::note(&tx, note_id)?;
@@ -681,14 +621,10 @@ impl Engine {
             db::create(&tx, new_content, &id(), account)?
         };
 
-        if let Some((_, meta)) = &staged {
-            meta.publish(&tx, &prepared.digest)?;
-        }
         if account {
             crate::cli_operations::mark(&tx, &note, self.cli_mode)?;
-            check_pending_budget(&tx, &prepared.digest, prepared.bytes.len() as i64)?;
-            enqueue_upload(&tx, &prepared.digest)?;
         }
+        batch.publish(&tx, account)?;
         tx.execute(
             "INSERT INTO attachment_insert_receipts VALUES(?1,?2,?3,?4,?5)",
             params![
@@ -696,20 +632,16 @@ impl Engine {
                 fingerprint,
                 note.id,
                 note.generation,
-                prepared.may_shift_color
+                batch.may_shift_color
             ],
         )?;
-        if let Some((stage, _)) = &mut staged {
-            // A commit I/O error may have an ambiguous outcome, so only
-            // remove a file if commit has definitely not been attempted.
-            stage.keep_on_commit_attempt();
-        }
+        // A commit I/O error may have an ambiguous outcome, so only
+        // remove files if commit has definitely not been attempted.
+        batch.keep_on_commit_attempt();
         tx.commit()?;
         drop(guard);
         self.changed(&profile);
-        Ok(
-            json!({"note":note.view(account, false),"digest":prepared.digest,"may_shift_color":prepared.may_shift_color}),
-        )
+        Ok(batch.response(note.view(account, false), batch.may_shift_color))
     }
 
     fn require_image_write(&self, profile: &Profile, db: &Connection) -> Result<()> {
@@ -852,6 +784,7 @@ impl Engine {
     }
 }
 
+mod batch;
 mod export;
 mod import;
 pub use export::{LocalExport, LocalExportError, LocalExportJob};

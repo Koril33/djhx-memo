@@ -38,7 +38,13 @@
   } from './api';
   import { drafts, type Draft } from './model';
   import { operations, type PendingOp } from './operations';
-  import { prepareBrowserImage } from './browser-images';
+  import {
+    imageBlock,
+    prepareBrowserImage,
+    withinImageLimit,
+    type ImageInput,
+  } from './browser-images';
+  import { MAX_IMAGE_BATCH } from '../../desktop/src/lib/image-drop';
   import NotebookEditor from './NotebookEditor.svelte';
   import Settings from './Settings.svelte';
   import './app.css';
@@ -1340,7 +1346,7 @@
   }
 
   async function uploadImage(
-    file: File | (() => Promise<File>) | null,
+    file: ImageInput,
     source: string,
     from: number,
     to: number,
@@ -1356,34 +1362,74 @@
       needsRecovery
     )
       return;
-    if (!file) {
+    if (
+      file === 'ATTACHMENT_BATCH_LIMIT' ||
+      (Array.isArray(file) && file.length > MAX_IMAGE_BATCH)
+    ) {
+      actionError = t('imageBatchLimit');
+      return;
+    }
+    if (!file || (Array.isArray(file) && (!file.length || file.some((item) => !item.size)))) {
       actionError = t('attachmentFormat');
       return;
     }
-    if ((source.match(/!\[/g)?.length ?? 0) >= 100) {
+    const count = Array.isArray(file) ? file.length : 1;
+    const before = source.slice(0, from);
+    const after = source.slice(to);
+    // Stand-ins preserve Markdown context and selection boundaries before any upload.
+    const placeholder = '![](djhx:attachment/sha256/' + '0'.repeat(64) + '?h=1&w=1)';
+    const proposed = imageBlock(Array<string>(count).fill(placeholder), before, after);
+    if (!withinImageLimit(before + proposed + after)) {
       actionError = t('attachmentLimit');
       return;
     }
+    const serial = editSerial;
+    const target = editor;
+    const valid = () => {
+      if (profile !== active || doc !== current || editor !== target) return false;
+      if (
+        current.content !== source ||
+        composing ||
+        editSerial !== serial ||
+        needsRecovery ||
+        !allowImages ||
+        !uploadLimit?.uploads_enabled ||
+        current.note?.deleted ||
+        deletingIds.has(current.id)
+      ) {
+        actionError = t('attachmentPosition');
+        return false;
+      }
+      return true;
+    };
     sendImageBusy = true;
     actionError = '';
     try {
-      const image = await prepareBrowserImage(
-        typeof file === 'function' ? await file() : file,
-        uploadLimit?.max_file_bytes,
-      );
-      if (profile !== active || doc !== current || current.content !== source || composing) return;
-      const output = await putImage(image, active.epoch);
-      if (profile !== active || doc !== current) return;
-      if (current.content !== source || composing) {
+      const files =
+        typeof file === 'function' ? [await file()] : Array.isArray(file) ? file : [file];
+      const refs: string[] = [];
+      // The object API is content-addressed. Never delete a previously uploaded
+      // object on failure: another note can already reference that digest.
+      for (const item of files) {
+        if (!valid()) return;
+        const image = await prepareBrowserImage(item, uploadLimit?.max_file_bytes);
+        if (!valid()) return;
+        const output = await putImage(image, active.epoch);
+        if (!valid()) return;
+        const digest = output.digest.replace(/^sha256:/, '');
+        if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('imageRead');
+        refs.push(`![](djhx:attachment/sha256/${digest}?h=${output.height}&w=${output.width})`);
+      }
+      const text = imageBlock(refs, before, after);
+      if (new TextEncoder().encode(before + text + after).length > 1024 * 1024) {
+        actionError = t('errorLarge');
+        return;
+      }
+      if (!target?.insertImages(source, from, to, text)) {
         actionError = t('attachmentPosition');
         return;
       }
-      const digest = output.digest.replace(/^sha256:/, '');
-      if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('imageRead');
       imageSerial += 1;
-      edit(
-        `${source.slice(0, from)}![](djhx:attachment/sha256/${digest}?h=${output.height}&w=${output.width})${source.slice(to)}`,
-      );
     } catch (error) {
       if (profile === active && doc === current) {
         const code = error instanceof Error ? error.message : '';
@@ -1490,6 +1536,16 @@
     else if (doc && !composing) void storeDraft(doc);
   }
 
+  // The editor handles accepted drops in capture. Guard empty and signed-out
+  // views too, where no editor exists to prevent file navigation.
+  function guardFileNavigation(event: DragEvent): void {
+    const data = event.dataTransfer;
+    if (event.defaultPrevented || !data || (!data.types.includes('Files') && !data.files.length))
+      return;
+    event.preventDefault();
+    if (event.type === 'dragover') data.dropEffect = 'none';
+  }
+
   function beforeClose(event: BeforeUnloadEvent): void {
     if (!isDirty) return;
     event.preventDefault();
@@ -1574,6 +1630,8 @@
       closePopovers();
   }}
   on:keydown={keys}
+  on:dragover={guardFileNavigation}
+  on:drop={guardFileNavigation}
   on:beforeunload={beforeClose}
 />
 <svelte:document on:visibilitychange={visibility} />

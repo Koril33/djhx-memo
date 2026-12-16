@@ -1,11 +1,13 @@
 //! Native picker plus one resource namespace for the active main-window preview.
 use crate::Backend;
-use djhx_memo_core::attachments::{AttachmentPreviewError, LocalPreviewObject};
+use djhx_memo_core::attachments::{
+    AttachmentPreviewError, LocalPreviewObject, MAX_IMAGE_BATCH, open_local_image_input,
+};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::http::{Method, Response};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, WebviewWindow, Wry};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FilePath};
 use uuid::Uuid;
 
 mod actions;
@@ -48,21 +50,37 @@ pub(super) async fn pick_local_image(
     }
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = app
+        let files = app
             .dialog()
             .file()
             .add_filter("JPEG / PNG", &["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"])
-            .blocking_pick_file()
-        else {
-            return Ok(None);
-        };
-        let path = file.into_path().map_err(|_| "ATTACHMENT_READ_FAILED")?;
-        Ok(Some(
-            core.insert_local_image_from_path(&request_json, &path),
-        ))
+            .blocking_pick_files();
+        Ok(open_selection(files)?
+            .map(|inputs| core.insert_local_images_from(&request_json, inputs)))
     })
     .await
     .map_err(|_| "ATTACHMENT_READ_FAILED")?
+}
+
+// Only open paths supplied by the native dialog. Keep the handles in
+// selection order so a failed open cannot commit part of the batch.
+fn open_selection(
+    files: Option<Vec<FilePath>>,
+) -> Result<Option<Vec<std::fs::File>>, &'static str> {
+    let Some(files) = files.filter(|files| !files.is_empty()) else {
+        return Ok(None);
+    };
+    if files.len() > MAX_IMAGE_BATCH {
+        return Err("ATTACHMENT_BATCH_LIMIT");
+    }
+    files
+        .into_iter()
+        .map(|file| {
+            let path = file.into_path().map_err(|_| "ATTACHMENT_READ_FAILED")?;
+            open_local_image_input(&path).map_err(|_| "ATTACHMENT_READ_FAILED")
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 #[tauri::command]
@@ -203,4 +221,40 @@ fn empty(status: u16) -> Response<Vec<u8>> {
         .header("Cache-Control", "no-store")
         .body(Vec::new())
         .expect("fixed HTTP response values")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn picker_keeps_dialog_order_and_never_accepts_a_partial_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.png");
+        let b = dir.path().join("b.jpg");
+        std::fs::write(&a, b"1").unwrap();
+        std::fs::write(&b, b"2").unwrap();
+        let a = FilePath::Path(a);
+        let b = FilePath::Path(b);
+        assert!(open_selection(None).unwrap().is_none());
+        assert!(open_selection(Some(Vec::new())).unwrap().is_none());
+        assert_eq!(
+            open_selection(Some(vec![b.clone(); 10])).unwrap_err(),
+            "ATTACHMENT_BATCH_LIMIT"
+        );
+        let missing = FilePath::Path(dir.path().join("missing.png"));
+        assert_eq!(
+            open_selection(Some(vec![a.clone(), missing])).unwrap_err(),
+            "ATTACHMENT_READ_FAILED"
+        );
+        let files = open_selection(Some(vec![b.clone(), a, b]))
+            .unwrap()
+            .unwrap();
+        let mut contents = Vec::new();
+        for mut file in files {
+            file.read_to_end(&mut contents).unwrap();
+        }
+        assert_eq!(contents, b"212");
+    }
 }

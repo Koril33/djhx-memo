@@ -8,15 +8,26 @@ fn auth_unconfirmed() -> AppError {
     )
 }
 
+// A refresh follows exactly the round it encountered, even if a queued
+// background task acquires the profile before the refresh thread resumes.
+pub(super) type Followers = Vec<std::sync::mpsc::Sender<Result<()>>>;
+
 struct SyncLease<'a> {
     engine: &'a Engine,
     profile_id: String,
+    outcome: Option<Result<()>>,
 }
 impl Drop for SyncLease<'_> {
     fn drop(&mut self) {
         if let Ok(mut running) = self.engine.running.lock() {
-            running.remove(&self.profile_id);
+            let followers = running.remove(&self.profile_id).unwrap_or_default();
             self.engine.finished.notify_all();
+            drop(running);
+            if let Some(result) = &self.outcome {
+                for follower in followers {
+                    let _ = follower.send(result.clone());
+                }
+            }
         }
     }
 }
@@ -701,24 +712,62 @@ impl Engine {
     }
 
     pub(crate) fn synchronize(&self, profile: &Profile) -> Result<()> {
+        self.synchronize_or_join(profile, false)
+    }
+
+    pub(super) fn synchronize_or_join(&self, profile: &Profile, join_running: bool) -> Result<()> {
         let _activity = self.activity.enter()?;
         if profile.kind != "account" {
             return Ok(());
         }
         {
             let mut running = lock(&self.running)?;
-            while running.contains(&profile.id) {
+            if join_running && let Some(followers) = running.get_mut(&profile.id) {
+                let (send, receive) = std::sync::mpsc::channel();
+                followers.push(send);
+                drop(running);
+                return receive
+                    .recv()
+                    .map_err(|_| AppError::new("LOCAL_STORAGE_FAILED", "同步状态不可用"))?;
+            }
+            while running.contains_key(&profile.id) {
                 running = self
                     .finished
                     .wait(running)
                     .map_err(|_| AppError::new("LOCAL_STORAGE_FAILED", "同步状态不可用"))?;
             }
-            running.insert(profile.id.clone());
+            running.insert(profile.id.clone(), Vec::new());
         }
-        let _lease = SyncLease {
+        let mut lease = SyncLease {
             engine: self,
             profile_id: profile.id.clone(),
+            outcome: None,
         };
+        // Only a fresh explicit request may clear a permanent auto-sync block.
+        // A follower must preserve the result of the round already in progress.
+        if join_running {
+            lock(&self.auto_blocked)?.remove(&profile.id);
+        }
+        let result = self.run_selected_round(profile);
+        lease.outcome = Some(result.clone());
+        result
+    }
+
+    pub(super) fn sync_error_state(&self, error: &AppError) -> &'static str {
+        if error.code == "AUTH_REQUIRED" {
+            "auth_required"
+        } else if error.code == "RECOVERY_REQUIRED" {
+            "recovery_required"
+        } else if self.cli_mode {
+            cli_sync::classification(&error.code)
+        } else if error.retryable {
+            "offline"
+        } else {
+            "error"
+        }
+    }
+
+    fn run_selected_round(&self, profile: &Profile) -> Result<()> {
         let token_at_start = match self.token(profile) {
             Ok(token) => Some(token),
             Err(error) if error.code == "AUTH_REQUIRED" => None,
@@ -760,18 +809,7 @@ impl Engine {
             if !error.retryable {
                 lock(&self.auto_blocked)?.insert(profile.id.clone());
             }
-            status.state = if error.code == "AUTH_REQUIRED" {
-                "auth_required"
-            } else if error.code == "RECOVERY_REQUIRED" {
-                "recovery_required"
-            } else if self.cli_mode {
-                cli_sync::classification(&error.code)
-            } else if error.retryable {
-                "offline"
-            } else {
-                "error"
-            }
-            .into();
+            status.state = self.sync_error_state(error).into();
             status.error = Some(error.clone());
             lock(&self.statuses)?.insert(profile.id.clone(), status);
             self.event.fetch_add(1, Ordering::SeqCst);

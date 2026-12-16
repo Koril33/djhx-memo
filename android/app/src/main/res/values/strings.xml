@@ -210,7 +210,7 @@
     <string name="export_trash">Export trash</string>
     <string name="export_space">Export current space</string>
     <string name="export_trash_zip">Export trash (ZIP)</string>
-    <string name="export_note_set_zip">Export note collection (ZIP)</string>
+    <string name="export_note_set_zip">Export notes (ZIP)</string>
     <string name="export_current_note">Export current note</string>
     <string name="export_expired">The export request could not be restored. Open the note and export again; no current note was substituted.</string>
     <string name="export_short">Export</string>
@@ -377,7 +377,10 @@
     <string name="camera_wait_update">Editing is paused for an update. Tap Use photo when editing resumes.</string>
     <string name="attachment_image">Local image</string>
     <string name="image_unavailable">Image unavailable: %1$s</string>
-    <string name="image_read_failed">Could not read the selected image.</string>
+    <string name="image_pick_hint">Choose up to %1$d JPEG or PNG images.</string>
+    <string name="image_pending_limit">Too many images are waiting to upload. Sync and try again.</string>
+    <string name="image_batch_limit">Select up to 9 images at a time. No images were inserted.</string>
+    <string name="image_read_failed">Could not read the selected image. Select it again or insert it from Files.</string>
     <string name="image_input_too_large">The image exceeds 64 MiB.</string>
     <string name="image_format_failed">Choose a static JPEG or PNG image.</string>
     <string name="image_resize_needed">Resize the image and try again.</string>

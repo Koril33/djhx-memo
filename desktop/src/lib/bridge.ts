@@ -17,6 +17,7 @@ export function decodeCore<T>(raw: string): T {
   return result.data;
 }
 const errorKeys: Record<string, MessageKey> = {
+  ATTACHMENT_BATCH_LIMIT: 'imageBatchLimit',
   STORAGE_OWNERSHIP_MISMATCH: 'storageOwnership',
   STORAGE_RECOVERY_REQUIRED: 'storageRecovery',
   IME_COMPOSING: 'finishComposition',
@@ -30,6 +31,7 @@ const errorKeys: Record<string, MessageKey> = {
   ATTACHMENT_DECODE_BUDGET_EXCEEDED: 'attachmentResize',
   ATTACHMENT_INVALID_POSITION: 'attachmentPosition',
   ATTACHMENT_REFERENCE_LIMIT: 'attachmentLimit',
+  ATTACHMENT_PENDING_LIMIT: 'attachmentPendingLimit',
   ATTACHMENT_BUSY: 'errorBusy',
   ATTACHMENTS_NOT_AVAILABLE: 'attachmentUnavailable',
   ATTACHMENT_UNAVAILABLE: 'attachmentUnavailable',
@@ -69,6 +71,8 @@ const errorKeys: Record<string, MessageKey> = {
 // Native commands expose fixed safe messages. Translate the known surface and never display
 // arbitrary native/server error payloads, which could contain user data or untranslated text.
 const nativeErrorKeys: Record<string, MessageKey> = {
+  ATTACHMENT_INPUT_TOO_LARGE: 'attachmentResize',
+  ATTACHMENT_BATCH_LIMIT: 'imageBatchLimit',
   STORAGE_OWNERSHIP_MISMATCH: 'storageOwnership',
   STORAGE_RECOVERY_REQUIRED: 'storageRecovery',
   ATTACHMENT_READ_FAILED: 'attachmentReadFailed',

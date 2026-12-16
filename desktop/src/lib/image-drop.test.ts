@@ -146,9 +146,9 @@ describe('native image drop', () => {
     expect(insert).toHaveBeenCalledExactlyOnceWith(png, 3);
   });
 
-  it('rejects empty and multiple files without reading them as text', () => {
+  it('rejects empty files even within a batch without reading them as text', () => {
     const { handle, insert } = setup();
-    for (const files of [[], [png, png], [new File([], 'empty')]]) {
+    for (const files of [[], [png, new File([], 'bad')], [new File([], 'empty')]]) {
       const event = drag(files);
       handle(event);
       expect(event.stopPropagation).toHaveBeenCalled();
@@ -158,6 +158,50 @@ describe('native image drop', () => {
       [null, 3],
       [null, 3],
     ]);
+  });
+
+  it('shows a count only for file items without reading their contents on hover', () => {
+    const { handle, show, insert, caret } = setup();
+    const hover = drag([], 'dragover');
+    Object.assign(hover.dataTransfer!, {
+      items: [{ kind: 'file' }, { kind: 'string' }, { kind: 'file' }],
+    });
+    handle(hover);
+    expect(show).toHaveBeenCalledWith(caret, 2);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('accepts a batch through nine in delivery order and rejects the tenth', () => {
+    const { handle, insert } = setup();
+    const last = new File(['last'], 'last.png');
+    const nine = [...Array<File>(8).fill(png), last];
+    handle(drag([png, last]));
+    handle(drag(nine));
+    handle(drag([...nine, png]));
+    expect(insert.mock.calls).toEqual([
+      [[png, last], 3],
+      [nine, 3],
+      [null, 3, 'ATTACHMENT_BATCH_LIMIT'],
+    ]);
+  });
+
+  it('reports an oversize GTK handoff only for the original release', () => {
+    const { view, show, insert } = setup();
+    vi.stubGlobal('document', { elementFromPoint: () => ({}) });
+    const handle = nativeDropHandler(
+      () => view,
+      show,
+      insert,
+      () => 42,
+    );
+    const params = { id: 'batch', x: 18, y: 45, token: null };
+    handle({ ...params, kind: 'release' });
+    handle({ ...params, kind: 'drop', error: 'ATTACHMENT_BATCH_LIMIT' });
+    handle({ ...params, kind: 'drop', token: 'late' });
+    expect(insert).toHaveBeenCalledExactlyOnceWith(null, 3, 'ATTACHMENT_BATCH_LIMIT');
+    handle({ ...params, kind: 'release' });
+    handle({ ...params, kind: 'drop', error: 'ATTACHMENT_READ_FAILED' });
+    expect(insert).toHaveBeenLastCalledWith(null, 3, 'ATTACHMENT_READ_FAILED');
   });
 
   it('blocks file navigation outside a writable editor and ignores synthetic drops', () => {

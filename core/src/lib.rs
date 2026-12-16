@@ -409,7 +409,7 @@ pub(crate) struct Engine {
     auto_blocked: Mutex<HashSet<String>>,
     requested: Mutex<HashSet<String>>,
     manual_requested: Mutex<HashSet<String>>,
-    running: Mutex<HashSet<String>>,
+    running: Mutex<HashMap<String, sync::Followers>>,
     finished: Condvar,
     redirects_seen: Mutex<HashMap<String, Value>>,
     http: reqwest::blocking::Client,
@@ -510,7 +510,7 @@ impl Engine {
             auto_blocked: Mutex::new(HashSet::new()),
             requested: Mutex::new(HashSet::new()),
             manual_requested: Mutex::new(HashSet::new()),
-            running: Mutex::new(HashSet::new()),
+            running: Mutex::new(HashMap::new()),
             finished: Condvar::new(),
             redirects_seen: Mutex::new(HashMap::new()),
             http,
@@ -930,16 +930,36 @@ impl Engine {
             return self.cli_round(&profile);
         }
         if action == "sync" {
-            lock(&self.auto_blocked)?.remove(&profile.id);
+            let join_running = !self.cli_mode && request["join_running"] == true;
+            let selection = self.selection_revision.load(Ordering::SeqCst);
+            if join_running {
+                if request["wait"] != true
+                    || profile.kind != "account"
+                    || profile.read_only
+                    || request["profile_id"].as_str() != Some(profile.id.as_str())
+                {
+                    return Err(AppError::new("INVALID_REQUEST", "下拉刷新需要当前账号空间"));
+                }
+                self.profile(request)?;
+            } else {
+                lock(&self.auto_blocked)?.remove(&profile.id);
+            }
             if request["wait"].as_bool().unwrap_or(false) {
                 // Return a superseded call's outcome to its caller without writing
                 // the old error into the replacement session's shared SyncInfo.
-                let result = self.synchronize(&profile);
+                let result = self.synchronize_or_join(&profile, join_running);
                 let mut info = self.sync_info(&profile)?;
-                if let Err(error) = result
-                    && error.code == "SESSION_CHANGED"
-                {
-                    info.error = Some(error);
+                if join_running && self.selection_revision.load(Ordering::SeqCst) != selection {
+                    return Err(AppError::new("PROFILE_CHANGED", "当前空间已变化"));
+                }
+                if let Err(error) = result {
+                    if join_running {
+                        // A later round can already have replaced the shared status.
+                        info.state = self.sync_error_state(&error).into();
+                        info.error = Some(error);
+                    } else if error.code == "SESSION_CHANGED" {
+                        info.error = Some(error);
+                    }
                 }
                 return Ok(json!(info));
             } else {

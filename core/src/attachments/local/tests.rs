@@ -1,5 +1,7 @@
 use super::*;
 
+mod batches;
+
 struct Credentials;
 impl CredentialStore for Credentials {
     fn load(&self, _: String) -> Option<String> {
