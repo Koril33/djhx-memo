@@ -912,6 +912,21 @@ impl Engine {
             return self.resolve_conflict(&profile, request);
         }
         if self.cli_mode && action == "sync" && request["wait"] == true {
+            if request["bootstrap_only"] == true {
+                // CLI holds the exclusive dataset lock and has no background sync
+                // worker. Never let a login turn into a push of an existing outbox.
+                if profile.kind != "account" || request["profile_id"].as_str() != Some(&profile.id)
+                {
+                    return Err(AppError::new("PROFILE_CHANGED", "需要当前账号空间"));
+                }
+                let db = self.open_db(&profile)?;
+                if !bootstrap::pending(&db)?
+                    || bootstrap::inactive(&db)?
+                    || !bootstrap::pristine(&db)?
+                {
+                    return Err(bootstrap::not_ready());
+                }
+            }
             return self.cli_round(&profile);
         }
         if action == "sync" {
@@ -1154,7 +1169,14 @@ impl Engine {
         if status.last_success.is_none() {
             status.last_success = db::get_state(&db, "last_success")?;
         }
-        if profile.kind == "account" && !self.cli_mode && self.token(&profile).is_err() {
+        if profile.kind == "account"
+            && !self.cli_mode
+            && let Err(error) = self.token(&profile)
+        {
+            // Reading the registry can fail before the cached session is checked.
+            if error.code != "AUTH_REQUIRED" {
+                return Err(error);
+            }
             status.state = "auth_required".into();
         } else if status.state == "synced" && status.pending > 0 {
             status.state = "pending".into();

@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 0.3.9 发行准备
+
+本轮包含 mxm 首次同步、Linux 深色窗口白边、桌面空闲存储提示、桌面拖入图片和 Android 拍照、Android 分组设置，并配套调整官网字标和 CLI 下载弹窗。范围、已修正问题与验证边界见[独立交叉评审](docs/reviews/0.3.9-release.md)。CDN 方案另行评估。
+
 ## 历史发行范围
 
 ### 0.3.8

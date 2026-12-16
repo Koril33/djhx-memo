@@ -145,6 +145,7 @@ impl Engine {
                 });
             return Err(AppError {
                 code: code.into(),
+                storage_cause: None,
                 message: public_message(code).into(),
                 retryable: json["error"]["retryable"]
                     .as_bool()
@@ -791,6 +792,7 @@ impl Engine {
         {
             return Err(AppError {
                 code: "RATE_LIMITED".into(),
+                storage_cause: None,
                 message: public_message("RATE_LIMITED").into(),
                 retryable: true,
             });
@@ -1154,6 +1156,7 @@ impl Engine {
 fn session_changed() -> AppError {
     AppError {
         code: "SESSION_CHANGED".into(),
+        storage_cause: None,
         message: "登录凭据已更新，将继续同步".into(),
         retryable: true,
     }

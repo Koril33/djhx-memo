@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -43,7 +44,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,18 +81,11 @@ class MainActivity : ComponentActivity() {
     )
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         updateInstallers.restore((application as MemoApplication).updates.systemInstallerCallbacks)
         setContent {
             MemoPresentation(presentation) {
-                val dark = LocalDarkAppearance.current
-                SideEffect {
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = !dark
-                        isAppearanceLightNavigationBars = !dark
-                    }
-                    window.statusBarColor = android.graphics.Color.TRANSPARENT
-                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                }
+                ThemeSystemBars(window)
                 CompositionLocalProvider(
                     LocalPreferenceFiles provides preferenceFiles,
                     LocalBackupFiles provides backupFiles,
@@ -269,17 +262,26 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
         }
     }
     val imageSelectionSource = remember { ImageSelectionSource() }
-    var imagePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val token = imagePickerToken
-        imagePickerToken = null
-        if (token != null) model.completeImage(token, uri)
-    }
     BackHandler(model.selecting && !settings) { if (!model.busy) model.cancelSelection() }
     BackHandler(model.editorOpen && !settings) { model.backToList() }
     val profile = model.state.optJSONObject("profile")
     val bootstrap = model.bootstrap
     val readOnly = profile?.optBoolean("read_only") == true || model.selected?.optBoolean("deleted") == true
+    val showInsertImage = model.canInsertImage && !readOnly && !preview
+    val imageEnabled = !model.busy && model.imageEdit == null && !model.updateLocked
+    val insertImage = {
+        more = false
+        model.beginImage(imageSelectionSource.selection(model.content))
+    }
+    model.imageEdit?.let { edit ->
+        key(edit.token) {
+            if (showInsertImage && (!model.updateLocked || edit.shot != null)) {
+                ImageInputPanel(model, edit)
+            } else {
+                LaunchedEffect(edit) { model.completeImage(edit.token, null) }
+            }
+        }
+    }
     val openSettings: (String) -> Unit = { tab ->
         settingsTab = tab
         settings = true
@@ -287,6 +289,8 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     val export: () -> Unit = { scope.launch { model.export()?.let { exporter.launch(it.getString("filename")) } } }
     val statusLabel = stringResource(R.string.status_details)
     Scaffold(
+        modifier = Modifier.background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         snackbarHost = {
             SnackbarHost(snackbar, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { data ->
                 Snackbar(
@@ -301,7 +305,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(Modifier.statusBarsPadding().fillMaxWidth()) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp).background(
                         if (model.selecting) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
@@ -409,6 +413,14 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                 )
                             }
                         }
+                        if (showInsertImage) {
+                            MemoIconButton(
+                                R.drawable.ic_ui_image,
+                                stringResource(R.string.insert_image),
+                                imageEnabled,
+                                onClick = insertImage
+                            )
+                        }
                         if (model.editorOpen) {
                             MemoIconButton(
                                 if (preview) R.drawable.ic_ui_pencil else R.drawable.ic_ui_eye,
@@ -434,18 +446,13 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                     LocalContext provides context,
                                     LocalConfiguration provides menuConfiguration
                                 ) {
-                                    if (model.canInsertImage && !readOnly && !preview) {
+                                    if (showInsertImage) {
                                         MemoMenuItem(
-                                            R.drawable.ic_ui_file_input,
+                                            R.drawable.ic_ui_image,
                                             stringResource(R.string.insert_image),
-                                            !model.busy && imagePickerToken == null && !model.updateLocked
-                                        ) {
-                                            more = false
-                                            model.beginImage(imageSelectionSource.selection(model.content)) { token ->
-                                                imagePickerToken = token
-                                                imagePicker.launch(arrayOf("image/jpeg", "image/png"))
-                                            }
-                                        }
+                                            imageEnabled,
+                                            onClick = insertImage
+                                        )
                                     }
                                     if (model.editorOpen && !preview && !readOnly) {
                                         MemoMenuItem(
@@ -1296,7 +1303,13 @@ private fun AttentionBanner(model: MemoModel, onSettings: (String) -> Unit) {
     if (resource != null) {
         Row(
             Modifier.fillMaxWidth().clickable {
-                if (sync == "error") model.sync() else onSettings(if (sync == "recovery_required") "data" else "spaces")
+                if (sync == "error") {
+                    model.sync()
+                } else {
+                    onSettings(
+                        if (sync == "recovery_required") "transfer" else "spaces"
+                    )
+                }
             }
                 .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

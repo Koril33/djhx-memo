@@ -48,6 +48,15 @@ CLI 身份为 `site.djhx.memo.cli`，默认路径按原生存储规范的 Known 
 
 Windows 使用 Credential Manager，Linux 桌面使用 Secret Service 系统密钥环；无桌面 Linux 必须在没有图形会话或桌面密钥环的条件下支持跨进程认证和无人值守同步。允许宿主通过受保护的独立输入通道按调用提供凭据，正文 stdin 仍能用于管道；无桌面后端将设备凭据独立加密存储，允许隐藏交互输入、继承的专用 FD 或 systemd 加密凭据解锁；密钥与密文分离。密码、邀请码、设备 token、备份口令不得进入命令参数、普通配置、日志或错误输出。交互终端使用隐藏输入。
 
+### 0.3.9 首次同步
+
+- Windows、Linux 的 `login` 和 `register` 在服务端认证成功、本机凭据保存并回读验证后，以返回的账号空间和设备重新核对选中状态。在同一进程及安装锁内，仅对仍符合[首次引导](sync-bootstrap.md)资格的空间执行一次前台同步。优先快照，按协议追赶和原子发布。初始化完成后立即可以离线列出、检索和编辑笔记，不等待附件下载，不上传本机笔记，不启动常驻任务。
+- 已就绪的空间重登不主动收发，已有待发由用户另行同步。`login/register --skip-initial-sync` 只完成认证和本地登记，适用于延后初始化或沿用旧脚本的情况。暂停的引导只有用户显式恢复才能继续。进度提示写 stderr，等待遵守既有请求超时及退避，不循环重试或等待下一轮。
+- 保留认证成功的原有 JSON 字段，增加 `authenticated=true`（本次认证曾成功）、`ok` 和 `initial_sync`。已就绪或显式跳过时后者为 null，退出 0。其余情况返回本轮同步结果，含 `state`、`ok` 及可得的 `bootstrap`、`error.code`、`retry_after_seconds` 和 `summary_error`。首次发布成功且同步摘要无误才以 `ok=true` 退出 0。认证已完成但引导未完成或结果无法确认时，保留认证回执，以 `ok=false` 退出 1，禁止重复注册。暂时网络故障保留已确认会话和有效进度，遵守 Retry-After；令牌失效、epoch 变化、存储异常分别遵循原有处理。认证或凭据落盘未确认仍按[原约定](cli-stability.md)失败，不发起引导。
+- 顶层 `profile`、`credential_persistent` 和 `import_count` 是认证完成时的回执。引导时如遇 401、服务器恢复等情况，后续登录状态和当前空间以 `initial_sync` 及重新读取的 `mxm status` 为准。调用方不得依据认证回执把旧空间当作当前写入目标。
+- 主动 `mxm sync` 可在原有的待初始化空间继续，包括从 0.3.8 升级的账号。通过等待期限、凭据及会话检查后，若用户明确执行的是普通空间同步，可恢复已暂停或失败的引导，再执行一次同步；指定目标的回执查询及写入等待不隐式恢复。完成后继续沿用手动增量同步。
+- `list`、`search` 和 `status` 保持离线。初始化未完成时，`list` 仍返回 `BOOTSTRAP_NOT_READY`，搜索仍在 `initializing_profile_ids` 标出未就绪空间，不泄漏暂存数据。人读提示分别给出当前空间或指定目标空间的同步命令。
+
 ### 阶段 2 命令契约
 
 - login/register 接受账号名、--server 和 --device-name。交互隐藏输入；--secrets-stdin 用专用登录命令的 stdin 逐行读取密码、注册邀请码。Linux 可显式选择 --credential-store encrypted 或 system，有图形会话默认系统密钥环，无桌面默认加密文件。--unlock-fd N（N ≥ 3）或 systemd 的 mxm-unlock 凭据提供解锁口令，正文仍可独占 stdin。凭据保存失败必须非零退出，报告脱敏原因。

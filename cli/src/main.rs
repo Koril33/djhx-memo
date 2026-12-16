@@ -103,9 +103,9 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
-    /// 使用账号登录并保存本设备凭据
+    /// 登录并保存本设备凭据，自动完成首次同步
     Login(account::Login),
-    /// 使用邀请码注册账号
+    /// 使用邀请码注册账号并完成首次同步
     Register(account::Login),
     /// 清除本机凭据并尝试吊销本设备
     Logout,
@@ -408,7 +408,6 @@ fn execute(cli: &Cli) -> Result<Value> {
             purge,
             op_id,
         } => {
-            let round = account::sync(&s);
             if let (Some(note), Some(g)) = (note, generation) {
                 Ok(account::receipt(
                     &s,
@@ -416,10 +415,10 @@ fn execute(cli: &Cli) -> Result<Value> {
                     &json!(g.to_string()),
                     *purge,
                     op_id.as_ref(),
-                    &round,
+                    &account::sync(&s),
                 ))
             } else {
-                Ok(image::finish_round(&s, round))
+                Ok(image::finish_round(&s, account::sync_space(&s)))
             }
         }
         Cmd::Image { command } => image::execute(&s, command, cli.sync),
@@ -622,7 +621,19 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
                 .as_array()
                 .is_some_and(|ids| !ids.is_empty())
             {
-                eprintln!("部分空间正在初始化");
+                if matches!(
+                    cli.command,
+                    Cmd::Search {
+                        all_spaces: true,
+                        ..
+                    }
+                ) {
+                    eprintln!(
+                        "部分空间尚未初始化，请用 mxm space list 查看空间，再运行 mxm --space <空间编号> sync。"
+                    );
+                } else {
+                    initial_sync_hint(cli.space.as_deref());
+                }
             }
             Ok(())
         }
@@ -642,6 +653,14 @@ fn output(cli: &Cli, data: &Value) -> io::Result<()> {
             Ok(())
         }
         _ => writeln!(out, "{data:#}"),
+    }
+}
+
+fn initial_sync_hint(space: Option<&str>) {
+    if let Some(id) = space {
+        eprintln!("此空间尚未初始化，请运行 mxm --space {id} sync。");
+    } else {
+        eprintln!("此空间尚未初始化，请运行 mxm sync。");
     }
 }
 
@@ -760,6 +779,9 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             eprintln!("mxm: {code}");
+            if code == "BOOTSTRAP_NOT_READY" {
+                initial_sync_hint(cli.space.as_deref());
+            }
             if code == "DATASET_BUSY" {
                 eprintln!("数据集正由其他进程使用，请稍后重试。");
             }

@@ -34,6 +34,14 @@
     "lucide/smartphone.svg": "f9fdb700b50feb5fc6436f53eb9813e9eb56a9071ac4cdcba69c7f7c1c13877d",
     "lucide/globe.svg": "82c6b8fa0b8e8d775ec9becd86f74a4e50bff7bee4c81f7362de45348504f14d",
     "lucide/sun.svg": "a3955c8b0425fcc5c9ba12d2bdd77fe53b2cd5dd05e7742a56f342e996fb2ef8",
+    "lucide/archive.svg": "78c732e34e232db63af06a2330b4448045cfdf49b48b59f2d31922df54c7bb17",
+    "lucide/calendar-clock.svg": "864c14f4f305bcfb3796b86bdfd21e5218ced8eccb6ccf42f799fe1283bcbb2c",
+    "lucide/clock-3.svg": "0e097d0b66278965fb53bc14900575d95f5c21b9cca932028bbb33294b56c9e2",
+    "lucide/database.svg": "471eb14bc8d144896a82dfc4aa9daf350f769f0896f4bef33e50aabdbb51130d",
+    "lucide/hard-drive.svg": "324363c40f54e4ca843de0ad1d023b063b70a26a83bb2e0a9e9f4aad9af37378",
+    "lucide/languages.svg": "ae9048feb2c7b19855da9a8f5414f68125573039777a89b9c253cceed5dc5075",
+    "lucide/link-2.svg": "5a17fc2afb01f2889deee2c90c95e37b8eb942f5ffd625b028c87995b46e87ab",
+    "lucide/shield-check.svg": "8d4fcdbde5bba4abb1a2f6fe53e37ceb6343a1d5449a9d88f6f97c1971d26c4e",
     "lucide/moon.svg": "205b959e940d5841f0ce1d09c933153da9d9c94130a54d5cc0c68c2af1d403da",
     "lucide/info.svg": "bc977a64eb96f3e9c1041ffd09a3fceb70e3e65c02b571f76064062ed31f3cb9",
     "lucide/circle-exclamation-point.svg": "ce3e98b7a03b78c0071131df42466e4e1ff5187fccad30e739ec9ce951cf685a",
@@ -47,6 +55,11 @@
     "lucide/file-output.svg": "94a0abe002d76ae0047b9a7e9ec2e2045381c4f4a81372da1d961d6bc14c5868",
     "lucide/arrow-down-up.svg": "36118b38f0c1dfe84b91da00de91ab9e99c070e30e853d661deb580cf171ab32",
     "lucide/spell-check.svg": "aa3afc695f40d0a27f5b1757ca6385a00e54cc761a07b9a77f8c4903f301dcbf",
-    "lucide/table-of-contents.svg": "b7a02d4ae47df5be478eb583936ba817686d0a43d25f66ac82ac8cebd0681875"
+    "lucide/table-of-contents.svg": "b7a02d4ae47df5be478eb583936ba817686d0a43d25f66ac82ac8cebd0681875",
+    "lucide/camera.svg": "ebbb3178dd80dfd942770a2237fe7bfc3515c55c7daa9d3666933a656d2790e3",
+    "lucide/switch-camera.svg": "2034133b99962895d832f0a5b2298beb23bf92dd2719e1c0ee9778f3d7e54589",
+    "lucide/image.svg": "619c9db58c879dce6250376ba67d9c9102ca6dbb3b1efb9294c9f180e22273a5",
+    "lucide/zap.svg": "4c395891eab4d1e5627c5d414a16db037317cb2f12453de0f3a1130964c6d444",
+    "lucide/zap-off.svg": "4b592fb8fecddf1ebed436dbfbf5be17462d793c1836467dd0c1f60ef056c915"
   }
 }

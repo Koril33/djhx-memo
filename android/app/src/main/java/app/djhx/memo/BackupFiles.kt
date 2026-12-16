@@ -7,19 +7,10 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -145,7 +136,7 @@ internal class BackupFiles(
     private fun perform(action: suspend () -> Unit) {
         busy = true
         activity.lifecycleScope.launch {
-            if (app.updates.installing || !app.updateExclusion.enterStorage()) {
+            if (app.updates.coreLocked || !app.updateExclusion.enterStorage()) {
                 busy = false
                 show(R.string.preferences_busy)
                 return@launch
@@ -353,50 +344,4 @@ private suspend fun stream(input: InputStream, output: OutputStream?, canceled: 
         digest.update(buffer, 0, count)
     }
     return digest.digest()
-}
-
-@Composable
-internal fun BackupControls(files: BackupFiles, enabled: Boolean) {
-    var encrypted by remember { mutableStateOf(false) }
-    var preferences by remember { mutableStateOf(false) }
-    var incomplete by remember { mutableStateOf(false) }
-    var restorePreferences by remember { mutableStateOf(false) }
-    val canChoose = enabled && !files.busy
-    Column {
-        Text(stringResource(R.string.backup_title))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(encrypted, { encrypted = it }, enabled = canChoose)
-            Text(stringResource(R.string.backup_encrypt))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(preferences, { preferences = it }, enabled = canChoose)
-            Text(stringResource(R.string.backup_preferences))
-        }
-        if (!encrypted) Text(stringResource(R.string.backup_plain_contents))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(incomplete, { incomplete = it }, enabled = canChoose)
-            Text(stringResource(R.string.backup_incomplete))
-        }
-        TextButton(onClick = { files.chooseExport(encrypted, preferences, incomplete) }, enabled = canChoose) {
-            Text(stringResource(R.string.backup_create))
-        }
-        TextButton(
-            onClick = { files.chooseInput(false) },
-            enabled = canChoose
-        ) { Text(stringResource(R.string.backup_verify)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(restorePreferences, { restorePreferences = it }, enabled = canChoose)
-            Text(stringResource(R.string.backup_restore_preferences))
-        }
-        TextButton(onClick = { files.chooseInput(true, restorePreferences) }, enabled = canChoose) {
-            Text(stringResource(R.string.backup_restore))
-        }
-        if (files.cancellable) {
-            TextButton(onClick = files::cancel) { Text(stringResource(R.string.cancel)) }
-        }
-        TextButton(
-            onClick = files::chooseDataset,
-            enabled = canChoose
-        ) { Text(stringResource(R.string.backup_switch_dataset)) }
-    }
 }

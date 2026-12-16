@@ -1,6 +1,7 @@
 package app.djhx.memo
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -258,19 +259,24 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     }
 
     /** Installation consent temporarily locks editing without dropping its durable buffer. */
-    val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.installing == true
+    val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.coreLocked == true
 
     internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
     internal val canInsertImage: Boolean get() = editor.canInsertImage
+    internal val imageEdit: ImageEdit? get() = editor.imageEdit
+    internal val cameraWaitMessage: Int? get() = photoWaitMessage(busy, updateLocked)
 
-    internal fun beginImage(selection: ImageSelection?, pasted: android.net.Uri? = null, launch: (String) -> Unit) = action {
+    internal fun beginImage(selection: ImageSelection?, pasted: Uri? = null, launch: (String) -> Unit = {}) = action {
         editor.beginImage(selection, pasted, launch)
     }
 
-    internal fun completeImage(token: String, uri: android.net.Uri?) {
+    internal fun finishImage(token: String, image: ImageSource?) {
+        // A click can already be queued when the button becomes disabled. Keep the pending edit for manual retry.
+        if (image is ImageSource.Capture && !image.canConfirm(imageEdit?.shot, cameraWaitMessage)) return
         val operation = editor.takeImageEdit(token) ?: return
-        if (uri == null || busy || updateLocked) return
-        action { editor.applyImage(operation, uri) }
+        operation.shot = null
+        if (image == null || busy || updateLocked) return
+        action { editor.applyImage(operation, image) }
     }
 
     internal val imageExportConfirmation: ImageExportConfirmation? get() = noteExport.imageConfirmation

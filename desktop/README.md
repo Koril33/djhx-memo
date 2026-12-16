@@ -12,6 +12,8 @@
 
 Windows / Linux Tauri 2 客户端。Rust 后端直接链接 core，本地前端在本目录内采用 Svelte + TypeScript + Vite，编辑器使用 CodeMirror 6；原生运行不依赖 Web 客户端部署。
 
+可从文件管理器拖一张本地 JPEG 或 PNG 到源码编辑区或对照模式的源码侧。松开时按落点插入，不覆盖选区。保留选图与剪贴板粘贴。主窗口通过 WebView 文件事件接收字节，与粘贴共用有界传输，不需要开放文件路径访问。详见[图片插入与预览](../spec/client/image-input.md)。
+
 此前 0.1.3 加入共享离线代码高亮，保留 0.1.2 控件修正、0.1.1 设计及 0.1.0 核心功能，包含托盘、未登录笔记、账号、Markdown、搜索、回收站、导出与同步。全局快捷键、开机自启继续暂缓；Windows 自动更新按 0.1.5 契约启用，Linux 当时暂缓自动安装更新。Windows 首先验收负责人当前的 Windows 10 22H2 x86_64，Windows 11 兼容性另行记录；Linux 默认 Ubuntu 24.04 x86_64，验证 Wayland/X11、输入法及 AppIndicator 环境。
 
 ## 开发与构建

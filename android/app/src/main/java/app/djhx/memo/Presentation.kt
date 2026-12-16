@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.os.Build
+import android.view.Window
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -187,6 +190,46 @@ internal fun formattedTime(
     value: String?
 ): String = displayTime(value, LocalDisplayLocale.current, LocalDisplayZone.current)
 
+/** 透明栏后由 Compose 绘制主题背景。显式主题可能与系统相反，每个窗口单独更新图标对比度。 */
+@Composable
+internal fun ThemeSystemBars(window: Window, edgeToEdge: Boolean = true) {
+    val dark = LocalDarkAppearance.current
+    SideEffect {
+        if (edgeToEdge) {
+            // Android 15 起目标 SDK 35+ 已强制透明状态栏，旧版对话框仍须明确清除系统底色。
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                window.isStatusBarContrastEnforced = false
+            }
+            window.isNavigationBarContrastEnforced = false
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+}
+
+/** 全屏窗口由 Compose 的 safeDrawing 避让系统栏与挖孔，窗口再避让一次会裁掉横屏右侧与底部内容。 */
+private fun Window.configureFullScreenDialog() {
+    clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    // Dialog 铺满屏幕时系统以它决定栏背景，缺少此标志会在部分显示缩放下强制使用不透明黑栏。
+    addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    attributes = attributes.apply {
+        width = WindowManager.LayoutParams.MATCH_PARENT
+        height = WindowManager.LayoutParams.MATCH_PARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            setFitInsetsTypes(0)
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+}
+
 /** Dialog 是独立 Android window，显式重新提供最新配置，避免宿主缓存初次打开时的语言。 */
 @Composable
 internal fun LocalizedDialog(
@@ -196,16 +239,13 @@ internal fun LocalizedDialog(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val dark = LocalDarkAppearance.current
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            window?.let { current ->
-                WindowCompat.getInsetsController(current, current.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
+        if (window != null) {
+            if (!properties.decorFitsSystemWindows) {
+                LaunchedEffect(window) { window.configureFullScreenDialog() }
             }
+            ThemeSystemBars(window, edgeToEdge = !properties.decorFitsSystemWindows)
         }
         CompositionLocalProvider(
             LocalContext provides context,

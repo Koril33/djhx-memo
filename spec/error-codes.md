@@ -63,7 +63,7 @@ mxm 下一版的[隐藏输入错误](cli-stability.md#01-windows-隐藏输入)�
 | IMPORT_EMPTY | 规范化后内容为空白 | 不创建记录，重新选择 |
 | IMPORT_READ_FAILED | 文件权限或读取失败 | 保留原编辑缓冲，重新选择 |
 | PURGE_PENDING | 正在等待彻底删除 | 禁止编辑和恢复，联网后确认 |
-| LOCAL_STORAGE_FAILED | 数据库、磁盘或权限故障 | 不显示已保存；保留缓冲内容，重试或救援导出 |
+| LOCAL_STORAGE_FAILED | 本地数据库或文件操作失败 | 写入失败不得确认已保存，保留输入并提供救援。状态刷新失败单独提示，见[桌面状态](product-v1.md#桌面后台状态刷新) |
 | LOCAL_SCHEMA_TOO_NEW | 数据库版本高于应用 | 不写入、不降级，提示升级 |
 | CREDENTIAL_STORE_UNAVAILABLE | 系统凭据服务不可用 | 本次 token 仅存进程内，说明重启需登录 |
 | RECOVERY_REQUIRED | epoch/cursor 异常 | 保全旧空间、提供导出与恢复 |
@@ -71,6 +71,8 @@ mxm 下一版的[隐藏输入错误](cli-stability.md#01-windows-隐藏输入)�
 | LOCAL_GENERATION_CONFLICT | UI 使用的本地代次已过期 | 保留缓冲并重读，禁止旧内容覆盖新代次 |
 | EXPORT_FAILED | 导出未全部完成 | 不显示全部成功，允许重新导出 |
 | UPDATE_BUSY | 原生安装屏障正等待/交接 | 暂停冲突操作，确认可安全写入后恢复。与账号和同步协议错误区分 |
+
+0.3.9 的本地 core 错误可以在 `LOCAL_STORAGE_FAILED` 下附带 `storage_cause`。白名单为 `busy`（数据库忙、锁或共享冲突）、`full`（空间不足）、`permission`（权限不足或只读）、`corrupt`（损坏或无法识别数据库格式）、`io`（其他文件读写失败）、`database`（其他数据库错误）。缺失或不认识的分类按一般存储失败处理。此字段只用于本机诊断和展示，不改变 HTTP 协议和已有操作的重试语义，禁止携带路径、SQL、系统错误原文或用户数据。
 
 发行更新的 `UPDATE_NETWORK / UPDATE_SIGNATURE / UPDATE_PACKAGE / UPDATE_CATALOG / UPDATE_EXPIRED / UPDATE_REPLAY / UPDATE_INCOMPATIBLE / UPDATE_UNSUPPORTED / UPDATE_CHANGED / UPDATE_STORAGE / UPDATE_SAVE / UPDATE_INSTALL / UPDATE_CANCELED / UPDATE_NOT_CONFIGURED / UPDATE_UNAVAILABLE` 只属于更新模块，使用固定本地化提示，不显示网络响应正文或安装器原始错误。常规检查、取包或系统能力不足不阻止记笔记。安装前校验失败不能切换到不验签的路径。系统安装已交接、并发替换或状态不明时优先按[安装恢复规则](linux-deb-updates.md#4-失败与回退)决定能否写入。
 

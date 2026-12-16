@@ -2,12 +2,17 @@ package app.djhx.memo
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import uniffi.djhx_memo_core.AttachmentInput
 import java.io.File
 import java.io.InputStream
 
 internal data class ImageSelection(val start: Int, val end: Int)
+
+internal const val MAX_IMAGE_INPUT_BYTES = 64L * 1024 * 1024
 
 internal class ImageSelectionSource {
     var editor: android.widget.EditText? = null
@@ -28,15 +33,37 @@ internal fun imageByteOffset(text: String, offset: Int): Int? {
     return text.substring(0, offset).toByteArray(Charsets.UTF_8).size
 }
 
-internal data class ImageEdit(val revision: Long, val request: JSONObject) {
+internal sealed interface ImageSource {
+    class Picked(val uri: Uri) : ImageSource
+    class Capture(val jpeg: ByteArray) : ImageSource
+}
+
+internal fun MemoModel.completeImage(token: String, uri: Uri?) = finishImage(token, uri?.let(ImageSource::Picked))
+
+internal fun photoWaitMessage(busy: Boolean, updateLocked: Boolean): Int? = when {
+    updateLocked -> R.string.camera_wait_update
+    busy -> R.string.camera_wait_busy
+    else -> null
+}
+
+/** A retake shares the editor token, so the button must identify the exact frame it displayed. */
+internal fun ImageSource.Capture.canConfirm(reviewed: ImageSource.Capture?, waitMessage: Int?): Boolean =
+    this === reviewed && waitMessage == null
+
+internal class ImageEdit(val revision: Long, val request: JSONObject) {
     val token: String get() = request.getString("request_id")
+
+    // Keep the unconfirmed shot with its editor operation across rotation, never in a Bundle.
+    var shot by mutableStateOf<ImageSource.Capture?>(null)
 
     fun matchesSavedNote(note: JSONObject?): Boolean = note?.optString("id") == request.nullableString("id") &&
         note?.optString("generation") == request.nullableString("expected_generation")
 }
 
-/** Only the system picker supplies an input URI; no author text reaches this reader. */
-internal fun <T> withPickedImage(context: Context, uri: Uri, consume: (AttachmentInput) -> T): T {
+/** Only the camera and granted picker/clipboard content reach the core input stream. */
+internal fun <T> withImageSource(context: Context, image: ImageSource, consume: (AttachmentInput) -> T): T {
+    if (image is ImageSource.Capture) return image.jpeg.inputStream().use { consume(FileImageInput(it)) }
+    val uri = (image as ImageSource.Picked).uri
     if (uri.scheme != "content") throw CoreFailure("ATTACHMENT_READ_FAILED", "")
     val staged = File.createTempFile("memo-picked-image-", ".tmp", importStaging(context))
     try {
@@ -58,7 +85,7 @@ private fun importStaging(context: Context): File {
 }
 
 private fun copyBoundedImage(source: InputStream, output: java.io.OutputStream) {
-    val maximum = 64L * 1024 * 1024
+    val maximum = MAX_IMAGE_INPUT_BYTES
     val buffer = ByteArray(64 * 1024)
     var total = 0L
     while (true) {

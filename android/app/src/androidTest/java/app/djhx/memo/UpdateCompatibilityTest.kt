@@ -13,6 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -374,6 +375,8 @@ class UpdateCompatibilityTest {
         app.gateway.pauseForUpdate()
         var failing = true
         var resumeCalls = 0
+        val retryEntered = CompletableDeferred<Unit>()
+        val allowResume = CompletableDeferred<Unit>()
         val recovery = object : InstallRecovery {
             override suspend fun markFailed() {
                 if (markFailure && failing) error("fixture native failure-state write")
@@ -381,6 +384,10 @@ class UpdateCompatibilityTest {
             override suspend fun resume() {
                 resumeCalls++
                 if (!markFailure && failing) error("fixture core resume failure")
+                if (!failing) {
+                    retryEntered.complete(Unit)
+                    allowResume.await()
+                }
                 app.gateway.resumeAfterUpdate()
             }
         }
@@ -395,6 +402,7 @@ class UpdateCompatibilityTest {
         assertTrue(updates.recoveryRequired)
         assertTrue(updates.canCancelInstallation)
         assertEquals(if (markFailure) "UPDATE_INSTALL_RECOVERY" else "UPDATE_SAVE", updates.installError)
+        assertEquals(!markFailure, updates.coreLocked)
         if (markFailure) {
             assertNotNull(app.gateway.obj("state"))
         } else {
@@ -405,7 +413,20 @@ class UpdateCompatibilityTest {
             failing = false
             updates.cancelInstallation()
         }
+        // Hold the retry after journal cleanup, before the native barrier is released.
+        // A cleanup-only failure already resumed core on the first attempt.
+        try {
+            waitFor { retryEntered.isCompleted }
+            assertTrue(updates.recoveryRequired)
+            assertEquals(!markFailure, updates.coreLocked)
+            assertFalse(updates.canCancelInstallation)
+            main { updates.cancelInstallation() }
+            assertEquals(2, resumeCalls)
+        } finally {
+            allowResume.complete(Unit)
+        }
         waitFor { !updates.installing && !updates.recoveryRequired }
+        assertFalse(updates.coreLocked)
         assertEquals(2, resumeCalls)
         val saved = app.gateway.obj("get", "profile_id" to "local", "id" to note.getString("id"))
         assertEquals("安装恢复边界合成笔记😀", saved.getString("content"))

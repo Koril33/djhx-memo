@@ -30,6 +30,10 @@ export const messages = {
     'zh-CN': '请一次粘贴一张静态图片。',
     en: 'Paste one static image at a time.',
   },
+  dropSingleImage: {
+    'zh-CN': '请一次拖入一张静态 JPEG 或 PNG 图片。',
+    en: 'Drop one static JPEG or PNG image at a time.',
+  },
   spaceUsed: { 'zh-CN': '已用 {used} / {limit}', en: '{used} used / {limit}' },
   localImageBytes: { 'zh-CN': '本机图片占用 {size}', en: 'Local images use {size}' },
   spacePolicy: { 'zh-CN': '查看空间说明', en: 'About image space' },
@@ -195,6 +199,18 @@ export const messages = {
   emptyNoteTitle: { 'zh-CN': '空白笔记', en: 'Empty note' },
   draftShort: { 'zh-CN': '草稿', en: 'Draft' },
   statusDetails: { 'zh-CN': '保存与同步状态', en: 'Save & sync status' },
+  refreshDelayed: { 'zh-CN': '状态待更新', en: 'Status pending' },
+  refreshRetrying: {
+    'zh-CN': '暂时无法更新状态，正在重试。',
+    en: 'Could not refresh the current status. Retrying.',
+  },
+  lastRefreshError: {
+    'zh-CN': '最近的后台存储错误',
+    en: 'Last background storage error',
+  },
+  readStatus: { 'zh-CN': '读取状态', en: 'Reading status' },
+  readList: { 'zh-CN': '读取笔记列表', en: 'Reading the note list' },
+  readNote: { 'zh-CN': '读取笔记', en: 'Reading a note' },
   localStatus: { 'zh-CN': '本地保存', en: 'Local save' },
   cloudStatus: { 'zh-CN': '云端同步', en: 'Cloud sync' },
   syncNow: { 'zh-CN': '立即同步', en: 'Sync now' },
@@ -1144,9 +1160,26 @@ export const messages = {
     'zh-CN': '请求参数无效，请检查后重试。',
     en: 'Invalid request. Check your input and try again.',
   },
-  errorStorage: {
-    'zh-CN': '本机保存失败，请检查磁盘空间与权限；当前输入仍保留。',
-    en: 'Local storage failed. Check disk space and permissions. Current input is kept.',
+  errorStorage: { 'zh-CN': '本机存储操作失败。', en: 'A local storage operation failed.' },
+  storageBusy: { 'zh-CN': '本机存储正忙。', en: 'Local storage is busy.' },
+  storageFull: { 'zh-CN': '磁盘空间不足。', en: 'The disk is full.' },
+  storagePermission: {
+    'zh-CN': '本机存储权限不足或位置只读。',
+    en: 'Access was denied or the storage location is read-only.',
+  },
+  storageCorrupt: {
+    'zh-CN': '本机数据库损坏或格式无法识别。请保留原始文件。',
+    en: 'The local database is damaged or unrecognized. Keep the original files.',
+  },
+  storageIo: { 'zh-CN': '本机文件读写失败。', en: 'Could not read or write a local file.' },
+  storageDatabase: { 'zh-CN': '本机数据库操作失败。', en: 'A local database operation failed.' },
+  storageOwnership: {
+    'zh-CN': '数据库归属与登记的空间不符，已停止访问。请保留原始文件。',
+    en: 'The database does not match the registered space. Access stopped. Keep the original files.',
+  },
+  storageRecovery: {
+    'zh-CN': '本机存储需要恢复。请保留原始文件和相关目录。',
+    en: 'Local storage needs recovery. Keep the original files and folders.',
   },
   errorSchema: {
     'zh-CN': '本机数据版本较新，请升级客户端后再打开。',

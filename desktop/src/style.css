@@ -861,6 +861,14 @@ svg {
 .boot-state button {
   color: var(--accent);
 }
+.image-drop-caret {
+  position: fixed;
+  z-index: 5;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

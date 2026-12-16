@@ -77,7 +77,7 @@ internal class PreferenceFiles(
         busy = true
         activity.lifecycleScope.launch {
             val app = activity.application as MemoApplication
-            if (app.updates.installing || !app.updateExclusion.enterStorage()) {
+            if (app.updates.coreLocked || !app.updateExclusion.enterStorage()) {
                 busy = false
                 show(R.string.preferences_busy)
                 return@launch
