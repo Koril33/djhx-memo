@@ -13,6 +13,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -81,12 +83,17 @@ class ImageViewerSequenceTest {
         }
     }
 
-    private fun seed(scenario: ActivityScenario<MainActivity>) {
+    private fun newNote(scenario: ActivityScenario<MainActivity>): MemoModel {
         lateinit var model: MemoModel
         scenario.onActivity { model = ViewModelProvider(it)[MemoModel::class.java] }
         await("Local space") { model.state.optJSONObject("profile")?.optString("kind") == "local" && !model.busy }
         scenario.onActivity { model.newNote() }
         await("New note") { model.editorOpen && model.canInsertImage && !model.busy && model.content.isEmpty() }
+        return model
+    }
+
+    private fun seed(scenario: ActivityScenario<MainActivity>) {
+        val model = newNote(scenario)
         val a = insert(scenario, model, Color.CYAN)
         val b = insert(scenario, model, Color.YELLOW)
         val tall = insert(scenario, model, Color.MAGENTA, tall = true)
@@ -96,6 +103,12 @@ class ImageViewerSequenceTest {
         val source = "![QA A]($a)\n\n![QA B]($b)\n\n![QA repeat]($a)\n\n" +
             "![QA remote](https://example.invalid/test.png)\n\n![QA tall]($tall)\n\n" +
             "![QA missing]($missing)\n\n" + "Space\n\n".repeat(45) + "![QA last]($last)"
+        preview(scenario, model, source)
+        await("Third image") { node("QA repeat")?.isVisibleToUser == true }
+        assertFalse(node("QA last")?.isVisibleToUser == true)
+    }
+
+    private fun preview(scenario: ActivityScenario<MainActivity>, model: MemoModel, source: String) {
         scenario.onActivity {
             model.edit(source)
             val keyboard = it.getSystemService(InputMethodManager::class.java)
@@ -103,8 +116,64 @@ class ImageViewerSequenceTest {
         }
         await("Saved sequence") { !model.busy && !model.pending && model.content == source }
         click(app.getString(R.string.preview))
-        await("Third image") { node("QA repeat")?.isVisibleToUser == true }
-        assertFalse(node("QA last")?.isVisibleToUser == true)
+    }
+
+    // Use the host's safe bounds, not the floating dialog's potentially clipped window.
+    private fun assertToolbars(scenario: ActivityScenario<MainActivity>, multiple: Boolean) {
+        ui.waitForIdle(250, 4000)
+        val safe = Rect()
+        scenario.onActivity {
+            val host = it.window.decorView
+            val mask = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            val bars = checkNotNull(ViewCompat.getRootWindowInsets(host)).getInsets(mask)
+            val origin = IntArray(2)
+            host.getLocationOnScreen(origin)
+            safe.set(bars.left, bars.top, host.width - bars.right, host.height - bars.bottom)
+            safe.offset(origin[0], origin[1])
+        }
+        val top = listOf(R.string.close, R.string.viewer_copy, R.string.viewer_save_as, R.string.viewer_info)
+        val bottom = listOf(
+            R.string.viewer_zoom_out,
+            R.string.viewer_zoom_in,
+            R.string.viewer_original,
+            R.string.viewer_fit
+        )
+        val arrows = if (multiple) listOf(R.string.viewer_previous, R.string.viewer_next) else emptyList()
+        val minimum = (48 * app.resources.displayMetrics.density).toInt()
+        // Accessibility rounds fractional Compose bounds outwards by up to one physical pixel.
+        val rounded = Rect(safe).apply { inset(-1, -1) }
+        for (id in bottom + top + arrows) {
+            val label = app.getString(id)
+            var target = checkNotNull(node(label)) { label }
+            while (!target.isClickable && target.parent != null) target = target.parent
+            val bounds = Rect().also { target.getBoundsInScreen(it) }
+            assertTrue("$label clipped: $bounds outside $safe", rounded.contains(bounds))
+            assertTrue("$label truncated: $bounds", bounds.width() >= minimum && bounds.height() >= minimum)
+            // Reject double padding as well as clipped controls.
+            if (id in top) assertEquals(label, safe.top.toDouble(), bounds.top.toDouble(), 1.0)
+            if (id in bottom) assertEquals(label, safe.bottom.toDouble(), bounds.bottom.toDouble(), 1.0)
+        }
+    }
+
+    @Test fun singleImageControlsFitAndCloseBackToPreview() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("isolatedImagePaste") == "true")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val model = newNote(scenario)
+            val image = insert(scenario, model, Color.MAGENTA, tall = true)
+            preview(scenario, model, "![QA single]($image)")
+            click("QA single")
+            await("Single image") { node(app.getString(R.string.viewer_fit)) != null }
+            assertNull(node(app.getString(R.string.viewer_next)))
+            assertToolbars(scenario, multiple = false)
+            click(app.getString(R.string.viewer_original))
+            await("Original size") { node("100%") != null }
+            click(app.getString(R.string.viewer_fit))
+            await("Fit") { node("100%") == null }
+            click(app.getString(R.string.close))
+            await("Back to preview") {
+                node(app.getString(R.string.viewer_fit)) == null && node("QA single")?.isVisibleToUser == true
+            }
+        }
     }
 
     private fun ready(label: String, position: Int) {
@@ -175,6 +244,7 @@ class ImageViewerSequenceTest {
             seed(scenario)
             click("QA repeat")
             ready("QA repeat", 3)
+            assertToolbars(scenario, multiple = true)
             click(previous)
             ready("QA B", 2)
             assertPixels("QA B", listOf(Color.YELLOW))

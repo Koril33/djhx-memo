@@ -7,7 +7,7 @@
   import type { EditorView } from '@codemirror/view';
   import { Transaction } from '@codemirror/state';
   import { splitScroll } from './lib/split-scroll';
-  import { installImageDrop } from './lib/image-drop';
+  import { installImageDrop, type DroppedImage, type NativeImageDrop } from './lib/image-drop';
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
   import ShareDialog from './ShareDialog.svelte';
@@ -1705,7 +1705,10 @@
     });
     if (path) notify('exported', { path });
   }
-  async function insertImage(input?: File | (() => Promise<File>), dropAt?: number): Promise<void> {
+  async function insertImage(
+    input?: DroppedImage | (() => Promise<File>),
+    dropAt?: number,
+  ): Promise<void> {
     if (editorPage === 'welcome' || !state?.attachments?.insert || editor.note?.deleted) return;
     const profile_id = state.profile.id;
     if (editor.composing) throw new LocalizedError('finishComposition');
@@ -1759,16 +1762,31 @@
         };
         let result: ImageInsertResult;
         try {
-          const raw = input
-            ? await transferImageFile(
-                typeof input === 'function' ? await input() : input,
-                request,
-                () => sameDocument() && writing.content === source && !view.compositionStarted,
-                dropAt !== undefined,
-              )
-            : await native<string | null>('pick_local_image', {
-                requestJson: JSON.stringify(request),
-              });
+          if (
+            dropAt !== undefined &&
+            (view.compositionStarted ||
+              view.composing ||
+              effectiveMode === 'preview' ||
+              transitioning)
+          ) {
+            throw new LocalizedError('attachmentPosition');
+          }
+          const raw =
+            input && typeof input === 'object' && 'token' in input
+              ? await native<string>('insert_dropped_image', {
+                  token: input.token,
+                  requestJson: JSON.stringify(request),
+                })
+              : input
+                ? await transferImageFile(
+                    typeof input === 'function' ? await input() : input,
+                    request,
+                    () => sameDocument() && writing.content === source && !view.compositionStarted,
+                    dropAt !== undefined,
+                  )
+                : await native<string | null>('pick_local_image', {
+                    requestJson: JSON.stringify(request),
+                  });
           if (raw === null) return;
           result = decodeCore<ImageInsertResult>(raw);
         } catch (error) {
@@ -2405,9 +2423,10 @@
   }
 
   onMount(() => {
-    const stopDrops = installImageDrop(
+    const drops = installImageDrop(
       () =>
         !readOnly &&
+        !imageInFlight &&
         !transitioning &&
         !editor.composing &&
         !sourceView?.compositionStarted &&
@@ -2421,6 +2440,8 @@
           if (!file) throw new LocalizedError('dropSingleImage');
           await insertImage(file, at);
         }),
+      () => !!runtime?.linux,
+      () => documentKey,
     );
     const changedTheme = (event: MediaQueryListEvent) => {
       browserDark = event.matches;
@@ -2445,7 +2466,7 @@
     window.addEventListener('languagechange', changedLanguage);
     window.addEventListener('resize', changedWindow);
     const cleanup = () => {
-      stopDrops();
+      drops.stop();
       clearInterval(appearancePoll);
       clearTimeout(reanchorTimer);
       colorScheme.removeEventListener('change', changedTheme);
@@ -2500,6 +2521,13 @@
             void refreshUpdates();
           });
         runtime = await native<RuntimeInfo>('runtime_info');
+        if (runtime.linux) {
+          const stop = await listen<NativeImageDrop>('memo-image-drop', ({ payload }) => {
+            if (!editorDisposed) drops.native(payload);
+          });
+          if (editorDisposed) stop();
+          else unlisteners.push(stop);
+        }
         await refreshState(true);
         await readNativePresentation();
         if (state) await restoreUpdatedNote();

@@ -20,3 +20,12 @@ pub use local::{
     LocalImage, LocalPreviewNode, LocalPreviewObject,
 };
 pub use references::{ImageReference, ReferenceError, image_references};
+
+/// Open a file granted by a native Linux drop, never a path supplied by a WebView.
+/// The caller must verify the returned handle against the grant and pass that
+/// same handle to `MemoApp::insert_local_image_from`. Reject non-regular files
+/// and final symlinks without blocking on a FIFO.
+#[cfg(target_os = "linux")]
+pub fn open_local_image_input(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    files::open_input(path)
+}

@@ -22,6 +22,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
 mod attachment;
 mod brand;
+#[cfg(target_os = "linux")]
+mod image_drop;
 mod paste;
 mod scheduled_backup;
 mod storage;
@@ -872,9 +874,13 @@ fn open_native_window(
         frontend_ready: AtomicBool::new(false),
     });
     updates.start(app.clone(), supports_updates);
-    tauri::WebviewWindowBuilder::from_config(app, &window_config)?
+    let window = tauri::WebviewWindowBuilder::from_config(app, &window_config)?
         .data_directory(webview_data)
         .build()?;
+    #[cfg(target_os = "linux")]
+    image_drop::install(&window)?;
+    #[cfg(not(target_os = "linux"))]
+    drop(window);
     Ok(())
 }
 
@@ -982,6 +988,8 @@ fn main() {
             pick_markdown,
             attachment::pick_local_image,
             attachment::attachment_action,
+            #[cfg(target_os = "linux")]
+            image_drop::insert_dropped_image,
             paste::begin_image_paste, paste::image_paste_chunk, paste::finish_image_paste, paste::abandon_image_paste,
             attachment::prepare_local_images,
             frontend_ready,
