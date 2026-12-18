@@ -617,7 +617,15 @@
 </dialog>
 
 <style>
-  .single-share { width:min(31rem,calc(100vw - 2rem)); border-radius:14px; }
+  /* Keep the tab strip still when a pending link request resolves. Let
+     the content grow downwards and scroll on short screens. */
+  .single-share {
+    --share-top: max(7.5dvh, calc(50dvh - 17rem));
+    width:min(31rem,calc(100vw - 2rem));
+    border-radius:14px;
+    margin-block:var(--share-top) auto;
+    max-height:min(48rem,calc(100dvh - var(--share-top) - max(1rem, 7.5dvh)));
+  }
   .single-share .dialog-header { border-bottom:none; padding-block:1.15rem 0; }
   .single-share h2 {margin:0 auto 0 0; font-size:1.18rem; font-weight:600;}
   .share-title { margin:.05rem 1.3rem 0; display:grid; gap:1rem; min-width:0; grid-template-columns:minmax(0,1fr); }

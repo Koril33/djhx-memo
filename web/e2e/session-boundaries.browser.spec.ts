@@ -306,6 +306,40 @@ test('does not authorize an unseen revision after revoking a share', async ({ co
   await expect(page.getByRole('dialog')).toContainText(/Review it before sharing|请返回查看/);
 });
 
+test('keeps the copy tab under the pointer as the public link response arrives', async ({
+  page, context,
+}) => {
+  test.skip(process.env.DJHX_WEB_TEST_EXPECT_SHARING !== '1', 'Requires isolated public sharing');
+  const session = await authenticate(context, account(true));
+  const { id } = await openSeeded(page, context, session);
+  let resume!: () => void;
+  const held = new Promise<void>((resolve) => { resume = resolve; });
+  const request = page.waitForRequest('**/web-api/v1/notes/' + id + '/share');
+  await page.route('**/web-api/v1/notes/' + id + '/share', async (route) => {
+    const response = await route.fetch();
+    status(response, 200);
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const target = page.getByTestId('copy-tab');
+  try {
+    await page.getByTestId('share-note').click();
+    await request;
+    await target.hover();
+    await page.mouse.down();
+    const before = await target.boundingBox();
+    resume();
+    await expect(page.getByTestId('create-share')).toBeVisible();
+    const after = await target.boundingBox();
+    expect(after!.y).toBeCloseTo(before!.y, 0);
+  } finally {
+    resume();
+    await page.mouse.up();
+  }
+  await expect(target).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.copy-panel')).toBeVisible();
+});
+
 test('a remote edit cannot move Stop sharing between press and release', async ({ context, page }) => {
   test.skip(process.env.DJHX_WEB_TEST_EXPECT_SHARING !== '1', 'Requires isolated public sharing');
   const session = await authenticate(context, account(true));

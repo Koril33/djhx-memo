@@ -225,7 +225,11 @@
 </div>
 
 <style>
+  /* Resolve the link into the space below the tabs, without shifting
+     a tab between pointerdown and pointerup. The backdrop has 24px padding. */
   :global(.import-dialog.share-sheet) {
+    align-self: start;
+    margin-block-start: max(0px, calc(50vh - 17rem - 24px));
     width: min(31rem, calc(100vw - 2rem));
     padding: clamp(1rem, 3.5vw, 1.375rem);
     border-radius: 14px;
@@ -235,6 +239,9 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
+  }
+  :global(.import-dialog.share-sheet) .shell {
+    max-height: min(31rem, calc(100vh - 6rem));
   }
   .heading {
     display: flex;
