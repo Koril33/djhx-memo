@@ -299,6 +299,7 @@ internal class ReadingCopy(private val folder: File, pdf: Boolean, dark: Boolean
             document?.let { pdf ->
                 val output = File(folder, "note.pdf")
                 output.outputStream().use(pdf::writeTo)
+                preservePdfIdeographs(output, rows.filter { it.picture == null }.joinToString("\n") { it.text })
                 check(output.length() <= 128L * 1024 * 1024)
                 results += output
             }
