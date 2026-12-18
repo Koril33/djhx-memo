@@ -241,7 +241,9 @@
     gap: 1rem;
   }
   :global(.import-dialog.share-sheet) .shell {
-    max-height: min(31rem, calc(100vh - 6rem));
+    /* Use the remaining viewport below the fixed tab strip. Reserve
+       space for the dialog padding and the bottom of the backdrop. */
+    max-height: min(calc(50vh + 12rem), calc(100vh - 6rem));
   }
   .heading {
     display: flex;
