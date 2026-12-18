@@ -119,7 +119,7 @@ class ShareWorkflowTest {
                 waitFor { model.editorOpen && model.selected?.optString("id") == note.getString("id") }
                 click("More")
                 click("Share note")
-                click("Create share link")
+                click("Public link")
                 val warning = "Anyone with the link can view, save or forward the cloud note and its uploaded images, " +
                     "including future synced text and images."
                 waitFor { node(warning) != null }
@@ -145,7 +145,7 @@ class ShareWorkflowTest {
                 waitFor { node("The old link will no longer serve the note or its images.") != null }
                 assertEquals(200, publicStatus(origin + path))
                 click("Stop sharing", last = true)
-                waitFor { node("No active share links.") != null }
+                waitFor { node("Create share link") != null && node("Copy link") == null }
                 assertEquals(404, publicStatus(origin + path))
             }
         } finally {

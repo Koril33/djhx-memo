@@ -1,0 +1,22 @@
+<resources>
+    <string name="tool_heading">标题级别</string>
+    <string name="tool_task">任务列表</string>
+    <string name="tool_bold">粗体</string>
+    <string name="tool_italic">斜体</string>
+    <string name="tool_bullet">无序列表</string>
+    <string name="tool_number">有序列表</string>
+    <string name="tool_link">插入链接</string>
+    <string name="tool_inline">行内代码</string>
+    <string name="tool_block">代码块</string>
+    <string name="tool_quote">引用</string>
+    <string name="tool_strike">删除线</string>
+    <string name="tool_table">插入表格</string>
+    <string name="tool_rule">分隔线</string>
+    <string name="tool_undo">撤销编辑</string>
+    <string name="tool_redo">重做编辑</string>
+    <string name="tool_heading_plain">正文</string>
+    <string name="tool_heading_level">%1$d 级标题</string>
+    <string name="tool_header">列名</string>
+    <string name="tool_empty">暂无可撤销或重做的编辑</string>
+    <string name="tool_rejected">无法格式化当前选区，请尝试空行或更短的文本。</string>
+</resources>

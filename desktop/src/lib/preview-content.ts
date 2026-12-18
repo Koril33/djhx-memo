@@ -1,4 +1,5 @@
 import { attachmentViewport } from './attachment-preview';
+import { patchPreview } from './preview-patch';
 
 // Renderer-generated buttons contain only the bundled check SVG. User HTML
 // cannot produce this tag or the data-task-line attribute.
@@ -71,16 +72,14 @@ export function previewContent(article: HTMLElement, initial: PreviewContent) {
           images.renewGrants();
         }
       } else {
-        const scroll = article.closest<HTMLElement>('.preview-pane');
-        const top = scroll?.scrollTop;
         const active = article.ownerDocument.activeElement;
         const focusedTask =
           sameDocument && active instanceof HTMLButtonElement && article.contains(active)
             ? active.dataset.taskLine
             : undefined;
-        article.innerHTML = next.markup;
-        images.update(next.markup, true);
-        if (sameDocument && scroll && top !== undefined) scroll.scrollTop = top;
+        if (sameDocument) patchPreview(article, next.markup);
+        else article.innerHTML = next.markup;
+        images.update(next.markup, !sameDocument);
         if (focusedTask) {
           const replacement = [
             ...article.querySelectorAll<HTMLButtonElement>('button[data-task-line]'),

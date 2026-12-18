@@ -28,7 +28,12 @@ async function openSeeded(page: Page, context: BrowserContext, session: Session,
   }
   await page.goto(trash ? '/app/?view=trash' : '/app/');
   await page.getByTestId('note-row').filter({ hasText: id }).click();
-  await expect(page.getByTestId('editor-source').locator('.cm-content')).toBeVisible();
+  if (trash) {
+    await expect(page.getByTestId('note-preview')).toContainText(id);
+    await expect(page.getByTestId('editor-source')).toBeHidden();
+  } else {
+    await expect(page.getByTestId('editor-source').locator('.cm-content')).toBeVisible();
+  }
   return { id, content };
 }
 
@@ -178,10 +183,11 @@ test('keeps trash source and preview tasks read-only', async ({ context, page })
   const { id, content } = await openSeeded(page, context, session, true);
   const editor = page.getByTestId('editor-source').locator('.cm-content');
   await expect(editor).toHaveAttribute('aria-readonly', 'true');
-  await editor.click();
-  await editor.press('a');
+  await expect(page.getByTestId('preview-mode')).toHaveCount(0);
+  await expect(page.getByTestId('restore-note')).toBeVisible();
+  await page.getByTestId('note-preview').focus();
+  await page.keyboard.press('a');
   await expect(editor).toHaveText(content);
-  await page.getByTestId('preview-mode').click();
   const task = page.getByTestId('note-preview').getByRole('checkbox');
   await expect(task).toHaveAttribute('aria-readonly', 'true');
   await task.click();
@@ -198,6 +204,9 @@ test('hides a rotated share until an unknown response is reconciled', async ({
   page.on('dialog', (dialog) => dialog.accept());
   await expect(page.getByTestId('share-note')).toBeVisible();
   await page.getByTestId('share-note').click();
+  await expect(page.getByTestId('public-tab')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('share-list').getByRole('button', { name: /^1 (day|天)$/ })).toBeVisible();
+  await expect(page.getByTestId('share-list').getByRole('button', { name: /^7 (days|天)$/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('create-share').click();
   const row = page.getByTestId('share-list').getByRole('listitem');
   const input = row.getByRole('textbox');
@@ -212,6 +221,9 @@ test('hides a rotated share until an unknown response is reconciled', async ({
       await route.abort();
     }, { times: 1 });
     await buttons.nth(1).click();
+    await expect(input).toHaveCount(0);
+    await row.getByRole('button', {name: /^1 (day|天)$/}).click();
+    await page.getByTestId('confirm-rotate').click();
     await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
     await expect(row).toContainText(/State unconfirmed|状态未确认/);
     await expect(input).toHaveCount(0);
@@ -248,6 +260,7 @@ test('does not authorize an unseen revision after revoking a share', async ({ co
   ]);
   expect(advanced.status).toBe('accepted');
   await row.getByRole('button').last().click();
+  await page.getByTestId('confirm-revoke').click();
   await expect(create).toBeVisible();
   await expect(create).toBeDisabled();
   await expect(page.getByRole('dialog')).toContainText(/Review it before sharing|请返回查看/);
@@ -287,6 +300,7 @@ test('waits for a rotating link across settings tabs and dialog remounts', async
   });
   const started = page.waitForRequest('**' + path);
   await row.getByRole('button').nth(1).click();
+  await page.getByTestId('confirm-rotate').click();
   await started;
   try {
     await page.getByTestId('shares-tab').click();

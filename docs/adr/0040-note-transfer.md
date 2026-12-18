@@ -1,6 +1,6 @@
 # ADR-0040 设备侧收发笔记与生成阅读副本
 
-**提案，目标 0.3.11，未实施、未验证。** 本次不选定新的第三方库。产品范围见[系统接收与副本](../../spec/client/note-transfer.md)和[公开链接](../../spec/share.md)。
+**0.3.11 开发分支采用，见[试用记录](../verification/0.3.11-preview.md)。** 本次不选定新的第三方库。产品范围见[系统接收与副本](../../spec/client/note-transfer.md)和[公开链接](../../spec/share.md)。
 
 ## 决策
 

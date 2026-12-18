@@ -44,6 +44,14 @@ internal class MemoEditor(
     private val saveMutex = Mutex()
     private var saveJob: Job? = null
     private var firstUncommittedAt = 0L
+    private val documentId = androidx.compose.runtime.mutableLongStateOf(0L)
+    var document: Long
+        get() = documentId.longValue
+        private set(value) {
+            documentId.longValue = value
+            inserted = null
+        }
+
     var revision = 0L
         private set(value) {
             field = value
@@ -211,6 +219,7 @@ internal class MemoEditor(
                 if (canRefreshEditor() && revision == currentRevision && selected?.optString("id") == currentId) {
                     selected = fresh
                     content = fresh.optString("content")
+                    if (currentId != target) document++
                     observedRedirects[key] = target
                 }
             }
@@ -283,6 +292,7 @@ internal class MemoEditor(
     }
 
     fun newDraft() {
+        document++
         selected = null
         content = ""
         requestId = UUID.randomUUID().toString()
@@ -299,6 +309,7 @@ internal class MemoEditor(
     suspend fun openNote(noteId: String, profile: String, term: String? = null) {
         editorProfileId = profile
         selected = gateway.obj("get", "profile_id" to profile, "id" to noteId)
+        document++
         content = selected!!.optString("content")
         editorOpen = true
         if (term == null) closeFind()
@@ -313,12 +324,18 @@ internal class MemoEditor(
         }
     }
 
-    fun acceptImportedNote(note: JSONObject, profile: String) {
+    fun acceptImportedNote(note: JSONObject, profile: String, incoming: IncomingTarget? = null) {
+        val initialize = incoming != null && incoming.mode != IncomingMode.CURSOR
+        if (incoming == null || initialize) document++
         selected = note
         content = note.getString("content")
         editorProfileId = profile
         editorOpen = true
         revision++
+        if (incoming != null) inserted = ImageInsertion(incoming.before, content, incoming.selection, initialize)
+        pending = false
+        creationContent = null
+        closeFind()
         localStatus = UiText(R.string.save_success)
     }
 
@@ -330,6 +347,7 @@ internal class MemoEditor(
             "content" to text,
             "request_id" to UUID.randomUUID().toString()
         )
+        document++
         selected = saved
         editorProfileId = currentProfileId()
         pending = false
@@ -361,9 +379,14 @@ internal class MemoEditor(
             "expected_generation" to current.getString("generation"),
             "line" to line,
         )
+        val previous = content
+        revision++
         selected = next
         content = next.getString("content")
-        revision++
+        if (content.length == previous.length) {
+            val index = previous.commonPrefixWith(content).length
+            if (index < previous.length) inserted = ImageInsertion(previous, content, ImageSelection(index, index + 1))
+        }
         localStatus = UiText(R.string.save_success)
         refreshOutline()
         loadNotes()

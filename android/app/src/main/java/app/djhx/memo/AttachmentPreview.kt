@@ -3,6 +3,7 @@ package app.djhx.memo
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -72,7 +73,12 @@ internal data class PreviewOwner(
     val session: String?
 )
 
-internal class PreviewPages(val nodes: List<LocalPreviewNode>, private val revision: String?) {
+internal class PreviewPages(
+    val nodes: List<LocalPreviewNode>,
+    private val revision: String?,
+    val hint: Int = R.string.image_cannot_open,
+    val retry: (() -> Unit)? = null
+) {
     var opened by mutableStateOf<LocalPreviewNode?>(null)
     var showActions by mutableStateOf(false)
 
@@ -107,13 +113,13 @@ internal class AttachmentRendering(
         } else {
             Modifier
         }
-        PreviewImage(node, viewport, decode, layout) { actions -> pages.open(node, actions) }
+        PreviewImage(node, viewport, decode, pages.retry, layout) { actions -> pages.open(node, actions) }
     }
 
     fun inline(node: LocalPreviewNode): InlineTextContent = InlineTextContent(
         Placeholder(7.em, 5.em, PlaceholderVerticalAlign.TextCenter)
     ) {
-        PreviewImage(node, viewport, decode) { actions -> pages.open(node, actions) }
+        PreviewImage(node, viewport, decode, pages.retry) { actions -> pages.open(node, actions) }
     }
 }
 
@@ -126,7 +132,9 @@ internal fun rememberPreviewImages(
     objectRevision: String?
 ): PreviewPages? {
     var pages by remember(native, owner) { mutableStateOf<PreviewPages?>(null) }
+    val canPrepare = native != null && owner.profileId != null && owner.noteId != null && owner.generation != null
     val refresh = pages?.needsRefresh(objectRevision) != false
+    val retry: () -> Unit = remember(native, owner) { { pages = null } }
     LaunchedEffect(native, owner, objectRevision, refresh) {
         if (!refresh || pages?.opened != null) return@LaunchedEffect
         val gateway = native ?: return@LaunchedEffect
@@ -135,18 +143,25 @@ internal fun rememberPreviewImages(
         val saved = owner.generation ?: return@LaunchedEffect
         pages = null
         try {
-            pages = PreviewPages(gateway.previewImages(profile, note, saved), objectRevision)
+            pages = PreviewPages(gateway.previewImages(profile, note, saved), objectRevision, retry = retry)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            // Stale or invalid snapshots cannot grant image access.
+            pages = PreviewPages(emptyList(), objectRevision, retry = retry)
         }
     }
     val current = pages
     DisposableEffect(current) {
         onDispose { current?.nodes?.forEach { it.`object`?.destroy() } }
     }
-    return current
+    return current ?: remember(native, owner, canPrepare) {
+        val hint = if (native == null || (!canPrepare && owner.noteId != null)) {
+            R.string.image_cannot_open
+        } else {
+            R.string.image_wait_local
+        }
+        PreviewPages(emptyList(), objectRevision, hint)
+    }
 }
 
 internal fun Modifier.attachmentViewport(viewport: AttachmentViewport): Modifier = onGloballyPositioned {
@@ -159,6 +174,7 @@ private fun PreviewImage(
     node: LocalPreviewNode,
     viewport: AttachmentViewport,
     decode: suspend (LocalPreviewObject) -> Bitmap?,
+    retry: (() -> Unit)?,
     modifier: Modifier = Modifier.fillMaxSize(),
     onOpen: (Boolean) -> Unit
 ) {
@@ -172,17 +188,19 @@ private fun PreviewImage(
         }
     }
     var bitmap by remember(node) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(node) { mutableStateOf(false) }
     val grant = node.`object`
     LaunchedEffect(node, visible) {
         if (visible && grant != null) {
             viewport.decodedSlots.withPermit {
                 try {
                     bitmap = viewport.decodeLock.withLock { decode(grant) }
+                    failed = bitmap == null
                     if (bitmap != null) awaitCancellation()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
-                    // Failed authorization or local I/O remains an inert placeholder.
+                    failed = true
                 } finally {
                     bitmap = null
                 }
@@ -200,7 +218,15 @@ private fun PreviewImage(
         val label = node.alt.ifBlank { stringResource(R.string.attachment_image) }
         val value = bitmap
         if (value == null) {
-            Text(stringResource(R.string.image_unavailable, label))
+            if ((grant == null || failed) && retry != null) {
+                val action = stringResource(R.string.search_retry)
+                Text(
+                    stringResource(R.string.image_unavailable, label) + " · " + action,
+                    Modifier.clickable(onClickLabel = action, onClick = retry)
+                )
+            } else {
+                Text(stringResource(R.string.image_wait_local))
+            }
         } else {
             Image(
                 value.asImageBitmap(),

@@ -79,13 +79,14 @@ internal fun MarkdownPreview(
     onLink: (String) -> Unit
 ) {
     val withPositions = !images?.nodes.isNullOrEmpty()
+    val placeholders = remember(images) { images ?: PreviewPages(emptyList(), null) }
     val tree = remember(source, withPositions) { MarkdownSafety.parse(source, withPositions) }
     val lines = remember(source) { source.lines() }
     val style = rememberMarkdownStyle(isLargeNote(source))
     val scroll = rememberScrollState()
     val viewport = remember(scroll) { AttachmentViewport(scroll) }
     val attachments = remember(source, images, viewport, imageGateway) {
-        if (!withPositions || images == null || imageGateway == null) return@remember null
+        if (!withPositions || imageGateway == null) return@remember null
         AttachmentRendering(source, images, viewport, imageGateway::decodeImage)
     }
     val opened = images?.opened
@@ -100,7 +101,11 @@ internal fun MarkdownPreview(
             }
         }
     }
-    CompositionLocalProvider(LocalMarkdownStyle provides style, LocalAttachmentRendering provides attachments) {
+    CompositionLocalProvider(
+        LocalMarkdownStyle provides style,
+        LocalAttachmentRendering provides attachments,
+        LocalImageStatus provides placeholders
+    ) {
         Box(modifier.attachmentViewport(viewport).verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)
@@ -173,9 +178,15 @@ private fun MarkdownBlock(
             is Heading -> MarkdownText(block, onLink, heading = block.level)
             is Paragraph -> {
                 val renderer = LocalAttachmentRendering.current
-                val image = standaloneImage(block)?.let { renderer?.node(it) }
-                if (image != null && renderer != null && !dropTask) {
+                val resource = standaloneImage(block)
+                val image = resource?.let { renderer?.node(it) }
+                val table = remember(block) { tableRows(block, lines) }
+                if (table != null) {
+                    SimpleTable(table)
+                } else if (image != null && renderer != null && !dropTask) {
                     renderer.Standalone(image)
+                } else if (resource != null && !dropTask) {
+                    MissingImage(resource, LocalImageStatus.current)
                 } else {
                     MarkdownText(block, onLink, dropTask = dropTask, completed = completed)
                 }
@@ -355,7 +366,7 @@ private fun MarkdownText(
     completed: Boolean = false
 ) {
     val style = LocalMarkdownStyle.current
-    val imageTemplate = stringResource(R.string.image_not_loaded)
+    val imageTemplate = imageLabels(LocalImageStatus.current)
     val attachments = LocalAttachmentRendering.current
     val (initial, inline) = remember(node, style, onLink, imageTemplate, attachments) {
         val images = mutableMapOf<String, InlineTextContent>()
@@ -392,7 +403,7 @@ private fun AnnotatedString.Builder.appendInline(
     node: Node,
     style: MarkdownStyle,
     onLink: (String) -> Unit,
-    imageTemplate: String,
+    imageTemplate: ImageLabels,
     attachments: AttachmentRendering?,
     images: MutableMap<String, InlineTextContent>
 ) {
@@ -448,13 +459,16 @@ private fun AnnotatedString.Builder.appendInline(
             }
             is Image -> {
                 val authorized = attachments?.node(child)
-                if (authorized != null && attachments != null) {
+                if (authorized != null) {
                     val key = "attachment-${authorized.start}"
                     images[key] = attachments.inline(authorized)
                     appendInlineContent(key, authorized.alt.ifBlank { "\uFFFC" })
                 } else {
                     val alt = buildAnnotatedString { appendInline(child, style, onLink, imageTemplate, null, images) }
-                    append(String.format(imageTemplate, alt.text))
+                    append("[")
+                    append(alt.text.takeIf(String::isNotBlank)?.plus(" · ").orEmpty())
+                    append(imageTemplate.label(child.destination))
+                    append("]")
                 }
             }
             is HtmlInline -> append(child.literal)

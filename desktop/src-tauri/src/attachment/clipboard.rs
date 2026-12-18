@@ -27,7 +27,7 @@ fn decode(image: &LocalImage) -> Result<RgbaImage, &'static str> {
 
 pub(super) fn copy(
     window: &WebviewWindow,
-    serial: u32,
+    serial: u64,
     image: LocalImage,
 ) -> Result<(), &'static str> {
     let pixels = decode(&image)?;

@@ -32,7 +32,7 @@ fn key(url: &str) -> Result<&str, &'static str> {
         .ok_or(UNAVAILABLE)
 }
 
-pub(super) fn check(preview: &Preview, serial: u32) -> Result<(), &'static str> {
+pub(super) fn check(preview: &Preview, serial: u64) -> Result<(), &'static str> {
     if preview.0.lock().map_err(|_| UNAVAILABLE)?.serial == serial {
         Ok(())
     } else {

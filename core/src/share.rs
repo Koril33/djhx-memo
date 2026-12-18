@@ -7,7 +7,21 @@ pub(crate) struct ShareSession {
     epoch: String,
     selection: u64,
     binding: String,
+    manage_only: bool,
     retry_at: Option<Instant>,
+}
+
+// CLI callers expect a publish-capable session. GUI management remains
+// available during an instance pause so owners can still revoke links.
+fn management_mode(status: &Value, cli: bool) -> Option<bool> {
+    let caps = status["capabilities"].as_array()?;
+    if caps.iter().any(|v| v == "note_share_v1") {
+        Some(false)
+    } else if !cli && caps.iter().any(|v| v == "note_share_manage_v1") {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 impl Engine {
@@ -26,7 +40,7 @@ impl Engine {
         }
         self.observe_sharing(profile, &token, &epoch, selection, &status)?;
         self.share_availability(profile)?
-            .map(|binding| json!(binding))
+            .map(|(binding, _)| json!(binding))
             .ok_or_else(|| AppError::new("SHARE_NOT_AVAILABLE", "账号未启用分享"))
     }
 
@@ -54,21 +68,22 @@ impl Engine {
             return Ok(());
         }
         let mut current = lock(&self.share)?;
-        let supported = status["capabilities"]
-            .as_array()
-            .is_some_and(|values| values.iter().any(|v| v == "note_share_v1"));
-        if supported && valid_id(epoch) {
+        if let Some(manage_only) =
+            management_mode(status, self.cli_mode).filter(|_| valid_id(epoch))
+        {
             if !current.as_ref().is_some_and(|s| {
                 s.profile == profile.id
                     && s.selection == selection
                     && s.token == token
                     && s.epoch == epoch
+                    && s.manage_only == manage_only
             }) {
                 *current = Some(ShareSession {
                     profile: profile.id.clone(),
                     token: token.into(),
                     epoch: epoch.into(),
                     selection,
+                    manage_only,
                     binding: uuid::Uuid::new_v4().to_string(),
                     retry_at: None,
                 });
@@ -79,11 +94,13 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn share_availability(&self, profile: &Profile) -> Result<Option<String>> {
+    pub(crate) fn share_availability(&self, profile: &Profile) -> Result<Option<(String, bool)>> {
         if profile.kind != "account" || bootstrap::pending(&self.open_db(profile)?)? {
             return Ok(None);
         }
-        Ok(self.current_share(profile)?.map(|s| s.binding))
+        Ok(self
+            .current_share(profile)?
+            .map(|s| (s.binding, s.manage_only)))
     }
 
     fn current_share(&self, profile: &Profile) -> Result<Option<ShareSession>> {
@@ -302,6 +319,9 @@ impl Engine {
             let mut body =
                 json!({"action":operation,"request_id":request_id,"expected_version":version});
             if operation != "revoke" {
+                if session.manage_only {
+                    return Err(AppError::new("SHARE_NOT_AVAILABLE", "实例已暂停公开分享"));
+                }
                 let generation = counter(&text(request, "expected_generation")?)?;
                 let rev = self.confirmed_share_rev(profile, &session, &id, generation)?;
                 if request["expected_note_rev"] != rev {
@@ -375,4 +395,20 @@ fn validate_state(state: &Value) -> Result<&str> {
         None => return Err(invalid_share()),
     }
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pause_keeps_only_gui_management_until_publishing_returns() {
+        let paused = json!({"capabilities":["note_share_manage_v1"]});
+        assert_eq!(management_mode(&paused, false), Some(true));
+        assert_eq!(management_mode(&paused, true), None);
+        assert_eq!(management_mode(&json!({"capabilities":[]}), false), None);
+        let enabled = json!({"capabilities":["note_share_v1","note_share_manage_v1"]});
+        for cli in [true, false] {
+            assert_eq!(management_mode(&enabled, cli), Some(false));
+        }
+    }
 }

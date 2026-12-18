@@ -47,7 +47,7 @@
 - 行为变化有对应规范、文档和有效测试；公共接口注释说明行为、边界和错误，平台/并发修正解释原因，不堆砌逐行翻译。
 - core、server 按同一组声明式场景分别验证职责并运行联调。Windows、Linux、Android 均属于 v1，不以单端或公网下载替代该发行声明的实际安装/数据恢复验收和完整设备/性能矩阵；不要求兼容旧 ID 的专项不能据此宣称覆盖升级通过。
 - 连续七天试用已由维护者确认完成，逐日明细未入库，不替代三端矩阵；实际验收仍见[验证清单](docs/validation.md)。
-- Web 和 mxm 分别遵循 [Web 契约](spec/web-client.md)和 [CLI 契约](spec/cli-client.md)。Apple、系统全局快捷键和系统分享继续暂缓。
+- Web 和 mxm 分别遵循 [Web 契约](spec/web-client.md)和 [CLI 契约](spec/cli-client.md)。Android 系统收发仅按[单篇副本规范](spec/client/note-transfer.md)开放。Apple、系统全局快捷键和桌面系统分享继续暂缓。
 - 公共工具链入口是[开发环境](docs/dev-setup.md)，历史本机记录不是前提；AI 另读[AI 开发指南](docs/ai-development.md)。
 
 ## 安全与公开贡献

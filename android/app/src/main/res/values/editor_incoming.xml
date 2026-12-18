@@ -1,0 +1,22 @@
+<resources>
+    <string name="incoming_title">Add to notes</string>
+    <string name="incoming_images">Images · %1$d</string>
+    <string name="incoming_expired">This share expired. Please share it again.</string>
+    <string name="incoming_failed">Share readable text or up to nine JPEG or PNG images.</string>
+    <string name="incoming_stale">The destination changed. Check the note and share again.</string>
+    <string name="incoming_unconfirmed">Save could not be confirmed. Check the note before sharing again.</string>
+    <string name="incoming_insert">Insert at cursor</string>
+    <string name="incoming_replace">Replace selection</string>
+    <string name="incoming_append">Append to note</string>
+    <string name="incoming_new">Create new note</string>
+    <string name="incoming_confirm">Add</string>
+    <string name="incoming_another">Another share arrived</string>
+    <string name="incoming_continue">Keep the first share</string>
+    <string name="incoming_discard">Use the new share</string>
+    <string name="incoming_public">If this note has a public link, people with the link can see the addition after sync.</string>
+    <string name="incoming_locked">Choose a writable space or finish signing in.</string>
+    <string name="incoming_search">Search this space</string>
+    <string name="incoming_new_note">Untitled</string>
+    <string name="incoming_reading">Reading shared content…</string>
+    <string name="incoming_another_help">Only one share can be added at a time. The other selection will be discarded.</string>
+</resources>

@@ -1,10 +1,10 @@
 # 0.3.11 开发与验收计划
 
-2026-12-18 · **开发准备，目标行为未编码，候选未验证。** 5 项桌面反馈、8 项移动反馈全部放在同一版。排序只安排依赖，不能按批次省略或另发一版。产品行为见[界面与图片规范](../spec/client/experience-0.3.11.md)和[系统收发与副本规范](../spec/client/note-transfer.md)。现状见[基线预测试](verification/0.3.11-baseline.md)，修订依据见[计划交叉评审](reviews/0.3.11-plan.md)。
+2026-12-18 · **开发分支试用中，尚未发布。** 实际进度见[试用验证](verification/0.3.11-preview.md)。 5 项桌面反馈、8 项移动反馈全部放在同一版。排序只安排依赖，不能按批次省略或另发一版。产品行为见[界面与图片规范](../spec/client/experience-0.3.11.md)和[系统收发与副本规范](../spec/client/note-transfer.md)。现状见[基线预测试](verification/0.3.11-baseline.md)，修订依据见[计划交叉评审](reviews/0.3.11-plan.md)。
 
 ## 交付边界
 
-- 从已审核 main 开独立工作分支。本文只准备范围、风险和用例。源码版本仍由 [release.json](../config/release.json) 决定。实施准备发行时重新核对 main、tag 和 Android 已用编号，若基线未变，统一执行 `python scripts/manage-version.py set 0.3.11 --android-code 42`。不得手改副本、抢占版本或覆盖制品。
+- 从已审核 main 开独立工作分支。本计划定义范围、风险和用例。源码版本仍由 [release.json](../config/release.json) 决定。实施准备发行时重新核对 main、tag 和 Android 已用编号，若基线未变，统一执行 `python scripts/manage-version.py set 0.3.11 --android-code 42`。不得手改副本、抢占版本或覆盖制品。
 - 外部收发只为 Android 开本次例外，桌面和 Web 提供副本下载或保存。实施时将根与 Android 协作说明中暂缓系统分享的文字按本范围同步，保留其他暂缓项。采用[ADR-0040 提案](adr/0040-note-transfer.md)中的责任边界。无计划修改账号协议、数据库、同步裁决、分享授权、发行工作流、更新信任或 CLI 行为。
 - 现有 Win10 与 Ubuntu 虚拟机原地使用，保全数据、使用隔离测试空间，不克隆。Android 使用现有模拟器，可用时补真机。按维护者决定，不把 Windows 11、Debian 13、跨屏、跨 DPI 或 ARM64 真机列为本轮必备环境。缺失验证如实列明，不能外推到真实手机或其他平台。
 
@@ -21,7 +21,7 @@
 
 ## 每项必须补齐的验收
 
-以下均为**待执行**，基线测试不能代签。桌面指 Windows 10 和 Ubuntu 24.04 原生窗口。Web 使用 Chromium、Firefox、WebKit 及窄屏。Android 至少测现有 x86_64 模拟器、软键盘和硬键盘。共用控件测中英文、明暗、键盘导航和大字号。
+下表列出目标用例，实际执行结果与未覆盖项以试用和正式候选记录为准。基线测试不能代签。桌面指 Windows 10 和 Ubuntu 24.04 原生窗口。Web 使用 Chromium、Firefox、WebKit 及窄屏。Android 至少测现有 x86_64 模拟器、软键盘和硬键盘。共用控件测中英文、明暗、键盘导航和大字号。
 
 **对照验收**　D1–D5、A4 表格阅读、A7 和 A8 用相同合成笔记分别跑桌面与 Web。对比入口、主次按钮、快捷键、成功与失败结果，分别记录 Windows、Linux 和各浏览器结果。浏览器还要覆盖窄屏触控、慢网、刷新、权限拒绝和会话失效。平台特有场景标注适用端，不能用共享组件单测代替某一端通过。
 

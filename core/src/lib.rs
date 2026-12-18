@@ -1228,8 +1228,9 @@ impl Engine {
                     .unwrap_or(false),
             )
         };
+        let share = self.share_availability(profile)?;
         Ok(
-            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":sync,"share_session":self.share_availability(profile)?,"attachments":self.attachment_state(profile)?,"credential_persistent":persistent,"local_import_count":import_count,"redirects":redirects}),
+            json!({"profile":profile,"profiles":registry.profiles,"event_seq":self.event.load(Ordering::SeqCst).to_string(),"sync":sync,"share_session":share.as_ref().map(|s| &s.0),"share_manage_only":share.is_some_and(|s|s.1),"attachments":self.attachment_state(profile)?,"credential_persistent":persistent,"local_import_count":import_count,"redirects":redirects}),
         )
     }
     fn import_count(

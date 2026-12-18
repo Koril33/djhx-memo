@@ -123,28 +123,40 @@ export function splitScroll(node: HTMLElement, initial: Options) {
         return;
       }
       expected.delete(pane);
-      leader = pane;
-      activeLeader = pane === source ? 'source' : 'preview';
+      // Layout, scroll anchoring and late events from the preceding map
+      // must not grant control to the follower. A user's gesture or an
+      // editor input explicitly takes control before it scrolls.
+      if (pane !== leader) return;
       schedule();
     };
+    const gestures = ['wheel', 'pointerdown', 'touchstart', 'keydown', 'beforeinput'];
     for (const pane of panes) {
       pane.addEventListener('scroll', scroll, { passive: true });
-      for (const name of ['wheel', 'pointerdown', 'touchstart', 'keydown'])
-        pane.addEventListener(name, takeControl, { passive: true });
+      for (const name of gestures) pane.addEventListener(name, takeControl, { passive: true });
     }
     const observer = new ResizeObserver(remeasure);
     observer.observe(node);
     observer.observe(source);
-    if (preview.firstElementChild) observer.observe(preview.firstElementChild);
+    observer.observe(view.contentDOM);
+    const article = preview.querySelector('article');
+    if (article) observer.observe(article);
+    // Highlighting and font swaps can move a block without changing the
+    // overall height. Use current geometry, coalesced to one measurement.
+    const changes = new MutationObserver(remeasure);
+    changes.observe(preview, { childList: true, subtree: true, characterData: true });
+    preview.addEventListener('load', remeasure, true);
+    preview.ownerDocument.fonts?.addEventListener('loadingdone', remeasure);
     remeasure();
     cleanup = () => {
       observer.disconnect();
+      changes.disconnect();
+      preview.removeEventListener('load', remeasure, true);
+      preview.ownerDocument.fonts?.removeEventListener('loadingdone', remeasure);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(measureFrame);
       for (const pane of panes) {
         pane.removeEventListener('scroll', scroll);
-        for (const name of ['wheel', 'pointerdown', 'touchstart', 'keydown'])
-          pane.removeEventListener(name, takeControl);
+        for (const name of gestures) pane.removeEventListener(name, takeControl);
       }
     };
   };

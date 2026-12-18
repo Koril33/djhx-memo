@@ -17,6 +17,28 @@ export const messages = {
   },
   editorSettings: { 'zh-CN': '编辑器', en: 'Editor' },
   shareNote: { 'zh-CN': '分享笔记', en: 'Share note' },
+  sharePublic: { 'zh-CN': '公开链接', en: 'Public link' },
+  shareSnapshot: { 'zh-CN': '发送副本', en: 'Send a copy' },
+  copyUnsaved: {
+    'zh-CN': '副本包含打开此面板时尚未保存的编辑内容。',
+    en: 'The copy includes unsaved edits from when you opened this panel.',
+  },
+  sharePaused: {
+    'zh-CN': '本站已暂停公开访问。你仍可查看和停止已有分享。',
+    en: 'Public access is paused. You can still review and stop existing shares.',
+  },
+  shareOldLink: {
+    'zh-CN': '旧链接可能只显示文字。重新生成会更换链接，按本站当前设置分享已同步的图片。',
+    en: 'Older links may show text only. A new link shares synced images according to this site’s current settings.',
+  },
+  shareCopyFailure: {
+    'zh-CN': '无法访问剪贴板，请选中链接手动复制。',
+    en: 'Clipboard unavailable. Select the link to copy it manually.',
+  },
+  shareUnconfirmed: {
+    'zh-CN': '状态未确认，请刷新后重试。',
+    en: 'State unconfirmed. Refresh and retry.',
+  },
   imageCapacity: { 'zh-CN': '图片空间', en: 'Image storage' },
   cloudImages: { 'zh-CN': '云端图片', en: 'Cloud images' },
   pendingImages: { 'zh-CN': '此设备待上传', en: 'Upload queue on this device' },
@@ -554,6 +576,11 @@ export const messages = {
     'zh-CN': '复制文字',
     en: 'Copy text',
   },
+  copyMarkdownSource: { 'zh-CN': '复制 Markdown', en: 'Copy Markdown' },
+  markdownOnlyMatch: {
+    'zh-CN': '匹配位于 Markdown 原文',
+    en: 'Match in Markdown source only',
+  },
   rescueSwitch: {
     'zh-CN': '导出草稿并进入当前空间',
     en: 'Export draft and enter current space',
@@ -1005,6 +1032,9 @@ export const messages = {
     'zh-CN': '已禁止自动加载',
     en: 'Automatic loading blocked',
   },
+  attachmentPreparing: { 'zh-CN': '正在准备图片…', en: 'Preparing image…' },
+  previewRetry: { 'zh-CN': '重试加载图片', en: 'Retry loading image' },
+  attachmentInvalid: { 'zh-CN': '无效的图片引用', en: 'Invalid image reference' },
   attachmentInsert: { 'zh-CN': '插入图片', en: 'Insert image' },
   attachmentLoad: { 'zh-CN': '加载图片', en: 'Load image' },
   viewImage: { 'zh-CN': '查看大图', en: 'View full image' },
@@ -1357,6 +1387,7 @@ export const englishSingularMessages = {
 const englishPluralRules = new Intl.PluralRules('en');
 export function createTranslator(language: Language): Translator {
   return (key, args = {}) => {
+    if (key === 'shareDays' && language === 'en' && Number(args.days) === 1) return '1 day';
     const template =
       language === 'en' &&
       Object.hasOwn(englishSingularMessages, key) &&

@@ -17,26 +17,11 @@ import org.json.JSONObject
 /** UI 的未提交编辑缓冲。generation 来自 core；UI 不决定同步版本或冲突。 */
 // 此处是 UI 错误边界，保留缓冲并只显示脱敏消息；协程取消仍向上抛出。
 @Suppress("TooGenericExceptionCaught", "TooManyFunctions", "SwallowedException")
-class MemoModel(application: Application, private val gateway: CoreBridge) : AndroidViewModel(application) {
+class MemoModel(application: Application, internal val gateway: CoreBridge) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, (application as MemoApplication).gateway)
-
-    internal suspend fun imageUsage(profileId: String, local: Boolean): JSONObject =
-        gateway.call(if (local) "local_image_usage" else "attachment_usage", "profile_id" to profileId) as JSONObject
-
-    internal suspend fun highlightCode(source: String): CodeHighlights {
-        val result = gateway.obj("highlight_code", "source" to source)
-        return withContext(Dispatchers.Default) { CodeHighlights(result) }
-    }
 
     internal fun shareBinding(): ShareBinding? =
         state.nullableString("share_session")?.let { ShareBinding(currentProfileId(), it) }
-
-    internal suspend fun shareNoteTarget(binding: ShareBinding): ShareTarget? {
-        val id = selected?.optString("id") ?: return null
-        if (composingText || !flush() || binding != shareBinding()) return null
-        val note = selected?.takeIf { it.optString("id") == id && !it.optBoolean("deleted") } ?: return null
-        return ShareTarget(binding, id, note.getString("generation"), note.optString("title"))
-    }
 
     internal val shareGateway = ShareGateway(gateway)
 
@@ -55,6 +40,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         ::report,
     )
     val selected: JSONObject? get() = editor.selected
+    internal val document: Long get() = editor.document
     val editorOpen: Boolean get() = editor.editorOpen
     val content: String get() = editor.content
     val pending: Boolean get() = editor.pending
@@ -262,6 +248,26 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     val updateLocked: Boolean get() = (getApplication<Application>() as? MemoApplication)?.updates?.coreLocked == true
 
     internal val imageGateway: CoreGateway? get() = gateway as? CoreGateway
+    internal val inbox = ShareInbox(application, viewModelScope)
+
+    internal fun commitIncoming(
+        item: IncomingShare,
+        target: IncomingTarget,
+        selection: ImageSelectionSource,
+        done: () -> Unit,
+    ) = action {
+        if (editor.hasImageEdit || inbox.ready !== item || inbox.submitting) return@action
+        val note = inbox.commit(this, gateway, item, target, selection) ?: return@action
+        if (currentProfileId() != target.profile || document != target.document) return@action
+        editor.acceptImportedNote(note, target.profile, target)
+        trash = false
+        query = ""
+        cancelSelection()
+        refreshOutline()
+        done()
+        loadNotes()
+    }
+
     internal val canInsertImage: Boolean get() = editor.canInsertImage
     internal val imageEdit: ImageEdit? get() = editor.imageEdit
     internal fun takeInsertion(): ImageInsertion? = editor.takeInsertion()
@@ -341,7 +347,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
     )
     internal val composingText: Boolean get() = editor.composingText
     fun takeExportData(): JSONObject? = noteExport.takeExportData()
-    private fun currentProfileId() = state.optJSONObject("profile")?.optString("id") ?: "local"
+    internal fun currentProfileId() = state.optJSONObject("profile")?.optString("id") ?: "local"
 
     internal val listRefresh = ListRefresh(this, gateway, ::refresh) { actionNotice = UiText(it) }
 
@@ -380,6 +386,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
             shareBinding(),
             next.optJSONObject("attachments")?.optString("selection_revision")
         )
+        NoteCopies.invalidate(getApplication<Application>())
     }
 
     private suspend fun refresh() {
@@ -634,29 +641,7 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
         if (busy || updateLocked || noteExport.active) return null
         busy = true
         return try {
-            if (flush()) {
-                val profileId = currentProfileId()
-                if (allFrom != null && profileId != allFrom) return null
-                val includeDeleted = trash || allFrom != null
-                val deletedOnly = trash && allFrom == null
-                val native = imageGateway
-                if (native == null) {
-                    gateway.obj(
-                        "export",
-                        "profile_id" to profileId,
-                        "include_deleted" to includeDeleted,
-                        "deleted_only" to deletedOnly
-                    ).also(noteExport::rememberExportData)
-                } else {
-                    val request = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
-                        .put("profile_id", profileId).put("note_set", true).put("include_deleted", includeDeleted)
-                        .put("deleted_only", deletedOnly).put("text_only", false)
-                    noteExport.prepareNative(native, request)
-                    null
-                }
-            } else {
-                null
-            }
+            prepareExport(allFrom)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -718,4 +703,48 @@ class MemoModel(application: Application, private val gateway: CoreBridge) : And
 /** Keep recoverable errors in their UI owner while propagating cancellation and fatal failures. */
 internal inline fun <T> runMemoOperation(operation: () -> T): Result<T> = runCatching(operation).onFailure { error ->
     if (error is CancellationException || error !is Exception) throw error
+}
+
+internal suspend fun MemoModel.imageUsage(profileId: String, local: Boolean): JSONObject =
+    gateway.call(if (local) "local_image_usage" else "attachment_usage", "profile_id" to profileId) as JSONObject
+
+internal suspend fun MemoModel.highlightCode(source: String): CodeHighlights {
+    val result = gateway.obj("highlight_code", "source" to source)
+    return withContext(Dispatchers.Default) { CodeHighlights(result) }
+}
+
+internal suspend fun MemoModel.shareNoteTarget(binding: ShareBinding): ShareTarget? {
+    val id = selected?.optString("id") ?: return null
+    if (composingText || binding != shareBinding()) return null
+    val note = selected?.takeIf { it.optString("id") == id && !it.optBoolean("deleted") } ?: return null
+    return ShareTarget(binding, id, note.getString("generation"), note.optString("title"))
+}
+
+internal suspend fun MemoModel.incomingNotes(profile: String, term: String): List<JSONObject> =
+    gateway.array("list", "profile_id" to profile, "query" to term, "deleted" to false).objects()
+
+internal suspend fun MemoModel.incomingNote(profile: String, id: String): JSONObject =
+    gateway.obj("get", "profile_id" to profile, "id" to id)
+
+private suspend fun MemoModel.prepareExport(allFrom: String?): JSONObject? {
+    if (!flush()) return null
+    val profileId = currentProfileId()
+    if (allFrom != null && profileId != allFrom) return null
+    val includeDeleted = trash || allFrom != null
+    val deletedOnly = trash && allFrom == null
+    val native = imageGateway
+    if (native == null) {
+        return gateway.obj(
+            "export",
+            "profile_id" to profileId,
+            "include_deleted" to includeDeleted,
+            "deleted_only" to deletedOnly
+        ).also(noteExport::rememberExportData)
+    } else {
+        val request = gateway.obj("attachment_editor_anchor", "profile_id" to profileId)
+            .put("profile_id", profileId).put("note_set", true).put("include_deleted", includeDeleted)
+            .put("deleted_only", deletedOnly).put("text_only", false)
+        noteExport.prepareNative(native, request)
+        return null
+    }
 }

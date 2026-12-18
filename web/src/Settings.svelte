@@ -7,6 +7,10 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import Icon from "../../desktop/src/Icon.svelte";
+  import ShareTabs from "../../desktop/src/ShareTabs.svelte";
+  import ShareControls from "../../desktop/src/ShareControls.svelte";
+  import CopyPanel from "../../desktop/src/CopyPanel.svelte";
+  import type { PrepareCopy } from "../../desktop/src/lib/note-copy";
   import { createTranslator, type Language } from "../../desktop/src/lib/i18n";
   import {
     formatTime,
@@ -34,10 +38,13 @@
   export let preferences: Preferences;
   export let tab: Tab = "account";
   export let allowShare = false;
+  export let online = true;
   export let manageShare = false;
   export let allowImages = false;
   export let noteId: string | null = null;
   export let noteTitle = "";
+  export let snapshot: {source:string; unsaved:boolean; prepare: PrepareCopy} | undefined = undefined;
+  export let confirmed = false;
   export let noteTitles: ReadonlyMap<string, string>;
   export let shareAnchor: { id: string; rev: string } | null = null;
   export let onOpenShareNote: (noteId: string) => void;
@@ -51,13 +58,24 @@
   ) => void;
 
   let deviceOwner = session.session_tag;
-  $: if (deviceOwner !== session.session_tag) {
+  let access = [session.session_tag, session.epoch, allowShare, manageShare, online].join("/");
+  $: nextAccess = [session.session_tag, session.epoch, allowShare, manageShare, online].join("/");
+  $: if (access !== nextAccess) {
+    // Never let an old read, write or confirmation survive a permission
+    // change, including an ABA transition through management-only access.
+    access = nextAccess;
     generation++;
-    devices = undefined;
+    const switched = deviceOwner !== session.session_tag;
+    if (switched) {
+      devices = undefined;
+      quota = undefined;
+      deviceOwner = session.session_tag;
+    }
+    shares = undefined;
+    unknown = new Set();
     failure = "";
     busy = false;
-    deviceOwner = session.session_tag;
-    if (dialog?.open) void load();
+    if (dialog?.open && (switched || (tab === "share" && manageShare && !sendingCopy))) void load();
   }
   let dialog: HTMLDialogElement;
   let alive = true;
@@ -67,7 +85,20 @@
   let busy = false;
   let failure = "";
   let notice = "";
-  let expiration = 604800;
+  let sendingCopy = !!noteId && (!shareAnchor || !manageShare || (!confirmed && allowShare));
+  $: single = tab === "share" && !!noteId && !!snapshot;
+  $: links = manageShare && (!single || !!shareAnchor);
+  $: if (single && !links && !sendingCopy) chooseTab(true);
+  function chooseTab(value:boolean) {
+    if (sendingCopy === value) return;
+    sendingCopy = value;
+    generation++;
+    shares = undefined;
+    busy = false;
+    failure = "";
+    notice = "";
+    if (!sendingCopy) void load();
+  }
   let generation = 0;
   let unknown = new Set<string>();
   // A successful revocation can report a newer note revision. It does not
@@ -102,7 +133,7 @@
         const next = await listDevices();
         if (alive && call === generation && owner === session.session_tag)
           devices = next;
-      } else if (current === "share" && manageShare) {
+      } else if (current === "share" && manageShare && online && !sendingCopy) {
         const pending = shareWrites.get(session);
         if (pending) {
           await pending.catch(() => {});
@@ -121,8 +152,10 @@
           quota = next;
       }
     } catch (error) {
-      if (alive && call === generation && owner === session.session_tag)
+      if (alive && call === generation && owner === session.session_tag) {
+        if (current === "share") shares = undefined;
         failure = onError(error);
+      }
     } finally {
       if (alive && call === generation && owner === session.session_tag)
         busy = false;
@@ -130,6 +163,7 @@
   }
 
   function select(next: Tab): void {
+    sendingCopy = false;
     tab = next;
     notice = "";
     void load();
@@ -203,6 +237,7 @@
   async function share(
     row: Share,
     action: "create" | "rotate" | "revoke",
+    expiration: number,
   ): Promise<void> {
     if (action !== "revoke" && !noteId) {
       // Creating a link grants current-and-future image access; confirm the
@@ -210,33 +245,13 @@
       onOpenShareNote(row.note_id);
       return;
     }
-    if (busy || unknown.has(row.note_id) || shareWrites.has(session)) return;
-    if (
-      action !== "revoke" &&
-      (shareAnchor?.id !== row.note_id || shareAnchor.rev !== row.note_rev)
-    ) {
-      failure = words(
-        "笔记已在其他设备更新，请返回查看后再分享。",
-        "This note changed on another device. Review it before sharing.",
-      );
+    if (busy || !online || !manageShare || unknown.has(row.note_id) || shareWrites.has(session) ||
+        !shares?.includes(row) || sendingCopy) return;
+    if (action !== "revoke" && (!allowShare || !confirmed || shareAnchor?.id !== row.note_id ||
+        shareAnchor.rev !== row.note_rev)) {
+      failure = t("shareChanged");
       return;
     }
-    const message =
-      action === "revoke"
-        ? words(
-            "停止分享后，现有链接与配图将无法访问。",
-            "The existing share link and its images will stop working.",
-          )
-        : action === "rotate"
-          ? words(
-              "生成新链接后，旧链接与配图将无法访问。后续同步的正文与图片同样对持链接者可见。",
-              "The old link and its images will stop working after rotation. Content and images synced later are also visible to link holders.",
-            )
-          : words(
-              "持有链接的人可在到期前读取笔记，后续同步的正文与图片同样可见。",
-              "Anyone with the link can read the note until it expires, including content and images synced later.",
-            );
-    if (!confirm(message)) return;
     const call = ++generation;
     busy = true;
     failure = "";
@@ -277,19 +292,6 @@
     }
   }
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      if (alive) notice = t("shareCopied");
-    } catch {
-      if (alive)
-        failure = words(
-          "无法写入剪贴板，请选中链接手动复制。",
-          "Clipboard access failed. Select and copy the link.",
-        );
-    }
-  }
-
   onMount(() => {
     dialog.showModal();
     void load();
@@ -302,18 +304,27 @@
 <dialog
   bind:this={dialog}
   class="settings-sheet"
+  class:single-share={single}
   aria-labelledby="settings-title"
   on:close={onClose}
 >
   <header class="dialog-header">
-    <h2 id="settings-title">{t("settings")}</h2>
+    <h2 id="settings-title">{t(single ? "shareNote" : "settings")}</h2>
     <button
       class="icon-button"
       type="button"
-      aria-label={t("closeSettings")}
+      aria-label={t(single ? "close" : "closeSettings")}
       on:click={() => dialog.close()}><Icon name="x" size={21} /></button
     >
   </header>
+  {#if single}
+    <div class="share-title">
+      <strong title={noteTitle}>{noteTitle}</strong>
+      {#if links}
+        <ShareTabs {language} copy={sendingCopy} onSelect={chooseTab}/>
+      {/if}
+    </div>
+  {:else}
   <nav class="settings-tabs" aria-label={t("settingsSections")}>
     <button
       class:chosen={tab === "account"}
@@ -346,6 +357,7 @@
         }}>{t("shareManage")}</button
       >
   </nav>
+  {/if}
   <div class="settings-content" aria-busy={busy}>
     {#if failure}<p class="error-message" role="alert">
         {failure}
@@ -531,110 +543,64 @@
           />{t("outlineTitle")}</label
         >
       </div>
+    {:else if tab === "share" && !online}
+      <p class="quiet" role="status">{words("网络已断开，重新联网后请再试。","You’re offline. Reconnect and try again.")}</p>
+    {:else if single && snapshot && sendingCopy}
+      {#if snapshot.unsaved}<p class="quiet">{t("copyUnsaved")}</p>{/if}
+      <CopyPanel {language} source={snapshot.source} prepare={snapshot.prepare}/>
     {:else if tab === "share" && !manageShare}
       <h3>{t("shareManage")}</h3>
       <p class="quiet">{words("当前实例或账号未开放公开分享。你仍可在笔记菜单中导出文件。","Public sharing is unavailable for this instance or account. You can still export notes.")}</p>
     {:else if tab === "share"}
-      {#if !allowShare}<p class="quiet">{words("本站已暂停公开分享。你仍可撤销已有链接。","Public sharing is paused. You can still revoke existing links.")}</p>{/if}
+      {#if !allowShare}<p class="quiet">{t("sharePaused")}</p>{/if}
+      {#if !single}
       <div class="setting-heading">
-        <h3>{noteId ? noteTitle : t("shareManage")}</h3>
-        <button
-          class="small-button"
-          type="button"
-          disabled={busy}
-          on:click={() => void load()}>{t("shareRefresh")}</button
-        >
+        <h3>{t("shareManage")}</h3>
+        <button class="small-button" type="button" disabled={busy}
+          on:click={() => void load()}>{t("shareRefresh")}</button>
       </div>
-      {#if busy && !shares}<p class="quiet" role="status">
-          {t("shareLoading")}
-        </p>{/if}
+      {/if}
+      {#if busy && !shares}<p class="quiet" role="status">{t("shareLoading")}</p>{/if}
       {#if anchorMismatch}<p class="error-message">
-          {words(
-            "笔记已在其他设备更新，请返回查看后再分享。",
-            "This note changed on another device. Review it before sharing.",
-          )}
-        </p>{/if}
+          {words("笔记已在其他设备更新，请返回查看后再分享。","This note changed on another device. Review it before sharing.")}
+        </p>
+      {:else if single && !confirmed && allowShare}<p class="quiet">{t("sharePending")}</p>{/if}
       {#if shares}
         <ul class="management-list share-list" data-testid="share-list">
           {#each shares as row (row.note_id)}
             <li>
-              {#if !noteId}<strong
-                  >{noteTitles.get(row.note_id) ?? row.note_id}</strong
-                >{/if}
-              {#if row.share && !unknown.has(row.note_id)}
-                <label class="share-url"
-                  ><span>{words("分享链接", "Share link")}</span><input
-                    readonly
-                    aria-label={words("分享链接", "Share link")}
-                    value={row.share.url}
-                    on:click={(event) => event.currentTarget.select()}
-                  /></label
-                >
-                <small
-                  >{t("shareUntil", {
-                    time: time(row.share.expires_at),
-                  })}</small
-                >
-              {/if}
-              <div class="inline-actions">
-                {#if allowShare}<label
-                  >{t("shareExpires")}
-                  <select bind:value={expiration}
-                    ><option value={86400}>{t("shareDays", { days: 1 })}</option
-                    ><option value={604800}
-                      >{t("shareDays", { days: 7 })}</option
-                    ><option value={2592000}
-                      >{t("shareDays", { days: 30 })}</option
-                    ></select
-                  ></label
-                >
-                {/if}
-                {#if row.share}
-                  {#if allowShare}<button
-                    class="small-button"
-                    type="button"
-                    disabled={unknown.has(row.note_id)}
-                    on:click={() =>
-                      row.share &&
-                      !unknown.has(row.note_id) &&
-                      void copy(row.share.url)}
-                    ><Icon name="copy" size={17} />{t("shareCopy")}</button
-                  >
-                  <button
-                    class="small-button"
-                    type="button"
-                    disabled={busy || anchorMismatch || unknown.has(row.note_id)}
-                    on:click={() =>
-                      noteId
-                        ? void share(row, "rotate")
-                        : onOpenShareNote(row.note_id)}
-                    >{t("shareRotate")}</button
-                  >{/if}
-                  <button
-                    class="small-button danger"
-                    type="button"
-                    disabled={busy || unknown.has(row.note_id)}
-                    on:click={() => void share(row, "revoke")}
-                    >{t("shareRevoke")}</button
-                  >
-                {:else if allowShare}<button
-                    class="primary-button"
-                    data-testid="create-share"
-                    type="button"
-                    disabled={busy || anchorMismatch || unknown.has(row.note_id)}
-                    on:click={() => void share(row, "create")}
-                    >{t("shareCreate")}</button
-                  >{/if}
-                {#if !busy && unknown.has(row.note_id)}
-                  <span class="quiet" role="status">
-                    {words("状态未确认，请刷新后重试。", "State unconfirmed. Refresh and retry.")}
-                  </span>
-                {/if}
-              </div>
+              {#if !noteId}<strong>{noteTitles.get(row.note_id) ?? row.note_id}</strong>{/if}
+              {#key row.version}
+                <ShareControls {row} {language} timeZone={preferences.timeZone}
+                  {single}
+                  paused={!allowShare} {busy}
+                  unknown={unknown.has(row.note_id)}
+                  canPublish={!noteId || (!anchorMismatch && confirmed)}
+                  onReview={noteId ? undefined : () => onOpenShareNote(row.note_id)}
+                  onWrite={(op, seconds) => void share(row, op, seconds)} />
+              {/key}
             </li>
           {:else}<li class="quiet">{t("shareEmpty")}</li>{/each}
         </ul>
       {/if}
+      {#if single}
+        <div class="share-footer">
+        <div class="setting-heading">
+        <button class="small-button" type="button" disabled={busy}
+          on:click={() => void load()}>{t("shareRefresh")}</button>
+        </div>
+        <button data-testid="shares-tab" class="small-button" type="button"
+          on:click={()=>{noteId = null;select("share");}}>{t("shareManage")}</button>
+        </div>
+      {/if}
     {/if}
   </div>
 </dialog>
+
+<style>
+  .single-share { width:min(33rem,calc(100vw - 2rem)); }
+  .share-title { margin:1rem 1.3rem 0; display:grid; gap:.7rem; min-width:0; grid-template-columns:minmax(0,1fr); }
+  .share-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .single-share .settings-content, .share-list li { grid-template-columns:minmax(0,1fr); }
+  .share-footer { display:flex; gap:.3rem; justify-content:space-between; align-items:center; flex-wrap:wrap; }
+</style>

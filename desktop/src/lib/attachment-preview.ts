@@ -9,6 +9,36 @@ export interface ImageNode {
 
 const resource = /^(?:djhx-image:\/\/localhost\/|http:\/\/djhx-image\.localhost\/)[0-9a-f-]{36}$/;
 
+/** Convert exact UTF-16 ranges on incoming CRLF notes to the same LF space
+ * as Marked and CodeMirror. Reject malformed, overlapping or split offsets. */
+export function normalizedNodes(source: string, nodes: readonly ImageNode[]): ImageNode[] {
+  let cursor = 0;
+  let removed = 0;
+  const result: ImageNode[] = [];
+  const project = (offset: number) => {
+    while (cursor < offset) {
+      if (source[cursor] === '\r' && source[cursor + 1] === '\n') removed++;
+      cursor++;
+    }
+    return offset - removed;
+  };
+  for (const node of nodes) {
+    const { start, end } = node;
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < cursor ||
+      end <= start ||
+      end > source.length ||
+      !source.startsWith('![', start) ||
+      (source[end - 1] === '\r' && source[end] === '\n')
+    )
+      return [];
+    result.push({ ...node, start: project(start), end: project(end) });
+  }
+  return result;
+}
+
 /** Replace only the exact occurrences derived from this saved snapshot by Core.
  * Marked never supplies a start offset, and its entity handling isn't an authority.
  */
@@ -106,15 +136,49 @@ export function describePreview(img: HTMLImageElement, target: HTMLElement) {
   );
 }
 
-/** Only grant-backed placeholders may generate resource requests. At most one
- * resource is loading and four decoded images are retained by this view. */
+/** Reserve room for a maximum-sized image on every admission. Use decoded
+ * dimensions only, never the untrusted Markdown sizing hint. A click can
+ * replace an older image in a crowded viewport without raising the budget. */
+export function admitPreview(
+  mounted: Iterable<HTMLElement>,
+  remove: (target: HTMLElement) => void,
+  explicit: boolean,
+  files?: WeakMap<HTMLElement, Blob>,
+): boolean {
+  const pixels = 2048 ** 2;
+  const bytes = 3 * 1024 ** 2;
+  const entries = Array.from(mounted, (target) => {
+    const image = target.querySelector('img');
+    const decoded = image && image.naturalWidth * image.naturalHeight;
+    return {
+      target,
+      cost: decoded || pixels,
+      size: files ? (files.get(target)?.size ?? bytes) : 0,
+    };
+  });
+  let used = entries.reduce((sum, entry) => sum + entry.cost, 0);
+  let stored = entries.reduce((sum, entry) => sum + entry.size, 0);
+  while (entries.length >= 16 || used > 3 * pixels || stored > 3 * bytes) {
+    if (!explicit) return false;
+    const oldest = entries.shift();
+    if (!oldest) return false;
+    used -= oldest.cost;
+    stored -= oldest.size;
+    remove(oldest.target);
+  }
+  return true;
+}
+
+/** Only grant-backed placeholders may generate resource requests. */
 export function attachmentViewport(article: HTMLElement, markup: string) {
   let observer: IntersectionObserver | null = null;
   let alive = true;
   const visible = new Set<HTMLElement>();
+  const observed = new Set<Element>();
   const mounted = new Map<HTMLElement, HTMLImageElement>();
   const failed = new Set<HTMLElement>();
   let loading: HTMLImageElement | null = null;
+  let requested: HTMLElement | null = null;
   let revision = 0;
 
   function remove(target: HTMLElement) {
@@ -129,11 +193,15 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
   }
 
   function next() {
-    if (!alive || loading || mounted.size >= 4) return;
-    for (const target of visible) {
+    if (!alive || loading) return;
+    const priority = requested;
+    requested = null;
+    for (const target of priority ? [priority, ...visible] : visible) {
+      if (!visible.has(target)) continue;
       if (!target.isConnected || mounted.has(target) || failed.has(target)) continue;
       const url = target.dataset.attachmentUrl ?? '';
       if (!resource.test(url)) continue;
+      if (!admitPreview(mounted.keys(), remove, target === priority)) return;
       const img = article.ownerDocument.createElement('img');
       describePreview(img, target);
       img.decoding = 'async';
@@ -162,6 +230,8 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
     if (!(event.target instanceof Element)) return;
     const target = event.target.closest<HTMLElement>('[data-attachment-url]');
     if (!target || !article.contains(target)) return;
+    if (mounted.has(target)) return;
+    requested = target;
     if (failed.delete(target)) target.classList.remove('attachment-failed');
     visible.add(target);
     next();
@@ -173,6 +243,8 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
     observer?.disconnect();
     observer = null;
     visible.clear();
+    observed.clear();
+    requested = null;
     failed.clear();
     for (const target of mounted.keys()) remove(target);
     queueMicrotask(() => {
@@ -181,6 +253,7 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
         if (rev !== revision) return;
         for (const entry of entries) {
           const target = entry.target as HTMLElement;
+          if (!article.contains(target)) continue;
           if (entry.isIntersecting) visible.add(target);
           else {
             visible.delete(target);
@@ -189,8 +262,10 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
         }
         next();
       });
-      for (const target of article.querySelectorAll('[data-attachment-url]'))
+      for (const target of article.querySelectorAll('[data-attachment-url]')) {
+        observed.add(target);
         observer.observe(target);
+      }
     });
   }
   reset();
@@ -204,10 +279,24 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
       next();
     },
     update(nextMarkup: string, replaced = false) {
-      if (replaced || markup !== nextMarkup) {
-        markup = nextMarkup;
-        reset();
+      if (!replaced && markup === nextMarkup) return;
+      markup = nextMarkup;
+      if (replaced || !observer) return reset();
+      for (const element of observed) {
+        const target = element as HTMLElement;
+        if (article.contains(target)) continue;
+        observer.unobserve(target);
+        observed.delete(target);
+        visible.delete(target);
+        failed.delete(target);
+        remove(target);
       }
+      for (const target of article.querySelectorAll('[data-attachment-url]')) {
+        if (observed.has(target)) continue;
+        observed.add(target);
+        observer.observe(target);
+      }
+      next();
     },
     destroy() {
       alive = false;

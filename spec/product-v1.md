@@ -1,6 +1,6 @@
 # 产品范围与离线笔记
 
-> 0.3.11 目标，未实施、未验收。[编辑与图片](client/experience-0.3.11.md)和[系统收发](client/note-transfer.md)只为 Android 明确接收与发送副本增加系统分享例外。桌面系统分享、Apple 和系统全局快捷键仍暂缓。
+> 0.3.11 开发分支。[编辑与图片](client/experience-0.3.11.md)和[系统收发](client/note-transfer.md)只为 Android 明确接收与发送副本增加系统分享例外。桌面系统分享、Apple 和系统全局快捷键仍暂缓。
 
 Windows 和 Linux 提供桌面客户端与托盘。Android 提供原生编辑器。三个原生端都能在本机创建、搜索和导出笔记，登录后可同步账号空间。
 [Web 客户端](web-client.md)在线访问账号笔记。[mxm 命令行客户端](cli-client.md)使用独立的本机数据集，随统一版本交付。

@@ -85,6 +85,7 @@ internal fun SourceEditor(
     val compositionCallback = rememberUpdatedState(onComposition)
     val findHost = remember { mutableStateOf<SourceFindHost?>(null) }
     val host = findHost.value
+    val rendering = remember { booleanArrayOf(false) }
     val openFind = rememberUpdatedState(onFindOpen)
     var replacing by remember { mutableStateOf(false) }
     val composing = remember { mutableStateOf(false) }
@@ -134,6 +135,7 @@ internal fun SourceEditor(
                     private var enterHandled = false
 
                     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+                        if (consumeHistoryKey(keyCode, event, composing.value)) return true
                         val searchKey = keyCode == KeyEvent.KEYCODE_F || keyCode == KeyEvent.KEYCODE_H
                         val canSearch = isEnabled && !composing.value
                         if (canSearch && event.isCtrlPressed && searchKey) {
@@ -145,11 +147,10 @@ internal fun SourceEditor(
                     }
 
                     override fun onTextContextMenuItem(id: Int): Boolean {
-                        if (id == android.R.id.paste && isEnabled && hasFocus()) {
-                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                            val clip = clipboard.primaryClip
-                            if (clip != null && consumeClipboardImage(clip, pasteCallback.value)) return true
+                        if (id == android.R.id.undo || id == android.R.id.redo) {
+                            if (!allowHistory(this, composing.value)) return false
                         }
+                        if (handleImagePaste(id, pasteCallback.value)) return true
                         return super.onTextContextMenuItem(id)
                     }
 
@@ -251,7 +252,7 @@ internal fun SourceEditor(
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                            callback.value(s?.toString().orEmpty())
+                            if (!rendering[0]) callback.value(s?.toString().orEmpty())
                         }
                         override fun afterTextChanged(s: Editable?) {
                             s?.let {
@@ -294,22 +295,11 @@ internal fun SourceEditor(
                 } else {
                     android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 }
-                if (!visible && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editor.text) >= 0) {
-                    android.view.inputmethod.BaseInputConnection.removeComposingSpans(editor.text)
-                    composing.value = false
-                    compositionCallback.value(false)
-                }
-                if (!visible && editor.hasFocus()) {
-                    // 预览只隐藏此 View；将组合文字作为当前正文提交，不清空原生撤销历史。
-                    composing.value = false
-                    compositionCallback.value(false)
-                    editor.clearFocus()
-                    (
-                        editor.context.getSystemService(
-                            android.content.Context.INPUT_METHOD_SERVICE
-                        ) as android.view.inputmethod.InputMethodManager
-                        )
-                        .hideSoftInputFromWindow(editor.windowToken, 0)
+                if (!visible) {
+                    editor.clearEditingFocus {
+                        composing.value = false
+                        compositionCallback.value(false)
+                    }
                 }
                 editor.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE
                 editor.importantForAccessibility = if (visible) {
@@ -331,7 +321,12 @@ internal fun SourceEditor(
                 val current = editor.text.toString()
                 if (current != text) {
                     viewport.fling(0)
-                    editor.applyCommittedText(current, text, imageSelectionSource?.takeInsertion?.invoke())
+                    rendering[0] = true
+                    try {
+                        editor.applyCommittedText(text, imageSelectionSource?.takeInsertion?.invoke())
+                    } finally {
+                        rendering[0] = false
+                    }
                 }
                 val appearance = dark to codeSpans
                 if (editor.tag != appearance) {
@@ -342,11 +337,14 @@ internal fun SourceEditor(
                 findHost.value?.updateHighlightColor(findColor)
             },
         )
+        if (visible) MarkdownTools(host?.editor, enabled && !composing.value)
     }
 }
 
-private fun EditText.applyCommittedText(current: String, next: String, insert: ImageInsertion?) {
-    val replacement = insert?.replacement(current, next)
+private fun EditText.applyCommittedText(next: String, insert: ImageInsertion?) {
+    // A share into a different note needs that note's exact preimage as its initial history state.
+    if (insert?.initialize == true && text.isEmpty()) setText(insert.before)
+    val replacement = insert?.replacement(text.toString(), next)
     if (insert != null && replacement != null) {
         // setText clears EditText's undo history. One local replace keeps the entire batch undoable.
         text.replace(insert.range.start, insert.range.end, replacement)
@@ -543,7 +541,18 @@ private fun Editable.applyCodeColors(spans: List<CodeSpan>, dark: Boolean) {
     }
 }
 
+private class TitleEmphasis : android.text.style.CharacterStyle() {
+    override fun updateDrawState(paint: android.text.TextPaint) {
+        paint.isFakeBoldText = true
+    }
+}
+
 private fun highlight(editable: Editable, dark: Boolean) {
+    if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable) < 0) {
+        editable.getSpans(0, editable.length, TitleEmphasis::class.java).forEach { editable.removeSpan(it) }
+        val length = firstLineLength(editable)
+        if (length > 0) editable.setSpan(TitleEmphasis(), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
     editable.getSpans(0, editable.length, SyntaxColor::class.java).forEach { editable.removeSpan(it) }
     // 大笔记暂停本地 Markdown 全文正则着色；先清空再返回，避免从小笔记过渡到大笔记残留旧色。
     if (isLargeNote(editable)) return
@@ -562,5 +571,24 @@ private fun highlight(editable: Editable, dark: Boolean) {
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
             )
         }
+    }
+}
+
+private fun EditText.handleImagePaste(id: Int, consume: ((android.net.Uri?) -> Unit)?): Boolean {
+    if (id != android.R.id.paste || !isEnabled || !hasFocus()) return false
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    val clip = clipboard.primaryClip ?: return false
+    return consumeClipboardImage(clip, consume)
+}
+
+private fun EditText.clearEditingFocus(onFinish: () -> Unit) {
+    // 预览仅隐藏 View。提交当前组合文字并保留原生撤销历史。
+    val composing = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) >= 0
+    if (composing) android.view.inputmethod.BaseInputConnection.removeComposingSpans(text)
+    if (composing || hasFocus()) onFinish()
+    if (hasFocus()) {
+        clearFocus()
+        context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(windowToken, 0)
     }
 }

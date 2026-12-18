@@ -24,6 +24,7 @@ mod attachment;
 mod brand;
 #[cfg(target_os = "linux")]
 mod image_drop;
+mod note_copy;
 mod paste;
 mod scheduled_backup;
 mod storage;
@@ -858,6 +859,7 @@ fn open_native_window(
         tray_brand::watch(app.clone());
     }
     app.manage(attachment::Preview::default());
+    app.manage(note_copy::Copies::default());
     app.manage(paste::Paste::default());
     app.manage(Backend {
         last_left_click: Mutex::new(None),
@@ -876,6 +878,11 @@ fn open_native_window(
     updates.start(app.clone(), supports_updates);
     let window = tauri::WebviewWindowBuilder::from_config(app, &window_config)?
         .data_directory(webview_data)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                window.state::<attachment::Preview>().new_page();
+            }
+        })
         .build()?;
     #[cfg(target_os = "linux")]
     image_drop::install(&window)?;
@@ -985,12 +992,17 @@ fn main() {
             rescue_text,
             export_note,
             export_local_note,
+            note_copy::copy_begin,
+            note_copy::copy_append,
+            note_copy::copy_read,
+            note_copy::copy_finish,
             pick_markdown,
             attachment::pick_local_image,
             attachment::attachment_action,
             #[cfg(target_os = "linux")]
             image_drop::insert_dropped_image,
             paste::begin_image_paste, paste::image_paste_chunk, paste::finish_image_paste, paste::abandon_image_paste,
+            attachment::preview_page,
             attachment::prepare_local_images,
             frontend_ready,
             activate_draft_window,

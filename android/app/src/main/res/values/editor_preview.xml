@@ -1,0 +1,6 @@
+<resources>
+    <string name="image_wait_local">Preparing local image…</string>
+    <string name="image_cannot_open">Local image unavailable</string>
+    <string name="image_invalid_reference">Invalid image reference</string>
+    <string name="image_external_paused">External image · automatic loading blocked</string>
+</resources>

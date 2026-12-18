@@ -103,7 +103,7 @@ private fun isThematicBreak(text: String): Boolean {
 }
 
 /** 判断光标所在行是否处于未闭合的围栏代码块内（仅扫描光标之前的行）。 */
-private fun insideFencedCode(content: String, lineStart: Int): Boolean {
+internal fun insideFencedCode(content: String, lineStart: Int): Boolean {
     if (lineStart <= 0 || !hasFenceMarker(content, lineStart)) return false
     var fenceChar = '\u0000'
     var fenceLength = 0
