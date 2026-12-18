@@ -67,6 +67,32 @@ export function resolveTheme(
 ): 'light' | 'dark' {
   return preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
 }
+// One formatter per active locale and zone is enough for an entire list.
+// For the system zone, expire at the end of the synchronous render so the
+// next refresh also picks up a timezone change made outside the application.
+let timeFormatter:
+  { language: Language; timeZone: Preferences['timeZone']; value: Intl.DateTimeFormat } | undefined;
+
+function dateFormatter(language: Language, timeZone: Preferences['timeZone']) {
+  if (timeFormatter?.language === language && timeFormatter.timeZone === timeZone)
+    return timeFormatter.value;
+  const value = new Intl.DateTimeFormat(language, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    ...(timeZone === 'system' ? {} : { timeZone }),
+  });
+  timeFormatter = { language, timeZone, value };
+  if (timeZone === 'system')
+    queueMicrotask(() => {
+      if (timeFormatter?.value === value) timeFormatter = undefined;
+    });
+  return value;
+}
+
 export function formatTime(
   value: string | null,
   language: Language,
@@ -76,15 +102,7 @@ export function formatTime(
   if (!value) return empty;
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return value;
-  return new Intl.DateTimeFormat(language, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-    ...(timeZone === 'system' ? {} : { timeZone }),
-  }).format(date);
+  return dateFormatter(language, timeZone).format(date);
 }
 export function profileLabel(
   profile: Profile,

@@ -11,16 +11,18 @@
   import { imageActions } from '../../desktop/src/lib/image-actions';
   import { browserPictures } from './browser-pictures';
   import type { CodeHighlights } from '../../desktop/src/lib/code-highlights';
-  import { locateHeadings, type Heading } from '../../desktop/src/lib/headings';
+  import type { Heading } from '../../desktop/src/lib/headings';
   import { createTranslator, type Language } from '../../desktop/src/lib/i18n';
-  import { escapeHtml, renderMarkdown } from '../../desktop/src/lib/markdown';
+  import { isLargeNote } from '../../desktop/src/lib/note-size';
+  import { ProjectionController, type DisplayedDocument } from '../../desktop/src/lib/projection-controller';
+  import { escapeHtml, type PreviewBlock } from '../../desktop/src/lib/markdown';
   import { patchPreview } from '../../desktop/src/lib/preview-patch';
   import { previewQueue } from '../../desktop/src/lib/preview-queue';
   import { toggledTask } from '../../desktop/src/lib/preview-state';
   import type { Preferences } from '../../desktop/src/lib/preferences';
   import { splitScroll } from '../../desktop/src/lib/split-scroll';
   import type { EditorFindApi } from '../../desktop/src/lib/types';
-  import { privateImage, type ImageInput } from './browser-images';
+  import type { ImageInput } from './browser-images';
 
   export let value: string;
   export let title: string;
@@ -61,7 +63,6 @@
   let syntax: { source: string; colors: CodeHighlights | undefined } | undefined;
   $: t = createTranslator(language);
   $: mode = deleted ? 'preview' : preferences.editorMode;
-  $: outline = preferences.outlineVisible ? locateHeadings(value) : [];
   $: if (value !== displayedSource) {
     displayedSource = value;
     titleVersion += 1;
@@ -76,36 +77,45 @@
     {source: value, version: titleVersion, session: imageSession},
     JSON.stringify([imageSession, mode]),
     composing,
-    mode !== 'split' || !value || taskEdit === value,
+    mode === 'preview' || !value || taskEdit === value ||
+      (mode === 'source' && (!preferences.outlineVisible || !isLargeNote(value))),
   );
-  $: freshPreview = painted?.version === titleVersion && painted?.session === imageSession && !composing;
+  let displayed: DisplayedDocument | null = null;
+  const projection = new ProjectionController(frame => (displayed = frame));
+  $: ticket = projection.submit(
+    JSON.stringify([imageSession, mode, allowImages, readOnly]),
+    !painted || painted.session !== imageSession || (mode === 'source' && !preferences.outlineVisible)
+      ? null : {
+        source: painted.source,
+        version: String(painted.version),
+        language,
+        interactive: !readOnly,
+        preview: mode !== 'source',
+        outline: preferences.outlineVisible,
+        webImages: allowImages,
+        highlights: syntax?.source === painted.source ? syntax.colors : undefined,
+      },
+  );
+  $: outline = displayed?.headings ?? [];
+  $: freshPreview = displayed?.ticket === ticket && painted?.version === titleVersion &&
+    painted?.session === imageSession && !composing;
   $: previewHtml = mode === 'source' || !painted || painted.session !== imageSession
     ? ''
     : !painted.source.trim() ? `<p class="quiet">${escapeHtml(t('previewEmptyTitle'))}</p>`
-    : renderMarkdown(
-        painted.source,
-        !readOnly,
-        String(painted.version),
-        language,
-        syntax?.source === painted.source ? syntax.colors : undefined,
-        [],
-        allowImages ? resolveImage : undefined,
-      );
-
-  function resolveImage(destination: string, alt: string) {
-    const image = privateImage(destination);
-    return image && { ...image, alt, url: image.digest };
-  }
+    : displayed?.markup ?? '';
 
   function scheduleHighlight(source: string, composingNow: boolean): void {
     clearTimeout(timer);
-    if (composingNow || !/[`~]{3}/.test(source)) return;
+    if (composingNow || isLargeNote(source) || !/[`~]{3}/.test(source)) return;
     timer = setTimeout(async () => {
       try {
         const { highlightFences } = await import('./browser-highlights');
-        if (source === value && !composing) syntax = { source, colors: highlightFences(source) };
+        if (source === value && !composing) {
+          const colors = highlightFences(source);
+          if (colors?.blocks.length || colors?.source_spans.length) syntax = { source, colors };
+        }
       } catch {
-        if (source === value) syntax = { source, colors: undefined };
+        // Optional highlighting must not trigger a second uncolored render.
       }
     }, 180);
   }
@@ -124,9 +134,30 @@
 
   export let initialPosition: ReturnType<typeof capturePosition> = undefined;
 
+  // A long preview may still be empty on mount. Wait for its DOM and
+  // never override an intervening wheel, pointer or keyboard gesture.
+  let pendingTop = initialPosition?.previewTop;
+  function cancelRestore() {
+    pendingTop = undefined;
+  }
+  function restoreGestures(node: HTMLElement) {
+    const events = ['pointerdown', 'wheel', 'keydown', 'touchstart'];
+    for (const event of events) node.addEventListener(event, cancelRestore, { passive: true });
+    return {
+      destroy() {
+        for (const event of events) node.removeEventListener(event, cancelRestore);
+      },
+    };
+  }
+  $: if (preview && freshPreview && pendingTop !== undefined) restorePreview(preview);
+  async function restorePreview(element: HTMLElement) {
+    await tick();
+    if (pendingTop === undefined || !freshPreview || preview !== element || !element.isConnected) return;
+    element.scrollTop = pendingTop;
+    cancelRestore();
+  }
+
   onMount(() => {
-    if (preview && initialPosition?.previewTop !== undefined)
-      preview.scrollTop = initialPosition.previewTop;
     const drop = installImageDrop(
       () =>
         allowImages &&
@@ -247,9 +278,9 @@
   }
 
   function jumpTo(heading: Heading): void {
-    if (!freshPreview && !composing) rendering.flush();
+    if (!freshPreview || !outline.includes(heading)) return;
     if (mode !== 'preview') outlineApi?.jump(heading.line);
-    if (mode !== 'source' && freshPreview) {
+    if (mode === 'preview') {
       const elements = preview?.querySelectorAll<HTMLElement>('[data-source-from]');
       const block = Array.from(elements ?? []).find(
         (node) =>
@@ -262,7 +293,7 @@
 
   function previewImages(
     node: HTMLElement,
-    stamp: { markup: string; session: string; serial: number },
+    stamp: { markup: string; session: string; serial: number; blocks?: PreviewBlock[] },
   ) {
     let scanner: IntersectionObserver | undefined;
     let abort = new AbortController();
@@ -416,7 +447,7 @@
           abort = new AbortController();
           node.innerHTML = next.markup;
         } else if (next.markup !== stamp.markup) {
-          patchPreview(node, next.markup);
+          patchPreview(node, next.markup, stamp.blocks, next.blocks);
         }
         if (next.serial !== stamp.serial) {
           for (const target of failed) target.classList.remove('attachment-failed');
@@ -435,6 +466,7 @@
 
   onDestroy(() => {
     rendering.cancel();
+    projection.destroy();
     clearTimeout(timer);
   });
 </script>
@@ -580,6 +612,7 @@
           class="preview-pane"
           data-testid="note-preview"
           bind:this={preview}
+          use:restoreGestures
           role="region"
           aria-label={t('safePreview')}
           use:previewSelection={{ mode, empty: !value.trim(), imageLabel: t('imageLabel') }}
@@ -592,24 +625,24 @@
           }}
         >
           <article class="markdown-preview" aria-label={title}
-            use:previewImages={{ markup: previewHtml, serial: imageSerial, session: imageSession }}
+            use:previewImages={{ markup: previewHtml, serial: imageSerial, session: imageSession, blocks: displayed?.blocks }}
           >
           </article>
         </div>
       {/if}
     </div>
     {#if preferences.outlineVisible}
-      <aside class="outline" aria-label={t('outlineTitle')}>
+      <aside class="outline" aria-busy={!freshPreview} aria-label={t('outlineTitle')}>
         <h3>{t('outlineTitle')}</h3>
         {#each outline as heading (heading.offset)}
           <button
             type="button"
-            class="outline-heading"
+            class="outline-heading" disabled={!freshPreview}
             style:--outline-level={heading.level}
             on:click={() => jumpTo(heading)}>{heading.label}</button
           >
         {:else}
-          <p class="quiet">{t('outlineEmpty')}</p>
+          <p class="quiet">{freshPreview ? t('outlineEmpty') : t('bootstrapPreparing')}</p>
         {/each}
       </aside>
     {/if}

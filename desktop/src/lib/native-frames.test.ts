@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NativeFrames, type ImageFrame } from './native-frames';
+import { frameForPreview, NativeFrames, type ImageFrame } from './native-frames';
 import { type ImageNode } from './attachment-preview';
 import { renderMarkdown } from './markdown';
 
@@ -43,6 +43,46 @@ function scenario() {
 afterEach(() => vi.useRealTimers());
 
 describe('page-scoped native preview requests', () => {
+  it('cannot apply a previous grant to a same-length replacement during synchronous IME commit', () => {
+    const frame: ImageFrame = { key: '11:p:1:0:0', nodes, status: 'ready' };
+    const replaced = source.replace('a'.repeat(64), 'b'.repeat(64));
+    expect(replaced.length).toBe(source.length);
+    expect(frameForPreview(frame, '11', frame.key)).toBe(frame);
+    // A synchronous publish may have a new version before its key is recomputed.
+    const stale = frameForPreview(frame, '1', frame.key);
+    expect(stale).toBeNull();
+    const html = renderMarkdown(
+      replaced,
+      true,
+      '1',
+      'en',
+      undefined,
+      stale?.nodes,
+      undefined,
+      stale?.status ?? 'preparing',
+    );
+    expect(html.match(/Preparing image/g)).toHaveLength(10);
+    expect(html).not.toContain('data-attachment-url');
+    expect(html).not.toContain('data-attachment-retry');
+    expect(frameForPreview(frame, '11', '11:p:1:1:0')).toBeNull();
+    expect(frameForPreview(frame, '11', '')).toBeNull();
+  });
+
+  it('collapses only empty preparations and preserves failures, missing images and task carries', () => {
+    const key = '8:p:3:7:1';
+    const old = { key: '7:p:2:7:1', nodes, status: 'ready' } as const;
+    expect(frameForPreview(old, '8', key)).toBeNull();
+    expect(frameForPreview(old, '8', key, old.key)).toBe(old);
+    const preparing = { key, status: 'preparing', nodes: [] } as const;
+    expect(frameForPreview(preparing, '8', key)).toBeNull();
+    const carried = { ...preparing, nodes, carriedFrom: old.key };
+    expect(frameForPreview(carried, '8', key, old.key)).toBe(carried);
+    for (const status of ['failed', 'ready'] as const) {
+      const settled = { key, status, nodes: [] };
+      expect(frameForPreview(settled, '8', key)).toBe(settled);
+    }
+  });
+
   it.each(['success', 'failure'] as const)(
     'discards late same-key %s after A → clear → A',
     async (outcome) => {

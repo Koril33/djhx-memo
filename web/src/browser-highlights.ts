@@ -1,5 +1,7 @@
 import hljs from 'highlight.js/lib/common';
-import { Marked, type Tokens } from 'marked';
+import type { Tokens } from 'marked';
+import { createMarkdownParser } from '../../desktop/src/lib/markdown-parser';
+import { isLargeNote } from '../../desktop/src/lib/note-size';
 import type { CodeHighlights, CodeSpan } from '../../desktop/src/lib/code-highlights';
 
 const kinds: Record<string, CodeSpan['kind']> = {
@@ -17,7 +19,7 @@ const kinds: Record<string, CodeSpan['kind']> = {
   attr: 'name',
   property: 'name',
 };
-const markdown = new Marked({ gfm: true });
+
 
 function spansFor(code: string, language: string): CodeSpan[] {
   if (!hljs.getLanguage(language) || code.length > 16_384) return [];
@@ -43,8 +45,8 @@ function spansFor(code: string, language: string): CodeSpan[] {
 }
 
 export function highlightFences(source: string): CodeHighlights | undefined {
-  if (source.length > 128 * 1024) return undefined;
-  const tokens = markdown.lexer(source);
+  if (isLargeNote(source)) return undefined;
+  const tokens = createMarkdownParser().lexer(source);
   const blocks: CodeHighlights['blocks'] = [];
   const sourceSpans: CodeSpan[] = [];
   let cursor = 0;

@@ -42,7 +42,12 @@
     decodeCore,
   } from './lib/bridge';
   import { previewFrameKey } from './lib/attachment-preview';
-  import { NativeFrames, type ImageFrame } from './lib/native-frames';
+  import {
+    frameForPreview,
+    withdrawImages,
+    NativeFrames,
+    type ImageFrame,
+  } from './lib/native-frames';
   import { previewQueue } from './lib/preview-queue';
   import { previewContent } from './lib/preview-content';
   import { imageActions } from './lib/image-actions';
@@ -50,13 +55,14 @@
   import { EditorSession } from './lib/editor-session';
   import { StatusRefresh, type RefreshIssue, type RefreshRequest } from './lib/status-refresh';
   import { NoteNavigation } from './lib/note-navigation';
+  import { draftTitle, noteExcerpt, sameNoteList } from './lib/note-list';
   import { SectionAnchors, SectionNavigation } from './lib/section-navigation';
   import PreviewFind from './PreviewFind.svelte';
   import { previewSelection } from './lib/preview-selection';
   import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './lib/draft-focus';
-  import { renderMarkdown } from './lib/markdown';
+  import { ProjectionController, type DisplayedDocument } from './lib/projection-controller';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
-  import { locateHeadings, type Heading } from './lib/headings';
+  import type { Heading } from './lib/headings';
   import { characterCount } from './lib/character-count';
   import type { CodeHighlights } from './lib/code-highlights';
   import { isLargeNote } from './lib/note-size';
@@ -852,6 +858,46 @@
     documentKey,
     noteId: editor.note?.id ?? null,
   });
+  // A save receipt can invalidate the editor without changing its text. Keep
+  // the expensive derivations downstream of primitive, stable inputs.
+  $: countedText = editor.content;
+  $: characters = characterCount(countedText);
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let highlightRequest = 0;
+  let taskLayout: {
+    profileId: string;
+    documentKey: number;
+    noteId: string;
+    generation: string;
+    source: string;
+    before: string;
+    scrollVersion: string;
+    attachmentRevision: string | undefined;
+    selectionRevision: string | undefined;
+    imageKey: string;
+  } | null = null;
+  $: activeTaskLayout =
+    taskLayout?.documentKey === documentKey &&
+    taskLayout.profileId === state?.profile.id &&
+    taskLayout.noteId === editor.note?.id &&
+    taskLayout.generation === editor.note?.generation &&
+    taskLayout.source === editor.content
+      ? taskLayout
+      : null;
+  let painted: PreviewSnapshot | null = null;
+  const rendering = previewQueue<PreviewSnapshot>((snapshot) => (painted = snapshot));
+  $: rendering.submit(
+    previewSnapshot,
+    JSON.stringify([documentKey, previewSnapshot.profileId, effectiveMode]),
+    editor.composing,
+    effectiveMode === 'preview' ||
+      !!activeTaskLayout ||
+      !previewSnapshot.source ||
+      (effectiveMode === 'source' &&
+        (!preferences.outlineVisible || !isLargeNote(previewSnapshot.source))),
+  );
+  // submit may publish synchronously at composition end. Derive the key and
+  // revoke obsolete grants after that publication, before rendering this pass.
   $: imageKey =
     effectiveMode !== 'source' &&
     !activeMismatch &&
@@ -889,77 +935,56 @@
         }
       : null,
   );
-  // A save receipt can invalidate the editor without changing its text. Keep
-  // the expensive derivations downstream of primitive, stable inputs.
-  $: countedText = editor.content;
-  $: characters = characterCount(countedText);
-  $: outlineSource = preferences.outlineVisible ? previewSnapshot.source : '';
-  $: outline = outlineSource ? locateHeadings(outlineSource) : [];
-  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
-  let highlightRequest = 0;
-  let taskLayout: {
-    profileId: string;
-    documentKey: number;
-    noteId: string;
-    generation: string;
-    source: string;
-    before: string;
-    scrollVersion: string;
-    attachmentRevision: string | undefined;
-    selectionRevision: string | undefined;
-    imageKey: string;
-  } | null = null;
-  $: activeTaskLayout =
-    taskLayout?.documentKey === documentKey &&
-    taskLayout.profileId === state?.profile.id &&
-    taskLayout.noteId === editor.note?.id &&
-    taskLayout.generation === editor.note?.generation &&
-    taskLayout.source === editor.content
-      ? taskLayout
-      : null;
-  let painted: PreviewSnapshot | null = null;
-  const rendering = previewQueue<PreviewSnapshot>((snapshot) => (painted = snapshot));
-  $: rendering.submit(
-    previewSnapshot,
-    JSON.stringify([documentKey, previewSnapshot.profileId, effectiveMode]),
-    editor.composing,
-    effectiveMode !== 'split' || !!activeTaskLayout || !previewSnapshot.source,
-  );
-  $: freshPreview = !editor.composing && painted?.version === previewSnapshot.version;
   $: currentProfile = previewSnapshot.profileId;
   // A pending keystroke does not invalidate the previous saved, displayed
   // snapshot. Only that exact snapshot may keep its grants, without actions.
-  $: validImages =
-    imageFrame && (imageFrame.key === imageKey || imageFrame.key === preserveImageFrame)
-      ? imageFrame
-      : null;
+  $: validImages = frameForPreview(imageFrame, painted?.version, imageKey, preserveImageFrame);
   $: scrollVersion = activeTaskLayout?.scrollVersion ?? previewSnapshot.version;
   let highlighted: { source: string; result: CodeHighlights } | undefined;
   $: highlightSource = previewSnapshot.source.replace(/\r\n?/g, '\n');
-  $: scheduleHighlight(highlightSource);
+  $: scheduleHighlight(highlightSource, editor.composing);
   $: codeHighlights = highlighted?.source === highlightSource ? highlighted.result : undefined;
   // The renderer may lag input. Never pass grants or task offsets across
   // snapshots, or render the previous account while waiting for the queue.
-  $: preview =
-    effectiveMode === 'source' ||
+  let displayed: DisplayedDocument | null = null;
+  const projection = new ProjectionController((frame) => (displayed = frame));
+  $: ticket = projection.submit(
+    JSON.stringify([
+      currentProfile,
+      documentKey,
+      effectiveMode,
+      readOnly,
+      activeMismatch,
+      state?.attachments?.selection_revision,
+    ]),
     !painted ||
-    painted.documentKey !== documentKey ||
-    painted.profileId !== currentProfile
-      ? ''
-      : renderMarkdown(
-          painted.source,
-          !readOnly,
-          painted.version,
+      painted.documentKey !== documentKey ||
+      painted.profileId !== currentProfile ||
+      (!preferences.outlineVisible && effectiveMode === 'source')
+      ? null
+      : {
+          source: painted.source,
+          version: painted.version,
+          interactive: !readOnly,
           language,
-          highlighted?.source === painted.source ? highlighted.result : undefined,
-          validImages?.nodes,
-          undefined,
-          validImages?.status ?? 'preparing',
-        );
+          preview: effectiveMode !== 'source',
+          outline: preferences.outlineVisible,
+          highlights: highlighted?.source === painted.source ? highlighted.result : undefined,
+          images: validImages?.nodes,
+          status: validImages?.status ?? 'preparing',
+        },
+  );
+  $: preview = displayed?.markup ?? '';
+  $: outline = displayed?.headings ?? [];
+  $: freshPreview =
+    !editor.composing &&
+    displayed?.ticket === ticket &&
+    painted?.version === previewSnapshot.version;
 
-  function scheduleHighlight(source: string): void {
+  function scheduleHighlight(source: string, composing: boolean): void {
     clearTimeout(highlightTimer);
     const request = ++highlightRequest;
+    if (composing) return;
     if (!source.includes('```') && !source.includes('~~~')) return;
     // Optional code coloring is skipped for large notes (D1: 128 KiB UTF-8, matching
     // the core shared highlight cap) so we never ship a full body over the bridge for
@@ -968,7 +993,8 @@
     highlightTimer = setTimeout(async () => {
       try {
         const result = await call<CodeHighlights>({ action: 'highlight_code', source });
-        if (request === highlightRequest) highlighted = { source, result };
+        if (request === highlightRequest && (result.blocks.length || result.source_spans.length))
+          highlighted = { source, result };
       } catch {
         // Markdown remains available if optional coloring fails.
       }
@@ -1025,30 +1051,14 @@
     !!editor.note?.deleted ||
     !!state?.profile.read_only ||
     (activeMismatch && !editor.composing);
+  $: currentNoteId = editor.note?.id;
   $: title =
     editor.note && editor.note.content === editor.content
       ? editor.note.title
-      : [
-          ...(editor.content
-            .split('\n')
-            .find((line) => line.trim())
-            ?.replace(/^\s*#{1,6}\s+/, '') ?? t('untitled')),
-        ]
-          .slice(0, 80)
-          .join('');
+      : draftTitle(editor.content, t('untitled'));
 
   function time(value: string | null, locale = language, zone = preferences.timeZone): string {
     return formatTime(value, locale, zone, t('noRecord'));
-  }
-  function excerpt(note: Note): string {
-    return (
-      note.content
-        .split('\n')
-        .filter((line) => line.trim())
-        .slice(1)
-        .join(' ')
-        .slice(0, 90) || ''
-    );
   }
   let helpPointerOrigin = false;
   function closeMenus(except?: Node, restoreFocus = false): void {
@@ -1146,8 +1156,12 @@
         });
         if (!current()) return false;
       }
-      notes = next;
-      selection = new Set([...selection].filter((id) => next.some((n) => n.id === id)));
+      if (!sameNoteList(notes, next)) notes = next;
+      if (selection.size) {
+        const present = new Set(next.map((note) => note.id));
+        const retained = [...selection].filter((id) => present.has(id));
+        if (retained.length !== selection.size) selection = new Set(retained);
+      }
       if (selected) editor.acceptRemote(selected);
       return true;
     } catch (error) {
@@ -2048,6 +2062,13 @@
       );
       state = latestState;
       latestState = null;
+      // A rescued switch has already installed the new profile before
+      // readState can detect it. Never reuse rows or actions across profiles.
+      notes = [];
+      clearListActions();
+      clearUndo();
+      trash = false;
+      query = '';
       editor.profileId = state.profile.id;
       activeMismatch = false;
       enterWelcome();
@@ -2475,6 +2496,7 @@
     }, 50);
   }
   function jumpToHeading(heading: Heading): void {
+    if (!freshPreview || !outline.includes(heading)) return;
     if (effectiveMode === 'preview') {
       document
         .querySelector(`.preview-pane [data-source-from="${heading.offset}"]`)
@@ -2717,6 +2739,7 @@
   });
   onDestroy(() => {
     rendering.cancel();
+    projection.destroy();
     frames.request(null);
     sections.cancel();
     draftFocus.cancel();
@@ -3039,10 +3062,11 @@
         <div class="list-empty" role="status">{t('bootstrapTitle')}</div>
       {:else}
         {#each notes as note (note.id)}
+          {@const excerpt = noteExcerpt(note.content)}
           <button
             class="note-card"
             data-note-id={note.id}
-            class:selected={selecting ? selection.has(note.id) : editor.note?.id === note.id}
+            class:selected={selecting ? selection.has(note.id) : currentNoteId === note.id}
             aria-pressed={selecting ? selection.has(note.id) : undefined}
             on:click={() => (selecting ? toggleSelection(note.id) : selectNote(note))}
             disabled={busy}
@@ -3058,7 +3082,7 @@
               {#if note.purge_state === 'pending'}<p>
                   {t('purgePending')}
                 </p>{:else if note.purge_state === 'rejected'}<p>{t('purgeRejected')}</p>{/if}
-              {#if excerpt(note)}<p>{excerpt(note)}</p>{/if}
+              {#if excerpt}<p>{excerpt}</p>{/if}
               <div class="note-meta">
                 <time>{time(note.updated_at, language, preferences.timeZone)}</time>
                 {#if note.conflict}<span class="conflict-chip">{t('conflictCopy')}</span
@@ -3406,6 +3430,7 @@
       <div class="editor-region">
         {#if preferences.outlineVisible}<aside
             class="outline-panel"
+            aria-busy={!freshPreview}
             class:overlay={narrow}
             aria-label={t('outlineTitle')}
           >
@@ -3424,10 +3449,13 @@
             {#if outline.length}<div class="outline-list">
                 {#each outline as heading, i (i)}<button
                     class="outline-item"
+                    disabled={!freshPreview}
                     style={`--outline-level: ${heading.level}`}
                     on:click={() => jumpToHeading(heading)}>{heading.label}</button
                   >{/each}
-              </div>{:else}<div class="outline-empty">{t('outlineEmpty')}</div>{/if}
+              </div>{:else}<div class="outline-empty">
+                {freshPreview ? t('outlineEmpty') : t('bootstrapPreparing')}
+              </div>{/if}
           </aside>{/if}
         <div
           class="editor-body"
@@ -3439,6 +3467,7 @@
               freshPreview &&
               !editor.composing,
             view: sourceView,
+            documentKey,
             version: scrollVersion,
           }}
         >
@@ -3518,6 +3547,8 @@
                 }}
                 use:previewContent={{
                   markup: preview,
+                  blocks: displayed?.blocks,
+                  withdraw: withdrawImages(displayed?.grants, validImages),
                   documentKey,
                   imageKey,
                   carriedFrom: imageFrame?.carriedFrom,

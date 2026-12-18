@@ -1,10 +1,46 @@
-import type { ImageNode } from './attachment-preview';
+import { localImageResource, type ImageNode } from './attachment-preview';
 
 export interface ImageFrame {
   key: string;
   nodes: readonly ImageNode[];
   status: 'preparing' | 'ready' | 'failed';
   carriedFrom?: string;
+}
+
+/** Only the current snapshot can present a grant. A verified task-marker
+ * toggle may carry its previous frame while acquiring replacement handles.
+ * An empty preparation is already represented by the default placeholder. */
+export function frameForPreview(
+  frame: ImageFrame | null,
+  version: string | undefined,
+  key: string,
+  carryFrom?: string,
+): ImageFrame | null {
+  if (!frame || !version || !key.startsWith(version + ':')) return null;
+  if (frame.key !== key && frame.key !== carryFrom) return null;
+  return frame.status === 'preparing' && !frame.nodes.length ? null : frame;
+}
+
+/** Keep pixels only for the identical frame or a verified checkbox-only
+ * renewal with the same occurrences and no loss of access. */
+export function withdrawImages(
+  previous: readonly ImageNode[] | undefined,
+  frame: ImageFrame | null,
+): boolean {
+  if (!previous?.length || previous === frame?.nodes) return false;
+  if (!frame?.carriedFrom || previous.length !== frame.nodes.length) return true;
+  return previous.some((node, i) => {
+    const next = frame.nodes[i];
+    return (
+      node.start !== next.start ||
+      node.end !== next.end ||
+      node.alt !== next.alt ||
+      node.width !== next.width ||
+      node.height !== next.height ||
+      !next.url ||
+      !localImageResource.test(next.url)
+    );
+  });
 }
 
 export interface ImageRequest {

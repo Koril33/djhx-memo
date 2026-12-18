@@ -1,4 +1,5 @@
-import { Marked, type Token, type Tokens } from 'marked';
+import type { Token, Tokens } from 'marked';
+import { createMarkdownParser, lineBreaks } from './markdown-parser';
 
 /**
  * A derived heading entry for the outline panel. `line` is the 0-based logical
@@ -61,21 +62,22 @@ function decodeEntities(value: string): string {
  */
 export function locateHeadings(source: string): Heading[] {
   source = source.replace(/\r\n?/g, '\n');
-  const parser = new Marked({ gfm: true, breaks: false, async: false });
-  const tokens = parser.lexer(source);
+  const tokens = createMarkdownParser().lexer(source);
   const headings: Heading[] = [];
   let position = 0;
+  let line = 0;
   for (const token of tokens) {
     if (token.type === 'heading') {
       const heading = token as Tokens.Heading;
       headings.push({
         level: heading.depth,
         label: decodeEntities(inlinePlainText(heading.tokens)),
-        line: source.slice(0, position).split('\n').length - 1,
+        line,
         offset: position,
       });
     }
     position += token.raw.length;
+    line += lineBreaks(token.raw);
   }
   return headings;
 }

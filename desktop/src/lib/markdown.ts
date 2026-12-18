@@ -1,6 +1,7 @@
 import { icons } from './icons';
 import { createTranslator, type Language } from './i18n';
-import { Marked, type Tokens, type Token } from 'marked';
+import type { Tokens, Token } from 'marked';
+import { createMarkdownParser, lineBreaks } from './markdown-parser';
 import type { CodeHighlights } from './code-highlights';
 import { normalizedNodes, prepareAttachmentSource, type ImageNode } from './attachment-preview';
 import { taskMarker } from './preview-state';
@@ -53,12 +54,6 @@ function ownCheckbox(item: Tokens.ListItem): LocatedCheckbox | undefined {
   if (token?.type === 'checkbox') return token as LocatedCheckbox;
 }
 
-function lineBreaks(raw: string): number {
-  let count = 0;
-  for (let index = raw.indexOf('\n'); index !== -1; index = raw.indexOf('\n', index + 1)) count++;
-  return count;
-}
-
 /** Block token ranges and list-item ranges are sequential. Marked removes quote
  * prefixes and list indentation while retaining physical line breaks. The
  * synthetic task token and its optional paragraph wrapper own no extra lines.
@@ -89,8 +84,30 @@ function taskContent(item: Tokens.ListItem): Token[] {
     : rest;
 }
 
+/** The markup is produced by the safe renderer, without the volatile source range. */
+export interface PreviewBlock {
+  body: string;
+  from: number;
+  to: number;
+  plain: boolean;
+}
+
+export function blockHtml(block: PreviewBlock): string {
+  return block.body.replace(
+    /^<([a-z][\w-]*)(?=[\s>])/,
+    `$& data-source-from="${block.from}" data-source-to="${block.to}"`,
+  );
+}
+
 /** Generated markup is the only HTML admitted to the preview. Raw Markdown HTML is escaped. */
-export function renderMarkdown(
+export function renderMarkdown(...args: Parameters<typeof renderBlocks>): string {
+  return renderBlocks(...args)
+    .map(blockHtml)
+    .join('');
+}
+
+/** Always lex the entire document so references and block boundaries remain global. */
+export function renderBlocks(
   source: string,
   interactive = true,
   previewVersion = '',
@@ -99,7 +116,7 @@ export function renderMarkdown(
   images: readonly ImageNode[] = [],
   resolveImage?: (destination: string, alt: string) => Omit<ImageNode, 'start' | 'end'> | null,
   localStatus?: 'preparing' | 'failed' | 'ready',
-): string {
+): PreviewBlock[] {
   const normalized = source.replace(/\r\n?/g, '\n');
   const layout = prepareAttachmentSource(
     normalized,
@@ -107,7 +124,7 @@ export function renderMarkdown(
   );
   source = layout.transformed;
   const t = createTranslator(language);
-  const parser = new Marked({ gfm: true, breaks: false, async: false });
+  const parser = createMarkdownParser();
   const codeBlocks = new Map(
     highlights?.blocks.map((block) => [
       `${block.language}\0${block.code.replace(/\n$/, '')}`,
@@ -217,15 +234,22 @@ export function renderMarkdown(
   // quotes remain one source block, with local interpolation for their height.
   // Offsets come from token.raw, never from searching repeated paragraph text.
   let position = 0;
-  return tokens
-    .map((token) => {
-      const from = position;
-      position += token.raw.length;
-      const html = parser.parser([token]);
-      return html.replace(
-        /^<([a-z][\w-]*)(?=[\s>])/,
-        `$& data-source-from="${layout.originalOffset(from)}" data-source-to="${layout.originalOffset(position)}"`,
-      );
-    })
-    .join('');
+  const blocks: PreviewBlock[] = [];
+  for (const token of tokens) {
+    const from = position;
+    position += token.raw.length;
+    const body = parser.parser([token]);
+    if (!body) continue;
+    blocks.push({
+      body,
+      from: layout.originalOffset(from),
+      to: layout.originalOffset(position),
+      plain:
+        token.type === 'paragraph' &&
+        (token as Tokens.Paragraph).tokens.every(
+          (item) => item.type === 'text' && !item.tokens?.length,
+        ),
+    });
+  }
+  return blocks;
 }

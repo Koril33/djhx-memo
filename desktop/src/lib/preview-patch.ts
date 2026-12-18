@@ -1,3 +1,5 @@
+import { blockHtml, type PreviewBlock } from './markdown';
+
 // Only generated, sanitized Markdown enters this DOM. No preview DOM is
 // converted back into HTML or treated as evidence of a new image grant.
 function sameBlock(a: Node, b: Node) {
@@ -83,9 +85,73 @@ function patchChildren(parent: Element, content: ParentNode) {
   for (let i = tail; i > 0; i--) patch(before[before.length - i], after[after.length - i]);
 }
 
+/** A position shift changes attributes on every later block. Compare the
+ * actual ordered renderer output without those attributes. Never attempt to
+ * tokenize HTML or infer Markdown boundaries from the live DOM. */
+export function changedBlocks(before: PreviewBlock[], after: PreviewBlock[]): number[] | null {
+  if (before.length !== after.length || !before.length) return null;
+  const changed: number[] = [];
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i],
+      b = after[i];
+    if (a.body === b.body) continue;
+    if (changed.length >= 16) return null;
+    if (!a.plain || !b.plain) {
+      // Task buttons have snapshot-specific versions. Reconcile these from
+      // their complete new HTML, never edit version numbers in user content.
+      if (
+        !a.body.includes(' data-task-line=') ||
+        !b.body.includes(' data-task-line=') ||
+        a.body.replace(taskVersion, '') !== b.body.replace(taskVersion, '')
+      )
+        return null;
+    }
+    changed.push(i);
+  }
+  return changed;
+}
+const taskVersion = / data-preview-version="[0-9]+"/g;
+
+function patchBlocks(
+  article: HTMLElement,
+  template: HTMLTemplateElement,
+  before?: PreviewBlock[],
+  after?: PreviewBlock[],
+) {
+  if (!before || !after || article.children.length !== before.length) return false;
+  const changes = changedBlocks(before, after);
+  if (!changes) return false;
+  const targets = article.children;
+  const replacements: [Element, Element][] = [];
+  for (const i of changes) {
+    template.innerHTML = blockHtml(after[i]);
+    const element = template.content.firstElementChild;
+    if (
+      template.content.childElementCount !== 1 ||
+      !element ||
+      element.nodeName !== targets[i].nodeName
+    )
+      return false;
+    replacements.push([targets[i], element]);
+  }
+  for (const [old, next] of replacements) patch(old, next);
+  for (let i = 0; i < after.length; i++) {
+    if (before[i].from !== after[i].from)
+      targets[i].setAttribute('data-source-from', String(after[i].from));
+    if (before[i].to !== after[i].to)
+      targets[i].setAttribute('data-source-to', String(after[i].to));
+  }
+  return true;
+}
+
 /** Retain the first visible block and its in-block offset when edits elsewhere
  * or a highlight change would move it. Never write to the editor scroller. */
-export function patchPreview(article: HTMLElement, markup: string) {
+export function patchPreview(
+  article: HTMLElement,
+  markup: string,
+  before?: PreviewBlock[],
+  after?: PreviewBlock[],
+) {
   const pane = article.closest<HTMLElement>('.preview-pane');
   const originalTop = pane?.scrollTop ?? 0;
   const top = pane && originalTop > 0 ? pane.getBoundingClientRect().top : 0;
@@ -102,8 +168,10 @@ export function patchPreview(article: HTMLElement, markup: string) {
   const anchor = originalTop > 0 ? blocks[lo] : undefined;
   const offset = anchor ? top - anchor.getBoundingClientRect().top : 0;
   const template = article.ownerDocument.createElement('template');
-  template.innerHTML = markup;
-  patchChildren(article, template.content);
+  if (!patchBlocks(article, template, before, after)) {
+    template.innerHTML = markup;
+    patchChildren(article, template.content);
+  }
   if (pane && anchor) {
     const survivor = article.contains(anchor) ? anchor : blocks[Math.min(lo, blocks.length - 1)];
     if (survivor) {

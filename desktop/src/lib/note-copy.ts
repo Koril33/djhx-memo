@@ -1,4 +1,4 @@
-import { Marked } from 'marked';
+import { createMarkdownParser } from './markdown-parser';
 import { privateImage } from './private-image';
 import { zipBlobs } from './copy-archive';
 import { renderReading, type ReadingRow, type ReadingRun } from './copy-layout';
@@ -22,7 +22,7 @@ export interface CopyOptions {
 function parse(source: string, imageLabel: string) {
   const rows: ReadingRow[] = [];
   const refs = new Map<string, string>();
-  const md = new Marked({ async: false, gfm: true });
+  const md = createMarkdownParser();
   let runs: ReadingRun[] = [];
   let heading = false;
   type Style = Omit<ReadingRun, 'text'>;
@@ -211,7 +211,7 @@ export async function makeCopy(
 }
 
 function rewriteImages(source: string, files: Map<string, Blob>) {
-  const md = new Marked({ gfm: true });
+  const md = createMarkdownParser();
   const lines = md.lexer(source);
   const replacements: { at: number; length: number; value: string }[] = [];
   let position = 0;

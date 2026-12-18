@@ -7,7 +7,8 @@ export interface ImageNode {
   height: number | null;
 }
 
-const resource = /^(?:djhx-image:\/\/localhost\/|http:\/\/djhx-image\.localhost\/)[0-9a-f-]{36}$/;
+export const localImageResource =
+  /^(?:djhx-image:\/\/localhost\/|http:\/\/djhx-image\.localhost\/)[0-9a-f-]{36}$/;
 
 /** Convert exact UTF-16 ranges on incoming CRLF notes to the same LF space
  * as Marked and CodeMirror. Reject malformed, overlapping or split offsets. */
@@ -66,7 +67,7 @@ export function prepareAttachmentSource(source: string, nodes: readonly ImageNod
     adjustments.push({ from, to: transformed.length, start, end });
     markers.set(marker, {
       ...node,
-      url: node.url && resource.test(node.url) ? node.url : null,
+      url: node.url && localImageResource.test(node.url) ? node.url : null,
     });
     previous = end;
   }
@@ -200,7 +201,7 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
       if (!visible.has(target)) continue;
       if (!target.isConnected || mounted.has(target) || failed.has(target)) continue;
       const url = target.dataset.attachmentUrl ?? '';
-      if (!resource.test(url)) continue;
+      if (!localImageResource.test(url)) continue;
       if (!admitPreview(mounted.keys(), remove, target === priority)) return;
       const img = article.ownerDocument.createElement('img');
       describePreview(img, target);
@@ -270,6 +271,14 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
   }
   reset();
   return {
+    withdraw() {
+      // Do not start another read while a long preview is in flight.
+      for (const element of article.querySelectorAll('[data-attachment-url]')) {
+        element.removeAttribute('data-attachment-url');
+        element.classList.remove('attachment-failed');
+      }
+      reset();
+    },
     renewGrants() {
       // A verified marker-only save retains the displayed pixels and geometry,
       // but all new image requests must use grants for the new saved revision.

@@ -1,4 +1,4 @@
-import { Marked } from 'marked';
+import { createMarkdownParser } from '../../desktop/src/lib/markdown-parser';
 
 const PNG_SIGNATURE = '89504e470d0a1a0a';
 const MAX_INPUT = 64 * 1024 * 1024;
@@ -15,7 +15,7 @@ export function withinImageLimit(source: string): boolean {
     at = source.indexOf('![', at + 1);
     if (at < 0) return true;
   }
-  const parser = new Marked({ gfm: true, breaks: false, async: false });
+  const parser = createMarkdownParser();
   let count = 0;
   try {
     parser.walkTokens(parser.lexer(source), (token) => {
