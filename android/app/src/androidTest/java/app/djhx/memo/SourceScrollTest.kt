@@ -74,18 +74,26 @@ class SourceScrollTest {
         val startY = bounds.top + bounds.height() * (if (forward) 0.75f else 0.35f)
         val endY = bounds.top + bounds.height() * (if (forward) 0.35f else 0.75f)
         val start = SystemClock.uptimeMillis()
-        fun send(action: Int, y: Float) {
-            val event = fingerEvent(start, action, x, y)
-            assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
-            event.recycle()
+
+        // Keep the same 144 ms swipe on slow hosts. Synchronous injection waits for the
+        // whole UI pipeline and used to add up to 200 ms to each intended 12 ms sample.
+        fun send(action: Int, y: Float, elapsed: Long) {
+            val eventTime = start + elapsed
+            val remaining = eventTime - SystemClock.uptimeMillis()
+            if (remaining > 0) SystemClock.sleep(remaining)
+            val event = fingerEvent(start, action, x, y, eventTime)
+            try {
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
+            }
         }
-        send(MotionEvent.ACTION_DOWN, startY)
+        send(MotionEvent.ACTION_DOWN, startY, 0)
         repeat(12) { index ->
-            SystemClock.sleep(12)
-            send(MotionEvent.ACTION_MOVE, startY + (endY - startY) * (index + 1) / 12)
+            send(MotionEvent.ACTION_MOVE, startY + (endY - startY) * (index + 1) / 12, (index + 1) * 12L)
         }
         onLift()
-        send(MotionEvent.ACTION_UP, endY)
+        send(MotionEvent.ACTION_UP, endY, 144)
     }
 
     private fun positions(read: () -> Int): List<Int> = buildList {
@@ -275,7 +283,13 @@ class SourceScrollTest {
         screenshot.recycle()
     }
 
-    private fun fingerEvent(start: Long, action: Int, x: Float, y: Float): MotionEvent {
+    private fun fingerEvent(
+        start: Long,
+        action: Int,
+        x: Float,
+        y: Float,
+        eventTime: Long = SystemClock.uptimeMillis()
+    ): MotionEvent {
         val pointer = MotionEvent.PointerProperties().apply {
             id = 0
             toolType = MotionEvent.TOOL_TYPE_FINGER
@@ -286,7 +300,7 @@ class SourceScrollTest {
         coordinates.pressure = if (action == MotionEvent.ACTION_UP) 0f else 1f
         coordinates.size = 1f
         return MotionEvent.obtain(
-            start, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coordinates),
+            start, eventTime, action, 1, arrayOf(pointer), arrayOf(coordinates),
             0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0
         )
     }
