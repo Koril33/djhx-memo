@@ -48,6 +48,29 @@ test('folds nested headings and saves a numbered PNG archive in one action', asy
   const first = bytes.indexOf('note-001.png');
   expect(first).toBeGreaterThan(0);
   expect(bytes.indexOf('note-002.png')).toBeGreaterThan(first);
+  // Inspect actual pixels on both pages, including the cropped final page.
+  let offset = 0;
+  for (const name of ['note-001.png', 'note-002.png']) {
+    expect(bytes.readUInt32LE(offset)).toBe(0x04034b50);
+    expect(bytes.readUInt16LE(offset + 8)).toBe(0);
+    const start = offset + 30 + bytes.readUInt16LE(offset + 26) + bytes.readUInt16LE(offset + 28);
+    expect(bytes.subarray(offset + 30, offset + 30 + name.length).toString()).toBe(name);
+    offset = start + bytes.readUInt32LE(offset + 18);
+    const pixel = await page.evaluate(async (data) => {
+      const img = new Image();
+      const url = URL.createObjectURL(
+        new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' }),
+      );
+      img.src = url;
+      await img.decode();
+      URL.revokeObjectURL(url);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }, bytes.subarray(start, offset).toString('base64'));
+    expect(pixel).toEqual([31, 36, 33, 255]);
+  }
 });
 
 test('keeps the visible picture after typing around repeated attachments', async ({

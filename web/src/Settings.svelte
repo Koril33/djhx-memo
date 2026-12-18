@@ -581,9 +581,11 @@
       {/if}
       {#if busy && !shares}<p class="quiet" role="status">{t("shareLoading")}</p>{/if}
       {#if single && allowShare}
-        {#if failed && !confirmed}<p role="status" class="error-message">{t("shareSaveFailed")}</p>
-        {:else if waiting}<p role="status" class="quiet">{t("shareSaving")}</p>
-        {:else if !confirmed || anchorMismatch}<p role="status" class="error-message">{t("shareReview")}</p>{/if}
+        <p role="status" class="share-status" data-review={t("shareReview")}>
+          {#if failed && !confirmed}<span class="error-message">{t("shareSaveFailed")}</span>
+          {:else if waiting}<span class="quiet">{t("shareSaving")}</span>
+          {:else if !confirmed || anchorMismatch}<span class="error-message">{t("shareReview")}</span>{/if}
+        </p>
       {/if}
       {#if shares}
         <ul class="management-list share-list" data-testid="share-list">
@@ -622,6 +624,19 @@
   .share-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; font-weight:400; color:var(--muted); }
   .single-share .settings-content, .share-list li { grid-template-columns:minmax(0,1fr); }
   .single-share .settings-content { padding-block:1rem 1.375rem; }
+  /* A remote edit can arrive between pointerdown and pointerup. Size the
+     status slot with its translated text so even wrapped lines can't move
+     the Stop sharing button under the pointer. */
+  .share-status {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    margin-block:-.625rem;
+    overflow-wrap:anywhere;
+    font-size:.9rem;
+    line-height:1.35;
+  }
+  .share-status::before, .share-status span { grid-area:1 / 1; }
+  .share-status::before { content:attr(data-review); visibility:hidden; }
   .share-list li { display:grid; }
   .single-share .share-list li { padding:0; border:0; }
   .share-footer { display:flex; align-items:center; flex-wrap:wrap; }

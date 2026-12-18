@@ -306,6 +306,48 @@ test('does not authorize an unseen revision after revoking a share', async ({ co
   await expect(page.getByRole('dialog')).toContainText(/Review it before sharing|请返回查看/);
 });
 
+test('a remote edit cannot move Stop sharing between press and release', async ({ context, page }) => {
+  test.skip(process.env.DJHX_WEB_TEST_EXPECT_SHARING !== '1', 'Requires isolated public sharing');
+  const session = await authenticate(context, account(true));
+  await page.setViewportSize({ width: 358, height: 900 });
+  const { id, content } = await openSeeded(page, context, session);
+  const current = await readNote(context.request, session, id);
+  // Supply only an existing link. The revision and event stream come from
+  // the isolated server and no link is created or stopped by this test.
+  await page.route('**/web-api/v1/notes/' + id + '/share', async (route) => {
+    expect(route.request().method()).toBe('GET');
+    const response = await route.fetch();
+    status(response, 200);
+    await route.fulfill({ response, json: {
+      ...await response.json(),
+      share: {
+        url: 'https://example.invalid/s/link',
+        created_at: '2026-01-01T00:00:00Z',
+        expires_at: '2027-01-01T00:00:00Z',
+      },
+    } });
+  });
+  await page.getByTestId('share-note').click();
+  const stop = page.locator('[data-share-edit="revoke"]');
+  await expect(stop).toBeVisible();
+  await stop.hover();
+  await page.mouse.down();
+  try {
+    const pressed = await stop.boundingBox();
+    const [advanced] = await send(context.request, session, [
+      operation(id, current.rev, content + ' changed'),
+    ]);
+    expect(advanced.status).toBe('accepted');
+    await expect(page.getByRole('dialog')).toContainText(/Review it before sharing|请返回查看/);
+    const after = await stop.boundingBox();
+    expect(after!.y).toBeCloseTo(pressed!.y, 0);
+    expect(after!.x).toBeCloseTo(pressed!.x, 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(page.getByTestId('confirm-revoke')).toBeVisible();
+});
+
 test('waits for a rotating link across settings tabs and dialog remounts', async ({
   context, page,
 }) => {
