@@ -4,6 +4,7 @@
 |---|---|
 | 怎样参与开发和验证？ | [开发指南](ai-development.md)、[设备与性能矩阵](validation.md)、[测试场景](test-cases.md) |
 | 为什么这样设计？ | [架构决策](adr/README.md)、[专题调研与设计](research/)、[架构与性能审查](reviews/architecture-0.3.md) |
+| 0.3.11 准备做什么？ | [开发与验收](client-0.3.11-development.md) · [原版预测试](verification/0.3.11-baseline.md) · [计划交叉评审](reviews/0.3.11-plan.md)（待实施） |
 | 0.3.8 需要交付什么？ | [范围与验收条件](client-0.3.8-development.md) · [四端图片设计](research/gui-image-viewer-0.3.8.md) · [mxm 设计交叉评审](reviews/mxm-0.3.8-design-review.md) |
 | Windows 窗口快速缩放时为什么出现白边？ | [截图取样、对照实验和修复建议](research/windows-resize-background.md) · [独立复现步骤](research/probes/README.md#windows-窗口缩放白边) |
 | 在哪里查实施计划？ | [mxm 下一版修复与验收](mxm-stability-plan.md)、[0.3.6 实施与验收](client-0.3.6-development.md)、[0.3.6 计划评审](reviews/client-0.3.6-scope-review.md)、[0.3.5 开发与验收](client-0.3.5-development.md)、[0.3.5 计划评审](reviews/client-0.3.5-scope-review.md)、[存储实施计划](client-storage-implementation.md)、[CLI 实施和验收](cli-development-plan.md)、[历次开发计划](history/plans/) |
