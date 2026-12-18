@@ -142,6 +142,50 @@ function parse(source: string, imageLabel: string) {
   flush();
   return { rows, refs };
 }
+/** Approximate the PNG layout from text and size hints without opening any
+ * attachment. Unknown dimensions or costly inputs use the generic ZIP notice.
+ * Encoding and memory limits always use actual decoded dimensions. */
+export function estimatedPages(source: string, footer: boolean): number | undefined {
+  if (source.length > 65536) return;
+  try {
+    const { rows, refs } = parse(source, '');
+    const dimensions = new Map(Array.from(refs, ([url, hash]) => [hash, privateImage(url)]));
+    const available = 1950 - 72;
+    let pages = 1;
+    let height = 0;
+    if (footer) rows.push({ text: 'footer' });
+    for (const row of rows) {
+      if (row.hash) {
+        const image = dimensions.get(row.hash);
+        if (!image?.width || !image.height || image.width > 2048 || image.height > 2048) return;
+        const size = image.height * Math.min(1, 523 / image.width);
+        if (height > 0 && size <= available && height + size > available) {
+          height = 0;
+          pages++;
+        }
+        height += size + 10;
+      } else {
+        const lineWidth = row.heading ? 52 : 74;
+        const lines = row.text
+          .split('\n')
+          .reduce(
+            (n, line) =>
+              n + Math.max(1, Math.ceil(line.replace(/[\u0080-\uffff]/g, 'xx').length / lineWidth)),
+            0,
+          );
+        height += lines * (row.heading ? 27 : row.code ? 19 : 21) + 8;
+      }
+      while (height > available) {
+        height -= available;
+        pages++;
+      }
+    }
+    return pages;
+  } catch {
+    return;
+  }
+}
+
 export function textFromNote(source: string, label: string) {
   return parse(source, label)
     .rows.map((row) => row.text)

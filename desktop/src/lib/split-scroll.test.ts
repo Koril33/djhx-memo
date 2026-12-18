@@ -192,6 +192,37 @@ describe('lazy split geometry', () => {
     a.action.destroy();
   });
 
+  it('retains the tail across an input reflow until the source actually scrolls', () => {
+    const a = fixture();
+    a.scroll(a.source, a.source.scrollHeight - a.source.clientHeight);
+    a.frame();
+    const tail = a.preview.scrollTop;
+    a.source.dispatchEvent(new Event('beforeinput'));
+    a.source.scrollHeight += 45;
+    a.update(false, '2');
+    a.update(true, '2');
+    a.frame();
+    expect(a.preview.scrollTop).toBe(tail);
+    a.scroll(a.source, 200 * 128);
+    a.frame();
+    expect(a.preview.scrollTop).toBe(100 + 200 * 160);
+    a.action.destroy();
+  });
+
+  it('preserves the preview viewport when a short source cannot scroll', () => {
+    const a = fixture();
+    a.source.scrollHeight = a.source.clientHeight;
+    a.preview.dispatchEvent(new Event('wheel'));
+    a.scroll(a.preview, 790);
+    a.frame();
+    a.source.dispatchEvent(new Event('beforeinput'));
+    a.update(false, '2');
+    a.update(true, '2');
+    a.frame();
+    expect(a.preview.scrollTop).toBe(790);
+    a.action.destroy();
+  });
+
   it('drops stale schedules, defers following and honors a user takeover before the next paint', () => {
     const a = fixture();
     a.scroll(a.source, 3100 * 128);

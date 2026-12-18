@@ -195,6 +195,46 @@ test('keeps trash source and preview tasks read-only', async ({ context, page })
   expect((await readNote(context.request, session, id)).content === content).toBe(true);
 });
 
+test('a panel opened during this save follows its own acknowledgement without publishing', async ({
+  context, page,
+}) => {
+  test.skip(process.env.DJHX_WEB_TEST_EXPECT_SHARING !== '1', 'Requires isolated public sharing');
+  const session = await authenticate(context);
+  const { id, content } = await openSeeded(page, context, session);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  const started = page.waitForRequest('**' + push);
+  await page.route('**' + push, async (route) => {
+    await hold;
+    await route.continue();
+  }, { times: 1 });
+  const reads: string[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/web-api/v1/notes/' + id + '/share')
+      reads.push(request.method());
+  });
+  const editor = page.getByTestId('editor-source').locator('.cm-content');
+  const create = page.getByTestId('create-share');
+  try {
+    await editor.fill(content + ' with my changes');
+    await editor.press('Control+s');
+    await started;
+    await page.getByTestId('share-note').click();
+    await page.getByTestId('public-tab').click();
+    await expect(create).toBeVisible();
+    await expect(create).toBeDisabled();
+    await expect(page.getByRole('dialog')).toContainText(/Saving your changes|正在保存当前内容/);
+  } finally {
+    release();
+  }
+  await expect(create).toBeEnabled();
+  await page.getByRole('dialog').locator('.setting-heading button').click();
+  await expect.poll(() => reads.length).toBeGreaterThanOrEqual(3);
+  await expect(create).toBeEnabled();
+  await expect(page.getByRole('dialog')).not.toContainText(/Review it before sharing|请返回查看/);
+  expect(reads.every(method => method === 'GET')).toBe(true);
+});
+
 test('hides a rotated share until an unknown response is reconciled', async ({
   context, page, browser,
 }) => {
@@ -220,7 +260,7 @@ test('hides a rotated share until an unknown response is reconciled', async ({
       status(response, 200);
       await route.abort();
     }, { times: 1 });
-    await buttons.nth(1).click();
+    await row.locator('[data-share-edit="rotate"]').click();
     await expect(input).toHaveCount(0);
     await row.getByRole('button', {name: /^1 (day|天)$/}).click();
     await page.getByTestId('confirm-rotate').click();
@@ -259,7 +299,7 @@ test('does not authorize an unseen revision after revoking a share', async ({ co
     operation(id, current.rev, content + ' changed'),
   ]);
   expect(advanced.status).toBe('accepted');
-  await row.getByRole('button').last().click();
+  await row.locator('[data-share-edit="revoke"]').click();
   await page.getByTestId('confirm-revoke').click();
   await expect(create).toBeVisible();
   await expect(create).toBeDisabled();
@@ -299,7 +339,7 @@ test('waits for a rotating link across settings tabs and dialog remounts', async
       events.push('read');
   });
   const started = page.waitForRequest('**' + path);
-  await row.getByRole('button').nth(1).click();
+  await row.locator('[data-share-edit="rotate"]').click();
   await page.getByTestId('confirm-rotate').click();
   await started;
   try {

@@ -13,6 +13,7 @@
   export let unknown = false;
   export let canPublish = true;
   export let single = true;
+  export let imageHelp = false;
   export let onWrite: (op: 'create' | 'rotate' | 'revoke', seconds: number) => void;
   export let onReview: (() => void) | undefined = undefined;
 
@@ -73,6 +74,12 @@
 <div class="link-panel">
   {#if row.share && !confirm}
     {#if !unknown}
+      <div class="summary">
+        {#if !paused}<strong>{t('shareActive')}</strong>{/if}
+        <small
+          >{t('shareUntil', { time: formatTime(row.share.expires_at, language, timeZone, '—') })} · {zone}</small
+        >
+      </div>
       <input
         type="text"
         readonly
@@ -80,25 +87,25 @@
         aria-label={t('sharePublic')}
         on:focus={(e) => e.currentTarget.select()}
       />
-      <small
-        >{t('shareUntil', { time: formatTime(row.share.expires_at, language, timeZone, '—') })} · {zone}</small
-      >
-      {#if !paused && single}<p>{t('shareOldLink')}</p>{/if}
-    {/if}
-    <div class="actions">
-      {#if !paused}
-        <button type="button" class="primary-button" disabled={locked} on:click={copy}
-          ><Icon name="copy" size={16} />{t('shareCopy')}</button
-        >
-        {#if single || onReview}
-          <button
-            type="button"
-            data-share-edit="rotate"
-            class="secondary"
-            disabled={locked || !canPublish}
-            on:click={(e) => review('rotate', e)}>{t('shareRotate')}</button
-          >
+      {#if !paused && single}
+        <p>{t('shareVisibility')}</p>
+        {#if imageHelp}
+          <details>
+            <summary>{t('shareImageHelp')}</summary>
+            <p>{t('shareOldLink')}</p>
+          </details>
         {/if}
+      {/if}
+    {/if}
+    <div class="manage">
+      {#if !paused && (single || onReview)}
+        <button
+          type="button"
+          data-share-edit="rotate"
+          class="secondary"
+          disabled={locked || !canPublish}
+          on:click={(e) => review('rotate', e)}>{t('shareRotate')}</button
+        >
       {/if}
       <button
         type="button"
@@ -108,9 +115,16 @@
         on:click={(e) => review('revoke', e)}>{t('shareRevoke')}</button
       >
     </div>
-    {#if copied !== null && !unknown}<p role="status">
-        {t(copied ? 'shareCopied' : 'shareCopyFailure')}
-      </p>{/if}
+    {#if !paused}
+      <div class="actions">
+        {#if copied !== null && !unknown}
+          <p role="status">{t(copied ? 'shareCopied' : 'shareCopyFailure')}</p>
+        {/if}
+        <button type="button" class="primary-button" disabled={locked} on:click={copy}>
+          <Icon name="copy" size={16} />{t('shareCopy')}
+        </button>
+      </div>
+    {/if}
   {:else if confirm === 'revoke'}
     <p class="warning">{t('stopShareConfirm')}</p>
     <div class="actions">
@@ -170,28 +184,66 @@
   .link-panel {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.7rem;
+    gap: 1rem;
     min-width: 0;
     width: 100%;
+  }
+  .summary,
+  .actions,
+  .manage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .summary,
+  .manage {
+    justify-content: space-between;
+  }
+  .summary strong {
+    color: var(--accent);
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+  .actions {
+    justify-content: flex-end;
+    border-top: 1px solid var(--border);
+    padding-top: 0.95rem;
+    margin-top: 0.2rem;
+  }
+  .actions p {
+    margin-inline-end: auto;
   }
   input {
     min-width: 0;
     width: 100%;
-    font: inherit;
-    padding: 0.6rem;
+    box-sizing: border-box;
+    padding: 0.7rem 0.8rem;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 8px;
     color: inherit;
-    background: transparent;
+    background: var(--secondary);
+    font:
+      0.88rem/1.5 ui-monospace,
+      monospace;
     user-select: text;
   }
   p,
-  small {
+  small,
+  details {
     margin: 0;
+    font-size: 0.875rem;
     text-align: start;
-    line-height: 1.55;
+    line-height: 1.6;
     color: var(--muted);
     overflow-wrap: anywhere;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--accent);
+  }
+  details p {
+    margin-top: 0.45rem;
   }
   fieldset {
     margin: 0;
@@ -204,33 +256,38 @@
     margin-bottom: 0.45rem;
     padding: 0;
   }
-  .actions,
   .durations {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
+    gap: 0.2rem;
+    background: var(--secondary);
+    padding: 0.2rem;
+    border-radius: 9px;
   }
   button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 0.4rem;
-    min-height: 2.25rem;
-    border-radius: 6px;
-    padding: 0.45rem 0.7rem;
+    min-height: 2.35rem;
+    border-radius: 8px;
+    padding: 0.45rem 0.8rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
-  .durations button,
+  .durations button {
+    flex: 1;
+    font-size: 0.875rem;
+    padding-inline: 0.3rem;
+  }
   .secondary {
     border: 1px solid var(--border);
   }
   .durations button[aria-pressed='true'] {
     color: var(--accent);
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-  }
-  .actions {
-    margin-top: 0.35rem;
+    background: var(--surface);
+    font-weight: 600;
+    box-shadow: 0 1px 3px #12241d1c;
   }
   .stop,
   .warning {
@@ -242,5 +299,10 @@
   .danger-button {
     background: var(--danger-fill, var(--danger));
     color: var(--danger-ink, var(--canvas));
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: 44px;
+    }
   }
 </style>

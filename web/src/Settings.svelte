@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import Icon from "../../desktop/src/Icon.svelte";
   import ShareTabs from "../../desktop/src/ShareTabs.svelte";
   import ShareControls from "../../desktop/src/ShareControls.svelte";
@@ -45,6 +45,10 @@
   export let noteTitle = "";
   export let snapshot: {source:string; unsaved:boolean; prepare: PrepareCopy} | undefined = undefined;
   export let confirmed = false;
+  export let waiting = false;
+  export let failed = false;
+  export let refreshing = false;
+  export let onRefresh: () => Promise<void>;
   export let noteTitles: ReadonlyMap<string, string>;
   export let shareAnchor: { id: string; rev: string } | null = null;
   export let onOpenShareNote: (noteId: string) => void;
@@ -58,8 +62,9 @@
   ) => void;
 
   let deviceOwner = session.session_tag;
-  let access = [session.session_tag, session.epoch, allowShare, manageShare, online].join("/");
-  $: nextAccess = [session.session_tag, session.epoch, allowShare, manageShare, online].join("/");
+  let createdVersion = "";
+  let access = [session.session_tag, session.epoch, allowShare, manageShare, online, shareAnchor?.rev].join("/");
+  $: nextAccess = [session.session_tag, session.epoch, allowShare, manageShare, online, shareAnchor?.rev].join("/");
   $: if (access !== nextAccess) {
     // Never let an old read, write or confirmation survive a permission
     // change, including an ABA transition through management-only access.
@@ -122,7 +127,7 @@
     return `${new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(bytes / (1024 * 1024))} MiB`;
   }
 
-  async function load(): Promise<void> {
+  async function load(recheck = false): Promise<void> {
     const call = ++generation;
     const owner = session.session_tag;
     const current = tab;
@@ -134,6 +139,11 @@
         if (alive && call === generation && owner === session.session_tag)
           devices = next;
       } else if (current === "share" && manageShare && online && !sendingCopy) {
+        if (recheck) {
+          await onRefresh();
+          await tick();
+          if (!alive || call !== generation || owner !== session.session_tag) return;
+        }
         const pending = shareWrites.get(session);
         if (pending) {
           await pending.catch(() => {});
@@ -273,6 +283,7 @@
       if (action === "rotate" && next.share?.url === row.share?.url) {
         throw new ApiError("INVALID_WRITE_RESPONSE", 502, true);
       }
+      if (noteId) createdVersion = next.share ? next.version : "";
       unknown.delete(row.note_id);
       unknown = new Set(unknown);
       shares = (shares ?? []).flatMap((item) =>
@@ -310,6 +321,14 @@
 >
   <header class="dialog-header">
     <h2 id="settings-title">{t(single ? "shareNote" : "settings")}</h2>
+    {#if single && !sendingCopy && manageShare && online}
+      <div class="setting-heading">
+        <button type="button" class="icon-button" disabled={busy || refreshing}
+          aria-label={t("shareRefresh")} title={t("shareRefresh")} on:click={() => void load(true)}>
+          <Icon name="refresh-cw" size={17}/>
+        </button>
+      </div>
+    {/if}
     <button
       class="icon-button"
       type="button"
@@ -561,10 +580,11 @@
       </div>
       {/if}
       {#if busy && !shares}<p class="quiet" role="status">{t("shareLoading")}</p>{/if}
-      {#if anchorMismatch}<p class="error-message">
-          {words("笔记已在其他设备更新，请返回查看后再分享。","This note changed on another device. Review it before sharing.")}
-        </p>
-      {:else if single && !confirmed && allowShare}<p class="quiet">{t("sharePending")}</p>{/if}
+      {#if single && allowShare}
+        {#if failed && !confirmed}<p role="status" class="error-message">{t("shareSaveFailed")}</p>
+        {:else if waiting}<p role="status" class="quiet">{t("shareSaving")}</p>
+        {:else if !confirmed || anchorMismatch}<p role="status" class="error-message">{t("shareReview")}</p>{/if}
+      {/if}
       {#if shares}
         <ul class="management-list share-list" data-testid="share-list">
           {#each shares as row (row.note_id)}
@@ -575,6 +595,7 @@
                   {single}
                   paused={!allowShare} {busy}
                   unknown={unknown.has(row.note_id)}
+                  imageHelp={createdVersion !== row.version && !!snapshot?.source.includes("djhx:attachment/sha256/")}
                   canPublish={!noteId || (!anchorMismatch && confirmed)}
                   onReview={noteId ? undefined : () => onOpenShareNote(row.note_id)}
                   onWrite={(op, seconds) => void share(row, op, seconds)} />
@@ -585,10 +606,6 @@
       {/if}
       {#if single}
         <div class="share-footer">
-        <div class="setting-heading">
-        <button class="small-button" type="button" disabled={busy}
-          on:click={() => void load()}>{t("shareRefresh")}</button>
-        </div>
         <button data-testid="shares-tab" class="small-button" type="button"
           on:click={()=>{noteId = null;select("share");}}>{t("shareManage")}</button>
         </div>
@@ -598,9 +615,16 @@
 </dialog>
 
 <style>
-  .single-share { width:min(33rem,calc(100vw - 2rem)); }
-  .share-title { margin:1rem 1.3rem 0; display:grid; gap:.7rem; min-width:0; grid-template-columns:minmax(0,1fr); }
-  .share-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .single-share { width:min(31rem,calc(100vw - 2rem)); border-radius:14px; }
+  .single-share .dialog-header { border-bottom:none; padding-block:1.15rem 0; }
+  .single-share h2 {margin:0 auto 0 0; font-size:1.18rem; font-weight:600;}
+  .share-title { margin:.05rem 1.3rem 0; display:grid; gap:1rem; min-width:0; grid-template-columns:minmax(0,1fr); }
+  .share-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; font-weight:400; color:var(--muted); }
   .single-share .settings-content, .share-list li { grid-template-columns:minmax(0,1fr); }
-  .share-footer { display:flex; gap:.3rem; justify-content:space-between; align-items:center; flex-wrap:wrap; }
+  .single-share .settings-content { padding-block:1rem 1.375rem; }
+  .share-list li { display:grid; }
+  .single-share .share-list li { padding:0; border:0; }
+  .share-footer { display:flex; align-items:center; flex-wrap:wrap; }
+  .share-footer button { background:transparent; color:var(--muted); border:0; font-size:.84rem; padding:0; }
+  @media(max-width:600px) { .share-title { margin-inline:1rem; } }
 </style>

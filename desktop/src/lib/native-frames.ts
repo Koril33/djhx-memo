@@ -21,14 +21,17 @@ export function frameForPreview(
   return frame.status === 'preparing' && !frame.nodes.length ? null : frame;
 }
 
-/** Keep pixels only for the identical frame or a verified checkbox-only
- * renewal with the same occurrences and no loss of access. */
+/** While a worker is running only preserve pixels from the same verified
+ * layout or checkbox-only renewal. Revoke on any missing occurrence. */
 export function withdrawImages(
   previous: readonly ImageNode[] | undefined,
-  frame: ImageFrame | null,
+  frame: Pick<ImageFrame, 'nodes' | 'carriedFrom'> | null,
 ): boolean {
   if (!previous?.length || previous === frame?.nodes) return false;
-  if (!frame?.carriedFrom || previous.length !== frame.nodes.length) return true;
+  if (!frame || previous.length !== frame.nodes.length) return true;
+  if (previous[0].slot)
+    return previous.some((node, i) => !node.slot || node.slot !== frame.nodes[i].slot);
+  if (!frame.carriedFrom) return true;
   return previous.some((node, i) => {
     const next = frame.nodes[i];
     return (

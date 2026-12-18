@@ -5,11 +5,12 @@
 </script>
 
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
+  import Icon from './Icon.svelte';
   import ShareControls from './ShareControls.svelte';
   import ShareTabs from './ShareTabs.svelte';
   import CopyPanel from './CopyPanel.svelte';
-  import { call, errorText } from './lib/bridge';
+  import { call, errorText, InvokeError } from './lib/bridge';
   import { createTranslator, type Language } from './lib/i18n';
   import type { PrepareCopy } from './lib/note-copy';
   import type { Preferences } from './lib/preferences';
@@ -20,7 +21,10 @@
   export let notes: Note[];
   export let subtitle = '';
   export let paused = false;
-  export let canPublish = false;
+  export let issue:
+    'shareSaving' | 'shareSaveFailed' | 'shareReview' | 'shareAwaiting' | 'shareSyncFailed' | null =
+    null;
+  export let refreshNote: (() => Promise<void>) | undefined = undefined;
   export let snapshot:
     { source: string; title: string; unsaved: boolean; prepare: PrepareCopy } | undefined =
     undefined;
@@ -28,53 +32,98 @@
   $: t = createTranslator(language);
   const binding = { profile_id: target.profile, share_session: target.session };
   let rows: ShareState[] = [];
-  let closed = false;
+  let mounted = false;
   let busy = false;
   let error = '';
   let generation = 0;
-  const links = !!target.session && (!snapshot || !!target.note);
-  let copy = !links || (!!snapshot && !canPublish && !paused);
-  function select(value: boolean) {
-    if (value === copy) return;
-    copy = value;
-    if (copy) {
-      generation++;
-      busy = false;
-      rows = [];
-      error = '';
-    } else void load();
+  let verified = false;
+  let verificationIssue: 'shareReview' | 'shareAwaiting' | null = null;
+  let createdVersion = '';
+  let copy = !target.session || (!!snapshot && (!target.note || (!!issue && !paused)));
+  $: links = !!target.session && (!snapshot || !!target.note);
+  $: warning = issue ?? verificationIssue;
+  $: canPublish = verified && !warning && !paused;
+  // Changing from pending to synced also changes which cloud revision can be
+  // published. A previous read can still be in flight when that happens.
+  let previous = '';
+  $: scope =
+    copy || !links
+      ? 'private'
+      : JSON.stringify([target.note?.id, target.note?.generation, paused, issue]);
+  $: if (mounted) changeScope(scope);
+  function changeScope(next: string) {
+    if (next === previous) return;
+    previous = next;
+    if (next === 'private') reset();
+    else void load();
   }
-  async function load() {
-    if (busy || !links || copy) return;
-    const id = ++generation;
-    busy = true;
-    error = '';
+  function reset() {
+    generation++;
+    busy = false;
+    verified = false;
+    verificationIssue = null;
     rows = [];
+    error = '';
+  }
+  async function load(manual = false) {
+    reset();
+    const id = generation;
+    const current = () => mounted && id === generation;
+    busy = true;
     try {
       const pending = writes.get(binding.share_session);
       if (pending) await pending.catch(() => {});
-      if (closed || id !== generation) return;
-      // Reading or stopping an existing link must work even when local
-      // edits haven't synced yet. Writes still bind the exact generation.
+      if (!current()) return;
+      if (manual && refreshNote) {
+        await refreshNote();
+        await tick();
+        if (!current()) return;
+      }
       const note = target.note;
-      const next = note
-        ? [await call<ShareState>({ action: 'share_get', ...binding, note_id: note.id })]
-        : (await call<{ shares: ShareState[] }>({ action: 'share_list', ...binding })).shares;
-      if (!closed && id === generation) rows = next;
+      if (!note) {
+        const next = await call<{ shares: ShareState[] }>({ action: 'share_list', ...binding });
+        if (current()) rows = next.shares;
+        return;
+      }
+
+      const request = { action: 'share_get', ...binding, note_id: note.id };
+      // Unconfirmed edits must never prevent someone stopping a live link.
+      // A management-only read cannot grant create or regenerate permission.
+      if (!paused && !issue) {
+        try {
+          const row = await call<ShareState>({ ...request, expected_generation: note.generation });
+          if (current()) {
+            rows = [row];
+            verified = row.note_id === note.id;
+          }
+          return;
+        } catch (e) {
+          if (!current()) return;
+          if (!(e instanceof InvokeError)) throw e;
+          if (e.detail.code === 'SHARE_SYNC_PENDING') verificationIssue = 'shareAwaiting';
+          else if (['SHARE_STATE_CHANGED', 'SHARE_NOTE_UNAVAILABLE'].includes(e.detail.code))
+            verificationIssue = 'shareReview';
+          else throw e;
+        }
+      }
+      const row = await call<ShareState>(request);
+      if (current()) rows = [row];
     } catch (e) {
-      if (!closed && id === generation) error = errorText(e, language);
+      if (current()) error = errorText(e, language);
     } finally {
-      if (!closed && id === generation) busy = false;
+      if (current()) busy = false;
     }
   }
   async function write(row: ShareState, op: 'create' | 'rotate' | 'revoke', lifetime: number) {
-    if (busy || closed || copy || writes.has(binding.share_session) || !rows.includes(row)) return;
-    if (op !== 'revoke' && (paused || !canPublish || !target.note)) return;
+    if (busy || !mounted || copy || writes.has(binding.share_session) || !rows.includes(row))
+      return;
+    if (op !== 'revoke' && (!canPublish || !target.note || row.note_id !== target.note.id)) return;
     const id = ++generation;
     busy = true;
     rows = [];
+    verified = false;
     try {
-      const writing = call({
+      const writing = call<ShareState>({
         action: 'share_write',
         ...binding,
         note_id: row.note_id,
@@ -90,31 +139,53 @@
             }),
       });
       writes.set(binding.share_session, writing);
-      await writing;
+      const result = await writing;
+      if (mounted && id === generation) createdVersion = result.share ? result.version : '';
     } catch (e) {
-      if (!closed && id === generation) error = errorText(e, language);
+      if (mounted && id === generation) error = errorText(e, language);
       return;
     } finally {
       writes.delete(binding.share_session);
-      if (!closed && id === generation) busy = false;
+      if (mounted && id === generation) busy = false;
     }
-    if (!closed && id === generation) await load();
+    if (mounted && id === generation) await load();
   }
   onMount(() => {
-    if (!copy) void load();
+    mounted = true;
   });
   onDestroy(() => {
-    closed = true;
+    mounted = false;
   });
 </script>
 
 <div class="shell">
   <header>
-    <h2 id="share-heading">{t(snapshot ? 'shareNote' : 'shareManage')}</h2>
+    <div class="heading">
+      <h2 id="share-heading">{t(snapshot ? 'shareNote' : 'shareManage')}</h2>
+      {#if !copy}
+        <button
+          type="button"
+          class="icon-button"
+          disabled={busy}
+          aria-label={t('shareRefresh')}
+          title={t('shareRefresh')}
+          on:click={() => load(true)}
+        >
+          <Icon name="refresh-cw" size={17} />
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t('close')}
+        title={t('close')}
+        on:click={onClose}><Icon name="x" size={20} /></button
+      >
+    </div>
     <p title={snapshot?.title ?? subtitle}>{snapshot?.title ?? subtitle}</p>
   </header>
   {#if snapshot && links}
-    <ShareTabs {language} {copy} onSelect={select} />
+    <ShareTabs {language} {copy} onSelect={(value) => (copy = value)} />
   {/if}
   <section class="body" aria-busy={busy}>
     {#if copy && snapshot}
@@ -122,9 +193,10 @@
       <CopyPanel {language} source={snapshot.source} prepare={snapshot.prepare} />
     {:else}
       {#if paused}<p class="message">{t('sharePaused')}</p>
-      {:else if snapshot && !canPublish}<p class="message">{t('sharePending')}</p>{/if}
+      {:else if snapshot && warning}<p role="status" class="message">{t(warning)}</p>{/if}
       {#if busy}<div class="skeleton" role="status" aria-label={t('shareLoading')}></div>
       {:else if error}<p role="alert">{error}</p>
+        <button type="button" class="retry" on:click={() => load(true)}>{t('retry')}</button>
       {:else}
         <ul>
           {#each rows as row (row.note_id)}
@@ -139,7 +211,9 @@
                 {paused}
                 {busy}
                 single={!!snapshot}
-                canPublish={!!target.note && canPublish}
+                imageHelp={createdVersion !== row.version &&
+                  !!snapshot?.source.includes('djhx:attachment/sha256/')}
+                {canPublish}
                 onWrite={(op, lifetime) => void write(row, op, lifetime)}
               />
             </li>
@@ -148,36 +222,42 @@
       {/if}
     {/if}
   </section>
-  <footer>
-    {#if !copy}
-      <button disabled={busy} on:click={load}>{t(error ? 'retry' : 'shareRefresh')}</button>
-    {/if}
-    <button on:click={onClose}>{t('close')}</button>
-  </footer>
 </div>
 
 <style>
+  :global(.import-dialog.share-sheet) {
+    width: min(31rem, calc(100vw - 2rem));
+    padding: clamp(1rem, 3.5vw, 1.375rem);
+    border-radius: 14px;
+  }
   .shell {
-    width: min(30rem, 100%);
-    max-height: 76vh;
+    max-height: min(80vh, calc(100vh - 6rem));
     display: flex;
     flex-direction: column;
-    gap: 0.8rem;
+    gap: 1rem;
+  }
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .heading h2 {
+    margin: 0 auto 0 0;
+    font-size: 1.18rem;
+    font-weight: 600;
   }
   .body {
-    min-height: min(12rem, 26vh);
     overflow: auto;
-    padding: 0.25rem 0.15rem;
+    padding: 0.2rem;
+    margin: -0.2rem;
+    min-width: 0;
   }
   header p {
     white-space: nowrap;
     text-overflow: ellipsis;
     overflow: hidden;
-    margin: 0.2rem 0;
+    margin: 0.05rem 0 0;
     color: var(--muted);
-  }
-  h2 {
-    margin: 0;
   }
   ul {
     margin: 0;
@@ -197,27 +277,24 @@
   strong {
     overflow-wrap: anywhere;
   }
-  footer {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    justify-content: space-between;
-  }
-  footer button:last-child {
-    margin-inline-start: auto;
-  }
-  footer button {
-    padding: 0.45rem 0.6rem;
-  }
-  .message {
+  .message,
+  [role='alert'] {
     color: var(--muted);
     margin: 0 0 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  [role='alert'] {
+    color: var(--danger);
+  }
+  .retry {
+    border: 1px solid var(--border);
+    padding: 0.4rem 0.75rem;
+    border-radius: 7px;
   }
   .skeleton {
     background: currentColor;
     opacity: 0.12;
-    width: 80%;
-    height: 2rem;
-    border-radius: 0.35rem;
+    border-radius: 6px;
+    height: 4rem;
   }
 </style>

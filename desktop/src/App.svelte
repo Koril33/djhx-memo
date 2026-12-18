@@ -7,6 +7,7 @@
   import type { EditorView } from '@codemirror/view';
   import { Transaction } from '@codemirror/state';
   import { isolateHistory } from '@codemirror/commands';
+  import OutlineList from './OutlineList.svelte';
   import { splitScroll } from './lib/split-scroll';
   import { installImageDrop, type DroppedImage, type NativeImageDrop } from './lib/image-drop';
   import GlobalSearch from './GlobalSearch.svelte';
@@ -42,6 +43,7 @@
     decodeCore,
   } from './lib/bridge';
   import { previewFrameKey } from './lib/attachment-preview';
+  import { ImageLayouts } from './lib/image-layout';
   import {
     frameForPreview,
     withdrawImages,
@@ -121,6 +123,7 @@
       title: string;
       document: number;
       unsaved: boolean;
+      inputRevision: number;
       selection?: string;
       prepare: ReturnType<typeof nativeCopy>;
     };
@@ -141,6 +144,35 @@
   )
     shareTarget = null;
 
+  function shareIssue(
+    target: ShareSelection,
+    session: EditorSession,
+    sync: AppState['sync'] | undefined,
+  ) {
+    const snapshot = target.snapshot;
+    const note = session.note;
+    if (
+      !snapshot ||
+      session.content !== snapshot.source ||
+      session.inputRevision !== snapshot.inputRevision
+    )
+      return 'shareReview';
+    if (session.error) return 'shareSaveFailed';
+    if (session.unsaved || session.saving || session.composing) return 'shareSaving';
+    if (
+      !note ||
+      note.generation !== target.note?.generation ||
+      note.content !== snapshot.source ||
+      note.deleted ||
+      note.purge_state === 'purged' ||
+      note.purge_state === 'pending'
+    )
+      return 'shareReview';
+    if (note.sync_state === 'synced') return null;
+    if (note.sync_state === 'blocked' || sync?.state === 'error' || sync?.state === 'offline')
+      return 'shareSyncFailed';
+    return 'shareAwaiting';
+  }
   function openShare(noteMode: boolean): void {
     const profile = state?.profile.id;
     const session = state?.share_session ?? '';
@@ -169,6 +201,7 @@
         title,
         document: documentKey,
         unsaved: !editor.note || editor.unsaved || editor.saving,
+        inputRevision: editor.inputRevision,
         selection: state.attachments?.selection_revision,
         prepare: nativeCopy(profile, editor.note, source),
       },
@@ -826,6 +859,34 @@
       editor = editor;
     },
     () => {
+      // Only a successful local save can rebind an unsaved panel. An arbitrary
+      // remote generation (even one with equal text) still requires review.
+      const target = shareTarget;
+      const snapshot = target?.snapshot;
+      const saved = editor.note;
+      if (
+        target &&
+        snapshot?.unsaved &&
+        saved &&
+        (!target.note || target.note.id === saved.id) &&
+        snapshot.document === documentKey &&
+        snapshot.inputRevision === editor.inputRevision &&
+        snapshot.source === saved.content &&
+        saved.content === editor.content &&
+        target.profile === state?.profile.id &&
+        target.session === (state.share_session ?? '') &&
+        snapshot.selection === state.attachments?.selection_revision
+      ) {
+        shareTarget = {
+          ...target,
+          note: saved,
+          snapshot: {
+            ...snapshot,
+            unsaved: false,
+            prepare: nativeCopy(target.profile, saved, snapshot.source),
+          },
+        };
+      }
       void refreshNotes().catch(() => {});
     },
   );
@@ -936,9 +997,40 @@
       : null,
   );
   $: currentProfile = previewSnapshot.profileId;
-  // A pending keystroke does not invalidate the previous saved, displayed
-  // snapshot. Only that exact snapshot may keep its grants, without actions.
+  const imageLayouts = new ImageLayouts();
   $: validImages = frameForPreview(imageFrame, painted?.version, imageKey, preserveImageFrame);
+  // Separate the identity of decoded occurrences from temporary read grants.
+  // Neither a draft nor a queued projection can authorize new reads.
+  $: imageScope =
+    effectiveMode !== 'source' &&
+    !activeMismatch &&
+    state &&
+    editor.note &&
+    painted &&
+    painted.profileId === state.profile.id &&
+    painted.documentKey === documentKey &&
+    painted.noteId === editor.note.id &&
+    !editor.generationConflict &&
+    !['pending', 'purged'].includes(editor.note.purge_state ?? '')
+      ? JSON.stringify([
+          documentKey,
+          state.profile.id,
+          editor.note.id,
+          editor.note.deleted,
+          state.profile.read_only,
+          state.attachments?.selection_revision,
+          // The open viewer pins its revision until dismissal (previewFrameKey).
+          imageKey && imageKey === openedImageKey
+            ? imageKey.slice(imageKey.lastIndexOf(':') + 1)
+            : state.attachments?.revision,
+        ])
+      : '';
+  $: imageLayout = imageLayouts.project(
+    imageScope,
+    painted?.source ?? '',
+    validImages?.key === imageKey ? validImages : null,
+  );
+  $: matchingImages = !!imageLayout && imageLayouts.matches(previewSnapshot.source);
   $: scrollVersion = activeTaskLayout?.scrollVersion ?? previewSnapshot.version;
   let highlighted: { source: string; result: CodeHighlights } | undefined;
   $: highlightSource = previewSnapshot.source.replace(/\r\n?/g, '\n');
@@ -970,8 +1062,8 @@
           preview: effectiveMode !== 'source',
           outline: preferences.outlineVisible,
           highlights: highlighted?.source === painted.source ? highlighted.result : undefined,
-          images: validImages?.nodes,
-          status: validImages?.status ?? 'preparing',
+          images: imageLayout?.nodes,
+          status: imageLayout ? 'ready' : (validImages?.status ?? 'preparing'),
         },
   );
   $: preview = displayed?.markup ?? '';
@@ -3447,12 +3539,14 @@
               >
             </div>
             {#if outline.length}<div class="outline-list">
-                {#each outline as heading, i (i)}<button
-                    class="outline-item"
-                    disabled={!freshPreview}
-                    style={`--outline-level: ${heading.level}`}
-                    on:click={() => jumpToHeading(heading)}>{heading.label}</button
-                  >{/each}
+                <OutlineList
+                  headings={outline}
+                  {language}
+                  disabled={!freshPreview}
+                  jump={jumpToHeading}
+                  view={effectiveMode === 'preview' ? undefined : sourceView}
+                  preview={effectiveMode === 'preview' ? previewPane : undefined}
+                />
               </div>{:else}<div class="outline-empty">
                 {freshPreview ? t('outlineEmpty') : t('bootstrapPreparing')}
               </div>{/if}
@@ -3548,10 +3642,15 @@
                 use:previewContent={{
                   markup: preview,
                   blocks: displayed?.blocks,
-                  withdraw: withdrawImages(displayed?.grants, validImages),
+                  withdraw: withdrawImages(
+                    displayed?.grants,
+                    matchingImages ? (imageLayout ?? null) : null,
+                  ),
                   documentKey,
-                  imageKey,
-                  carriedFrom: imageFrame?.carriedFrom,
+                  grants:
+                    freshPreview && displayed?.grants === imageLayout?.nodes
+                      ? imageLayout?.grants
+                      : undefined,
                 }}
                 role="document"
                 aria-label={t('safePreview')}
@@ -3937,7 +4036,16 @@
               >
             </div>
           {:else if settingsTab === 'accounts'}
-            <h3>{t('currentSpace')}</h3>
+            <div class="account-section-heading">
+              <h3>{t('currentSpace')}</h3>
+              {#if hasSavedAccounts}<button
+                  class="secondary-button"
+                  disabled={busy}
+                  data-option="auth"
+                  on:click={() => openAuthForm()}
+                  ><Icon name="plus" size={16} />{t('addAccount')}</button
+                >{/if}
+            </div>
             <div class="profiles" data-option="profiles" data-fallback>
               {#each state?.profiles ?? [] as profile (profile.id)}<button
                   class:profile-selected={state?.profile.id === profile.id}
@@ -3996,8 +4104,11 @@
               </div>
             {/if}
             <div class="account-entry-actions">
-              {#if state?.profile.kind === 'account'}<button
-                  class="text-button"
+              {#if state?.profile.kind === 'account'}<span class="help-text"
+                  >{profileLabel(state.profile, t, language, preferences.timeZone)}</span
+                >
+                <button
+                  class="text-button danger"
                   disabled={busy}
                   data-option="logout"
                   on:click={() => run(logout)}>{t('logout')}</button
@@ -4007,13 +4118,6 @@
                   >{t('signInAgain')}</button
                 >
               {/if}
-              {#if hasSavedAccounts}<button
-                  class="secondary-button"
-                  disabled={busy}
-                  data-option="auth"
-                  on:click={() => openAuthForm()}
-                  ><Icon name="plus" size={16} />{t('addAccount')}</button
-                >{/if}
             </div>
             {#if showAuthForm}<div class="auth-form-panel" data-option="auth-form">
                 <div class="auth-heading">
@@ -4534,7 +4638,7 @@
 {#if shareTarget?.snapshot}
   <div class="modal-backdrop" role="presentation">
     <div
-      class="import-dialog"
+      class="import-dialog share-sheet"
       use:modal={() => {
         shareTarget = null;
       }}
@@ -4547,13 +4651,8 @@
         target={shareTarget}
         snapshot={shareTarget.snapshot}
         paused={!!state?.share_manage_only}
-        canPublish={!!shareTarget.note &&
-          editor.note?.generation === shareTarget.note.generation &&
-          editor.note?.sync_state === 'synced' &&
-          editor.note.content === shareTarget.snapshot.source &&
-          editor.content === shareTarget.snapshot.source &&
-          !editor.unsaved &&
-          !editor.saving}
+        issue={shareIssue(shareTarget, editor, state?.sync)}
+        refreshNote={() => refreshState(true)}
         {language}
         timeZone={preferences.timeZone}
         {notes}

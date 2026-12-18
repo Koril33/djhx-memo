@@ -390,7 +390,7 @@
         )
           return;
         const pos = view.state.doc.line(line + 1).from;
-        claimSourceScroll(view);
+        claimSourceScroll(view, pos);
         view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
         view.focus();
       },

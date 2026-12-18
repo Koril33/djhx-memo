@@ -25,7 +25,7 @@
   .share-choices {
     display: flex;
     align-items: stretch;
-    gap: 0.25rem;
+    gap: 1.15rem;
     border-bottom: 1px solid var(--border);
   }
   button {
@@ -34,7 +34,7 @@
     justify-content: center;
     gap: 0.4rem;
     min-width: 0;
-    padding: 0.55rem 0.6rem;
+    padding: 0.65rem 0.1rem;
     font-weight: 550;
     color: var(--muted);
     border-radius: 0;

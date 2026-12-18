@@ -20,6 +20,7 @@
   import { previewQueue } from '../../desktop/src/lib/preview-queue';
   import { toggledTask } from '../../desktop/src/lib/preview-state';
   import type { Preferences } from '../../desktop/src/lib/preferences';
+  import OutlineList from '../../desktop/src/OutlineList.svelte';
   import { splitScroll } from '../../desktop/src/lib/split-scroll';
   import type { EditorFindApi } from '../../desktop/src/lib/types';
   import type { ImageInput } from './browser-images';
@@ -303,8 +304,16 @@
     let active: { target: HTMLElement; request: AbortController } | undefined;
     let requested: HTMLElement | undefined;
     const observed = new Set<HTMLElement>();
+    // A linked scroll can move an image out and back during layout. Keep only
+    // decoded occurrences for a short grace period, within the same budget.
+    const cooling = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+    function retain(target: HTMLElement) {
+      clearTimeout(cooling.get(target));
+      cooling.delete(target);
+    }
 
     function remove(target: HTMLElement): void {
+      retain(target);
       if (active?.target === target) {
         active.request.abort();
         active = undefined;
@@ -325,7 +334,15 @@
         priority && visible.has(priority) && !rendered.has(priority)
           ? priority
           : [...visible].find((item) => !rendered.has(item) && !failed.has(item));
-      if (!target || !admitPreview(rendered.keys(), remove, target === priority, previewFiles)) return;
+      if (!target) return;
+      while (!admitPreview(rendered.keys(), remove, false, previewFiles)) {
+        const idle = cooling.keys().next().value;
+        if (idle) remove(idle);
+        else {
+          if (target !== priority || !admitPreview(rendered.keys(), remove, true, previewFiles)) return;
+          break;
+        }
+      }
       const digest = target.dataset.attachmentUrl ?? '';
       if (!/^[a-f0-9]{64}$/.test(digest)) return;
       const request = new AbortController();
@@ -345,6 +362,10 @@
           rendered.set(target, url);
           image.onload = () => {
             if (signal.aborted || rendered.get(target) !== url) return;
+            if (target.hasAttribute('data-unknown-size') && image.naturalWidth && image.naturalHeight) {
+              target.style.setProperty('--image-width', Math.min(2048, image.naturalWidth) + 'px');
+              target.style.setProperty('--image-ratio', image.naturalWidth + '/' + image.naturalHeight);
+            }
             describePreview(image, target);
             previewFiles.set(target, blob);
             target.classList.add('attachment-ready');
@@ -391,10 +412,18 @@
           for (const event of events) {
             const target = event.target as HTMLElement;
             if (!observed.has(target)) continue;
-            if (event.isIntersecting) visible.add(target);
-            else {
+            if (event.isIntersecting) {
+              retain(target);
+              visible.add(target);
+            } else {
               visible.delete(target);
-              remove(target);
+              if (rendered.has(target) && active?.target !== target) {
+                retain(target);
+                cooling.set(target, setTimeout(() => {
+                  if (!visible.has(target)) remove(target);
+                  else retain(target);
+                }, 650));
+              } else remove(target);
             }
           }
           pump();
@@ -417,6 +446,7 @@
         event.target.closest<HTMLElement>('[data-attachment-url]');
       if (target && failed.delete(target)) target.classList.remove('attachment-failed');
       if (target && !rendered.has(target)) {
+        retain(target);
         visible.add(target);
         if (active?.target !== target) requested = target;
       }
@@ -432,6 +462,7 @@
       active = undefined;
       requested = undefined;
       for (const target of rendered.keys()) remove(target);
+      for (const target of cooling.keys()) retain(target);
       visible.clear();
       failed.clear();
     }
@@ -581,6 +612,7 @@
       use:splitScroll={{
         enabled: mode === 'split' && preferences.splitScrollSync && freshPreview,
         view,
+        documentKey: imageSession,
         version: String(titleVersion),
       }}
     >
@@ -634,16 +666,14 @@
     {#if preferences.outlineVisible}
       <aside class="outline" aria-busy={!freshPreview} aria-label={t('outlineTitle')}>
         <h3>{t('outlineTitle')}</h3>
-        {#each outline as heading (heading.offset)}
-          <button
-            type="button"
-            class="outline-heading" disabled={!freshPreview}
-            style:--outline-level={heading.level}
-            on:click={() => jumpTo(heading)}>{heading.label}</button
-          >
+        {#if outline.length}
+          {#key imageSession}
+            <OutlineList web headings={outline} {language} disabled={!freshPreview} jump={jumpTo}
+              view={mode === 'preview' ? undefined : view} preview={mode === 'preview' ? preview : undefined} />
+          {/key}
         {:else}
           <p class="quiet">{freshPreview ? t('outlineEmpty') : t('bootstrapPreparing')}</p>
-        {/each}
+        {/if}
       </aside>
     {/if}
   </div>

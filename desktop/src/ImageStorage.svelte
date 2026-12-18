@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { call } from './lib/bridge';
   import QuotaBar from './QuotaBar.svelte';
   import type { Translator } from './lib/i18n';
@@ -24,7 +25,12 @@
 </script>
 
 <section aria-label={t('imageCapacity')}>
-  <h3>{t('imageCapacity')}</h3>
+  <div class="account-section-heading">
+    <h3>{t('imageCapacity')}</h3>
+    <button class="text-button" on:click={() => revision++}
+      ><Icon name="refresh-cw" size={15} />{t('refreshUsage')}</button
+    >
+  </div>
   {#await result}<p aria-busy="true">…</p>
   {:then usage}
     {#if 'local_bytes' in usage}<p>
@@ -47,5 +53,12 @@
       />
     {/if}
   {:catch}<p>{t('spaceUnknown')}</p>{/await}
-  <button on:click={() => revision++}>{t('refresh')}</button>
 </section>
+
+<style>
+  .text-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+</style>

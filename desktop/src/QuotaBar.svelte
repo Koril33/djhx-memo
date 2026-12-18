@@ -25,7 +25,7 @@
 
 <style>
   .quota {
-    --bar: #697783;
+    --bar: var(--accent);
   }
   .quota.warning {
     --bar: #ad7617;
@@ -35,8 +35,21 @@
   }
   progress {
     width: 100%;
-    height: 0.55rem;
+    appearance: none;
+    border: none;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--border);
+    display: block;
+    margin-bottom: 1rem;
+    height: 0.38rem;
     accent-color: var(--bar);
+  }
+  progress::-webkit-progress-bar {
+    background: var(--border);
+  }
+  progress::-moz-progress-bar {
+    background: var(--bar);
   }
   progress::-webkit-progress-value {
     background: var(--bar);

@@ -186,7 +186,7 @@
   let importInput: HTMLInputElement;
   let searchInput: HTMLInputElement;
   let settings: { tab: Tab; noteId: string | null;
-    snapshot?: { key:number; source:string; title:string; unsaved:boolean; prepare: ReturnType<typeof webCopy>; }
+    snapshot?: { key:number; serial:number; source:string; title:string; unsaved:boolean; prepare: ReturnType<typeof webCopy>; }
   } | null = null;
   $: if (settings?.snapshot && (doc?.key !== settings.snapshot.key || doc?.id !== settings.noteId ||
     doc?.note?.deleted || needsRecovery || deletingIds.has(doc.id))) {
@@ -551,7 +551,7 @@
     );
   }
 
-  async function refreshStatus(manual = false): Promise<void> {
+  async function refreshStatus(manual = false, forShare = false): Promise<void> {
     const active = profile;
     if (!active || statusBusy) return;
     statusBusy = true;
@@ -611,6 +611,7 @@
         }
       }
     } catch (error) {
+      if (forShare) throw error;
       if (profile === active && (manual || error instanceof ApiError))
         actionError = handleError(error);
     } finally {
@@ -917,6 +918,16 @@
                   'The server did not accept the save. Retry or save a new note.',
                 );
           return false;
+        }
+        // Follow only this editor's own successful save of the exact snapshot.
+        // A pull, conflict redirect or unrelated edit requires a new decision.
+        const snapshot = settings?.snapshot;
+        if (!conflict && snapshot?.unsaved && settings?.noteId === id &&
+          snapshot.key === target.key && snapshot.serial === editSerial &&
+          snapshot.source === frozen.content && target.content === frozen.content) {
+          shareAnchor = {id, rev};
+          snapshot.unsaved = false;
+          settings = settings;
         }
         target.id = id;
         target.rev = rev;
@@ -1552,7 +1563,7 @@
     // authorize publishing a revision that wasn't on screen at open time.
     shareAnchor = rev !== '0' ? {id,rev} : null;
     settings = {tab, noteId:id, snapshot:{
-      source:content, title:currentTitle, key, unsaved: !!(isDirty || saving || rev === '0'),
+      source:content, title:currentTitle, key, serial:editSerial, unsaved: !!(isDirty || saving || rev === '0'),
       prepare:webCopy(content,rev === '0' ? undefined : id,fetchImage,current),
     }};
   }
@@ -2307,8 +2318,12 @@
         noteId={settings.noteId}
         noteTitle={settings.snapshot?.title ?? currentTitle}
         snapshot={settings.snapshot}
-        confirmed={!!shareAnchor && !isDirty && !saving && doc?.rev === shareAnchor.rev &&
-          doc.content === settings.snapshot?.source}
+        confirmed={!!shareAnchor && !isDirty && !saving && !composing && doc?.rev === shareAnchor.rev &&
+          doc.content === settings.snapshot?.source && editSerial === settings.snapshot?.serial}
+        waiting={isDirty || saving || composing}
+        failed={!!saveError || !!doc?.rejected}
+        refreshing={statusBusy}
+        onRefresh={() => refreshStatus(true, true)}
         noteTitles={labels}
         {allowShare}
         {manageShare}

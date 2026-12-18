@@ -3,6 +3,8 @@ export interface ImageNode {
   end: number;
   alt: string;
   url: string | null;
+  /** Desktop-only presentation identity. It cannot authorize a protocol read. */
+  slot?: string;
   width: number | null;
   height: number | null;
 }
@@ -172,6 +174,16 @@ export function admitPreview(
 
 /** Only grant-backed placeholders may generate resource requests. */
 export function attachmentViewport(article: HTMLElement, markup: string) {
+  let active: ReadonlyMap<string, string> | undefined;
+  function bind(grants: ReadonlyMap<string, string> | undefined) {
+    active = grants;
+    for (const target of article.querySelectorAll<HTMLElement>('[data-attachment-slot]')) {
+      const url = grants?.get(target.dataset.attachmentSlot!);
+      if (url && localImageResource.test(url)) target.dataset.attachmentUrl = url;
+      else target.removeAttribute('data-attachment-url');
+      target.inert = !target.hasAttribute('data-attachment-url');
+    }
+  }
   let observer: IntersectionObserver | null = null;
   let alive = true;
   const visible = new Set<HTMLElement>();
@@ -239,6 +251,7 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
   };
   article.addEventListener('click', retry);
 
+  const observedSelector = '[data-attachment-url],[data-attachment-slot]';
   function reset() {
     const rev = ++revision;
     observer?.disconnect();
@@ -263,7 +276,7 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
         }
         next();
       });
-      for (const target of article.querySelectorAll('[data-attachment-url]')) {
+      for (const target of article.querySelectorAll(observedSelector)) {
         observed.add(target);
         observer.observe(target);
       }
@@ -271,25 +284,31 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
   }
   reset();
   return {
+    bind,
     withdraw() {
+      active = undefined;
       // Do not start another read while a long preview is in flight.
-      for (const element of article.querySelectorAll('[data-attachment-url]')) {
+      for (const element of article.querySelectorAll<HTMLElement>(observedSelector)) {
+        element.inert = true;
         element.removeAttribute('data-attachment-url');
         element.classList.remove('attachment-failed');
       }
       reset();
     },
-    renewGrants() {
-      // A verified marker-only save retains the displayed pixels and geometry,
-      // but all new image requests must use grants for the new saved revision.
+    renewGrants(grants?: ReadonlyMap<string, string>) {
+      if (active === grants) return;
+      bind(grants);
+      // Never restart a suspended read using the preceding generation.
       if (loading?.parentElement) remove(loading.parentElement);
       for (const target of failed) target.classList.remove('attachment-failed');
       failed.clear();
       next();
     },
-    update(nextMarkup: string, replaced = false) {
+    update(nextMarkup: string, replaced = false, grants?: ReadonlyMap<string, string>) {
       if (!replaced && markup === nextMarkup) return;
       markup = nextMarkup;
+      if (active !== grants && loading?.parentElement) remove(loading.parentElement);
+      bind(grants);
       if (replaced || !observer) return reset();
       for (const element of observed) {
         const target = element as HTMLElement;
@@ -300,7 +319,7 @@ export function attachmentViewport(article: HTMLElement, markup: string) {
         failed.delete(target);
         remove(target);
       }
-      for (const target of article.querySelectorAll('[data-attachment-url]')) {
+      for (const target of article.querySelectorAll(observedSelector)) {
         if (observed.has(target)) continue;
         observed.add(target);
         observer.observe(target);

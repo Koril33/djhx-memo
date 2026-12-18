@@ -39,6 +39,7 @@ export const messages = {
     'zh-CN': '状态未确认，请刷新后重试。',
     en: 'State unconfirmed. Refresh and retry.',
   },
+  refreshUsage: { 'zh-CN': '刷新用量', en: 'Refresh usage' },
   imageCapacity: { 'zh-CN': '图片空间', en: 'Image storage' },
   cloudImages: { 'zh-CN': '云端图片', en: 'Cloud images' },
   pendingImages: { 'zh-CN': '此设备待上传', en: 'Upload queue on this device' },
@@ -99,6 +100,29 @@ export const messages = {
     'zh-CN': '这条笔记当前无法分享。',
     en: 'This note is unavailable for sharing.',
   },
+  shareSaving: { 'zh-CN': '正在保存当前内容…', en: 'Saving your changes…' },
+  shareAwaiting: {
+    'zh-CN': '正在等待云端同步，完成后即可分享。',
+    en: 'Waiting for sync. Sharing will be available when it finishes.',
+  },
+  shareReview: {
+    'zh-CN': '笔记版本已变化，请返回查看后再分享。',
+    en: 'The note has changed. Review it before sharing.',
+  },
+  shareSaveFailed: {
+    'zh-CN': '保存未成功，请返回编辑器重试。',
+    en: 'Save failed. Return to the editor and retry.',
+  },
+  shareSyncFailed: {
+    'zh-CN': '同步未完成，请检查同步状态后重试。',
+    en: 'Sync could not finish. Check sync status and retry.',
+  },
+  shareActive: { 'zh-CN': '正在分享', en: 'Sharing active' },
+  shareVisibility: {
+    'zh-CN': '持链接者可以查看当前笔记和之后同步的修改。',
+    en: 'Anyone with this link can see the note and future synced edits.',
+  },
+  shareImageHelp: { 'zh-CN': '图片不可见？', en: 'Images not visible?' },
   sharePending: {
     'zh-CN': '笔记尚未同步到云端，请同步后重试。',
     en: 'The note is still syncing. Try again after it has synced.',

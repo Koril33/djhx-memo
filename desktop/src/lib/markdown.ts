@@ -183,7 +183,7 @@ export function renderBlocks(
         }
         const alt = escapeHtml(node.alt);
         const unavailable = escapeHtml(t('attachmentUnavailable'));
-        if (!node.url) {
+        if (!node.url && !node.slot) {
           const retry =
             localStatus === 'ready'
               ? `<button class="attachment-retry" type="button" data-attachment-retry>${t('previewRetry')}</button>`
@@ -192,7 +192,11 @@ export function renderBlocks(
         }
         const width = Math.max(1, Math.min(2048, Math.floor(node.width ?? 1)));
         const height = Math.max(1, Math.min(2048, Math.floor(node.height ?? 1)));
-        return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" data-attachment-view="${escapeHtml(t('viewImage'))}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
+        const intrinsic = node.width && node.height ? '' : ' data-unknown-size';
+        const binding = node.slot
+          ? `data-attachment-slot="${escapeHtml(node.slot)}"`
+          : `data-attachment-url="${escapeHtml(node.url!)}"`;
+        return `<span class="attachment-image"${intrinsic} ${binding} data-attachment-alt="${alt}" data-attachment-view="${escapeHtml(t('viewImage'))}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
       },
       link({ href, tokens }: Tokens.Link) {
         const url = safeUrl(href);

@@ -2,16 +2,18 @@ import { blockHtml, type PreviewBlock } from './markdown';
 
 // Only generated, sanitized Markdown enters this DOM. No preview DOM is
 // converted back into HTML or treated as evidence of a new image grant.
+const occurrence = '[data-attachment-slot],[data-attachment-url]';
+const identity = (element: Element) =>
+  element.getAttribute('data-attachment-slot') ?? element.getAttribute('data-attachment-url');
+
 function sameBlock(a: Node, b: Node) {
   if (a.nodeName !== b.nodeName || a.textContent !== b.textContent) return false;
   if (!(a instanceof Element) || !(b instanceof Element)) return true;
-  const left = a.querySelectorAll<HTMLElement>('[data-attachment-url]');
-  const right = b.querySelectorAll<HTMLElement>('[data-attachment-url]');
+  const left = a.querySelectorAll<HTMLElement>(occurrence);
+  const right = b.querySelectorAll<HTMLElement>(occurrence);
   return (
     left.length === right.length &&
-    Array.from(left).every(
-      (image, i) => image.dataset.attachmentUrl === right[i].dataset.attachmentUrl,
-    )
+    Array.from(left).every((image, i) => identity(image) === identity(right[i]))
   );
 }
 
@@ -29,13 +31,9 @@ function patch(previous: Node, next: Node) {
     ) {
       // A decoded thumbnail and its loading/error state belong to this
       // exact occurrence. The viewport owns those children.
-      if (
-        previous.hasAttribute('data-attachment-url') ||
-        next.hasAttribute('data-attachment-url')
-      ) {
+      if (previous.matches(occurrence) || next.matches(occurrence)) {
         if (
-          previous.getAttribute('data-attachment-url') ===
-            next.getAttribute('data-attachment-url') &&
+          identity(previous) === identity(next) &&
           previous.getAttribute('data-attachment-alt') ===
             next.getAttribute('data-attachment-alt') &&
           previous.getAttribute('data-attachment-view') ===

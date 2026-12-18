@@ -80,8 +80,10 @@ function previewMap(preview: HTMLElement, article: HTMLElement, length: number) 
 const jump = 'djhx:source-jump';
 
 /** Outline and search commands can originate outside either scroll pane. */
-export function claimSourceScroll(view: EditorView) {
-  view.scrollDOM.dispatchEvent(new Event(jump));
+export function claimSourceScroll(view: EditorView, target?: number) {
+  view.scrollDOM.dispatchEvent(
+    target === undefined ? new Event(jump) : new CustomEvent(jump, { detail: target }),
+  );
 }
 
 interface Options {
@@ -95,6 +97,9 @@ interface Options {
 export function splitScroll(node: HTMLElement, initial: Options) {
   let options = initial;
   let activeLeader: 'source' | 'preview' = 'source';
+  // The source can gain a wrapped line without scrolling. Re-interpolating
+  // its unchanged top then loses an end anchor in a much taller preview.
+  let inputTop: number | undefined;
   let cleanup = () => {};
   const attach = () => {
     cleanup();
@@ -107,6 +112,7 @@ export function splitScroll(node: HTMLElement, initial: Options) {
     let map: ReturnType<typeof previewMap> | undefined;
     let frame = 0;
     let live = true;
+    let jumpOffset: number | undefined;
     const expected = new Map<HTMLElement, number>();
     const maximum = (pane: HTMLElement) => Math.max(0, pane.scrollHeight - pane.clientHeight);
     const sourceTop = () => {
@@ -141,7 +147,20 @@ export function splitScroll(node: HTMLElement, initial: Options) {
       }
       const target = leader === source ? preview : source;
       let top: number;
-      if (leader.scrollTop <= 0) top = 0;
+      // If the source fits, its top is always zero and cannot describe the
+      // reader's position in a tall image preview. Only explicit navigation
+      // may move the preview in that case.
+      const destination = jumpOffset;
+      jumpOffset = undefined;
+      if (leader === source && inputTop !== undefined) {
+        if (Math.abs(source.scrollTop - inputTop) < 1) return;
+        inputTop = undefined;
+      }
+      if (leader === source && maximum(source) <= 1) {
+        if (destination === undefined) return;
+        top = map(destination, false);
+        if (!Number.isFinite(top)) return;
+      } else if (leader.scrollTop <= 0) top = 0;
       else if (leader.scrollTop >= maximum(leader) - 1) top = maximum(target);
       else {
         const position = leader === source ? map(sourceTop(), false) : map(preview.scrollTop, true);
@@ -164,6 +183,8 @@ export function splitScroll(node: HTMLElement, initial: Options) {
       leader = event.currentTarget as HTMLElement;
       activeLeader = leader === source ? 'source' : 'preview';
       expected.delete(leader);
+      inputTop = leader === source && event.type === 'beforeinput' ? source.scrollTop : undefined;
+      jumpOffset = event.type === jump ? (event as CustomEvent<number>).detail : undefined;
       if (event.type === jump && options.enabled) schedule();
     };
     const scroll = (event: Event) => {
@@ -238,8 +259,10 @@ export function splitScroll(node: HTMLElement, initial: Options) {
         return;
       // The same EditorView can be reused by a different note. Its restored
       // source anchor always wins over ownership from the previous document.
-      if (options.view !== next.view || options.documentKey !== next.documentKey)
+      if (options.view !== next.view || options.documentKey !== next.documentKey) {
         activeLeader = 'source';
+        inputTop = undefined;
+      }
       options = next;
       attach();
     },
