@@ -96,10 +96,13 @@ test('exports a snapshot in five formats without publishing or fetching external
   const image = original.match(/!\[[^\]]*\]\(djhx:attachment\/sha256\/[^)]+\)/)?.[0];
   if (!image) throw Error('Expected a local image reference');
   const example = '<!-- ' + image + ' -->';
-  await editor.press('Control+Home');
-  await editor.press('Home');
-  await page.keyboard.insertText(example + '\n\n');
+  // On mobile WebKit, Home may land inside a wrapped image URL. Verify the
+  // complete fixture independently of the platform's navigation shortcuts.
+  const expected = example + '\n\n' + original;
+  const savedExample = nextSave(page, expected);
+  await editor.fill(expected);
   await editor.press('Control+s');
+  expect((await savedExample).ok()).toBeTruthy();
   await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存/);
   await page.getByTestId('share-note').click();
   await page.getByTestId('copy-tab').click();
