@@ -88,4 +88,12 @@ class EditorToolsTest {
         assertEquals("invalid", labels.label("file:///invalid"))
         assertEquals("external", labels.label("https://example.invalid"))
     }
+
+    @Test fun visibleSmallPicturesCannotStarveBehindFourResidentItems() {
+        val budget = 4 * previewUnits(640 * 640 * 4)
+        assertTrue(10 * previewUnits(180 * 120 * 4) <= budget)
+        assertEquals(256, budget)
+        assertEquals(1, previewUnits(0))
+        assertEquals(budget, previewUnits(Int.MAX_VALUE))
+    }
 }

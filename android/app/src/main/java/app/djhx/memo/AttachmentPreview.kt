@@ -38,7 +38,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import uniffi.djhx_memo_core.LocalPreviewNode
 import uniffi.djhx_memo_core.LocalPreviewObject
 import org.commonmark.node.Image as MarkdownImage
@@ -58,10 +57,19 @@ internal fun imageOccurrence(node: MarkdownImage, source: String): Pair<Int, Int
     return start to end
 }
 
+private const val PREVIEW_UNITS = 256
+private const val BYTES_PER_UNIT = 25_600
+
+internal fun previewUnits(bytes: Int): Int =
+    ((bytes.coerceAtLeast(1) - 1) / BYTES_PER_UNIT + 1).coerceAtMost(PREVIEW_UNITS)
+
 internal class AttachmentViewport(private val scroll: ScrollState) {
     var visibleBounds by mutableStateOf(Rect.Zero)
     val scrollY: Float get() = scroll.value.toFloat()
-    val decodedSlots = Semaphore(4)
+
+    // Capacity covers four 640x640 ARGB thumbnails. Share that budget by actual allocation:
+    // many small pictures can all be visible, so a four-item gate would never let the fifth load.
+    val decodedSlots = Semaphore(PREVIEW_UNITS)
     val decodeLock = Mutex()
 }
 
@@ -192,18 +200,29 @@ private fun PreviewImage(
     val grant = node.`object`
     LaunchedEffect(node, visible) {
         if (visible && grant != null) {
-            viewport.decodedSlots.withPermit {
-                try {
-                    bitmap = viewport.decodeLock.withLock { decode(grant) }
-                    failed = bitmap == null
-                    if (bitmap != null) awaitCancellation()
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    failed = true
-                } finally {
-                    bitmap = null
+            var reserved = 0
+            try {
+                // Reserve under the same lock as decoding. Two waiting readers must never each
+                // hold a partial reservation. Leaving the viewport releases even a partial claim.
+                bitmap = viewport.decodeLock.withLock {
+                    val decoded = decode(grant)
+                    if (decoded != null) {
+                        repeat(previewUnits(decoded.allocationByteCount)) {
+                            viewport.decodedSlots.acquire()
+                            reserved++
+                        }
+                    }
+                    decoded
                 }
+                failed = bitmap == null
+                if (bitmap != null) awaitCancellation()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                bitmap = null
+                repeat(reserved) { viewport.decodedSlots.release() }
             }
         }
     }

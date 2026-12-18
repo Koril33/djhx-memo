@@ -57,6 +57,7 @@
   import { renderMarkdown } from './lib/markdown';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
   import { locateHeadings, type Heading } from './lib/headings';
+  import { characterCount } from './lib/character-count';
   import type { CodeHighlights } from './lib/code-highlights';
   import { isLargeNote } from './lib/note-size';
   import {
@@ -888,7 +889,12 @@
         }
       : null,
   );
-  $: outline = locateHeadings(previewSnapshot.source);
+  // A save receipt can invalidate the editor without changing its text. Keep
+  // the expensive derivations downstream of primitive, stable inputs.
+  $: countedText = editor.content;
+  $: characters = characterCount(countedText);
+  $: outlineSource = preferences.outlineVisible ? previewSnapshot.source : '';
+  $: outline = outlineSource ? locateHeadings(outlineSource) : [];
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
   let taskLayout: {
@@ -3685,7 +3691,7 @@
         </div>
       </details>
       <span class="character-count"
-        >{t('characters', { count: [...editor.content].length.toLocaleString(language) })}</span
+        >{t('characters', { count: characters.toLocaleString(language) })}</span
       >
     </footer>
   </section>

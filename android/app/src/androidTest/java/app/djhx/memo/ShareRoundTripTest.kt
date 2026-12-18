@@ -101,6 +101,10 @@ class ShareRoundTripTest {
             bitmap.recycle()
         }
         val pdf = generate(NoteCopyKind.PDF).single()
+        if (InstrumentationRegistry.getArguments().getString("retainSyntheticPdf") == "1") {
+            // The host extracts this isolated synthetic fixture for independent text and page checks.
+            pdf.copyTo(File(context.cacheDir, "reading-copy-fixture.pdf"), overwrite = true)
+        }
         PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
             assertTrue(renderer.pageCount > 1)
             for (index in 0 until renderer.pageCount) renderer.openPage(index).use { assertEquals(595, it.width) }
