@@ -539,12 +539,24 @@
     <string name="note_copy_auto">Auto</string>
     <string name="note_copy_light">Light</string>
     <string name="note_copy_dark">Dark</string>
-    <string name="note_copy_date">Date</string>
-    <string name="note_copy_brand">Brand</string>
+    <string name="note_copy_date">Show date</string>
+    <string name="note_copy_brand">Show brand</string>
     <string name="note_copy_error">Cannot prepare the copy. Check images or space, or choose text.</string>
     <string name="note_copy_many">%1$d images · Save as ZIP or share together</string>
-    <string name="note_copy_save">Save</string>
+    <string name="note_copy_save">Save to files</string>
     <string name="note_copy_send">Send</string>
     <string name="note_copy_paused">Sharing is paused. You can still stop existing links.</string>
     <string name="note_copy_day">1 day</string>
+    <string name="copy_format">Format</string>
+    <string name="copy_appearance">Image appearance</string>
+    <string name="copy_txt_hint">Readable text without images.</string>
+    <string name="copy_md_hint">Original Markdown text.</string>
+    <string name="copy_pdf_hint">A paginated document for reading and printing.</string>
+    <string name="copy_png_hint">Long notes split into images. Save them in a ZIP or send them together.</string>
+    <string name="expand_section">Expand %1$s</string>
+    <string name="collapse_section">Collapse %1$s</string>
+    <string name="share_active">Sharing</string>
+    <string name="share_image_details">About shared images</string>
+    <string name="share_follow">Anyone with this link can read the note and future synced changes.</string>
+    <string name="copy_changed">This note changed. Close and reopen to check the new version.</string>
 </resources>

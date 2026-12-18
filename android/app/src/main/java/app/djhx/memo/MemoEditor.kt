@@ -57,6 +57,11 @@ internal class MemoEditor(
             field = value
             inserted = null
         }
+
+    // UI snapshots may follow only the explicit success of their own pending edit.
+    // A later refresh with identical text cannot manufacture a local commit receipt.
+    var committed by mutableStateOf<LocalEditReceipt?>(null)
+        private set
     private var compositionActive = false
 
     private var editorProfileId = "local"
@@ -173,6 +178,9 @@ internal class MemoEditor(
                 if (selected?.optString("purge_state") == "purged") throw CoreFailure("NOTE_PURGED", "")
                 selected = result
                 if (revision == committingRevision && result.optString("content") == text) {
+                    committed = LocalEditReceipt(
+                        document, committingRevision, result.optString("id"), result.optString("generation")
+                    )
                     pending = false
                     localStatus = UiText(R.string.save_success)
                 } else {

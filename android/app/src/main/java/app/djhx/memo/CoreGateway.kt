@@ -3,6 +3,7 @@ package app.djhx.memo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -139,12 +140,27 @@ class CoreGateway(context: Context) : CoreBridge {
         }
     }
 
-    internal suspend fun decodeImage(grant: LocalPreviewObject): Bitmap? = withContext(Dispatchers.IO) {
+    internal suspend fun decodeImage(
+        grant: LocalPreviewObject,
+        columnWidth: Int = 640,
+        maxBytes: Int = 640 * 640 * 4
+    ): Bitmap? = withContext(Dispatchers.IO) {
         val image = core.readLocalPreviewObject(grant)
-        var sample = 1
-        while (maxOf(image.width, image.height) / sample.toUInt() > 640u) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size, options)
+        val size = previewSize(image.width.toInt(), image.height.toInt(), columnWidth, maxBytes)
+        // Decode directly to the actual display width. A power-of-two sample based on the
+        // longest edge lost most of the text detail in portrait screenshots.
+        val source = ImageDecoder.createSource(java.nio.ByteBuffer.wrap(image.bytes))
+        val decoded = ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+            decoder.setTargetSize(size.width, size.height)
+        }
+        if (decoded.allocationByteCount <= maxBytes) {
+            decoded
+        } else {
+            decoded.recycle()
+            null
+        }
     }
 
     /** One full-resolution bitmap for the actively viewed, bounded Core object only. */

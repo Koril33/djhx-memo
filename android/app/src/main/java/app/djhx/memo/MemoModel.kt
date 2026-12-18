@@ -41,6 +41,8 @@ class MemoModel(application: Application, internal val gateway: CoreBridge) : An
     )
     val selected: JSONObject? get() = editor.selected
     internal val document: Long get() = editor.document
+    internal val editorRevision: Long get() = editor.revision
+    internal val committedEdit: LocalEditReceipt? get() = editor.committed
     val editorOpen: Boolean get() = editor.editorOpen
     val content: String get() = editor.content
     val pending: Boolean get() = editor.pending
@@ -713,7 +715,7 @@ internal suspend fun MemoModel.highlightCode(source: String): CodeHighlights {
     return withContext(Dispatchers.Default) { CodeHighlights(result) }
 }
 
-internal suspend fun MemoModel.shareNoteTarget(binding: ShareBinding): ShareTarget? {
+internal fun MemoModel.shareNoteTarget(binding: ShareBinding): ShareTarget? {
     val id = selected?.optString("id") ?: return null
     if (composingText || binding != shareBinding()) return null
     val note = selected?.takeIf { it.optString("id") == id && !it.optBoolean("deleted") } ?: return null

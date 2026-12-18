@@ -28,6 +28,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +76,7 @@ internal fun MarkdownPreview(
     modifier: Modifier = Modifier,
     images: PreviewPages? = null,
     imageGateway: CoreGateway? = null,
+    outline: PreviewOutline? = null,
     onTask: (Int) -> Unit,
     onLink: (String) -> Unit
 ) {
@@ -103,10 +105,14 @@ internal fun MarkdownPreview(
     }
     CompositionLocalProvider(
         LocalMarkdownStyle provides style,
+        LocalPreviewOutline provides outline,
         LocalAttachmentRendering provides attachments,
         LocalImageStatus provides placeholders
     ) {
-        Box(modifier.attachmentViewport(viewport).verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
+        Box(
+            modifier.attachmentViewport(viewport).onGloballyPositioned { outline?.pane = it }.verticalScroll(scroll),
+            contentAlignment = Alignment.TopCenter
+        ) {
             Column(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)
             ) {
@@ -173,7 +179,18 @@ private fun MarkdownBlock(
 ) {
     val kind = blockKind(block)
     val spaceBefore = if (context.previous == null) 0.dp else gapBetween(context.previous!!, kind)
-    Column(Modifier.fillMaxWidth().padding(top = spaceBefore)) {
+    val outline = LocalPreviewOutline.current
+    val line = if (block is Heading && block.parent is org.commonmark.node.Document) {
+        block.sourceSpans.firstOrNull()?.lineIndex
+    } else {
+        null
+    }
+    val anchor = if (outline != null && line != null) {
+        Modifier.onGloballyPositioned { outline.headings[line] = it }
+    } else {
+        Modifier
+    }
+    Column(Modifier.fillMaxWidth().padding(top = spaceBefore).then(anchor)) {
         when (block) {
             is Heading -> MarkdownText(block, onLink, heading = block.level)
             is Paragraph -> {

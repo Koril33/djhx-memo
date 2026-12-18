@@ -44,7 +44,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -151,6 +150,8 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     var purgeTarget by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var purgeBatchTarget by remember { mutableStateOf<List<org.json.JSONObject>?>(null) }
     var outlineSheet by rememberSaveable { mutableStateOf(false) }
+    var outlineLine by rememberSaveable { mutableStateOf(0) }
+    val previewOutline = remember(model.document) { PreviewOutline() }
     val snackbar = remember { SnackbarHostState() }
     val accessibility = androidx.compose.ui.platform.LocalAccessibilityManager.current
     val undoGroup = model.trashUndo
@@ -197,21 +198,11 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val shareBinding = model.shareBinding()
-    var shareTarget by remember(shareBinding) { mutableStateOf<ShareTarget?>(null) }
     var showingCopy by remember(model.document) { mutableStateOf(false) }
     if (showingCopy && model.editorOpen && model.selected?.optBoolean("deleted") != true) {
-        val linkAction: (() -> Unit)? = if (shareBinding != null && model.selected != null && deviceHasInternetRoute) {
-            {
-                showingCopy = false
-                scope.launch { shareTarget = model.shareNoteTarget(shareBinding) }
-                Unit
-            }
-        } else {
-            null
-        }
-        CopyChooser(model, linkAction) { showingCopy = false }
+        val available = shareBinding?.takeIf { model.selected != null && deviceHasInternetRoute }
+        CopyChooser(model, available) { showingCopy = false }
     }
-    shareTarget?.let { target -> ShareDialog(model, target) { shareTarget = null } }
     val context = LocalContext.current
     val menuConfiguration = LocalConfiguration.current
     val currentContext = rememberUpdatedState(context)
@@ -509,6 +500,11 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                             !model.busy
                                         ) {
                                             more = false
+                                            outlineLine = if (preview) {
+                                                previewOutline.currentLine()
+                                            } else {
+                                                imageSelectionSource.editor.outlineLine()
+                                            }
                                             outlineSheet = true
                                         }
                                     }
@@ -704,6 +700,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                 modifier = Modifier.fillMaxSize(),
                                 images = images,
                                 imageGateway = native,
+                                outline = previewOutline,
                                 onTask = model::toggleTask,
                                 onLink = onLink
                             )
@@ -896,6 +893,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     if (outlineSheet) {
         OutlineSheet(
             model.headings,
+            outlineLine,
             onHeadingClick = { heading ->
                 outlineSheet = false
                 if (preview) preview = false
@@ -1553,50 +1551,4 @@ internal fun cloudLabel(sync: JSONObject?): String = when (sync?.optString("stat
     "recovery_required" -> stringResource(R.string.cloud_recovery)
     "error" -> stringResource(R.string.cloud_error)
     else -> stringResource(R.string.cloud_opening)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun OutlineSheet(
-    headings: List<OutlineHeading>,
-    onHeadingClick: (OutlineHeading) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                stringResource(R.string.outline_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f)
-            )
-            MemoIconButton(R.drawable.ic_ui_x, stringResource(R.string.close), onClick = onDismiss)
-        }
-        if (headings.isEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.outline_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.7f).padding(bottom = 24.dp)) {
-                items(headings, key = { it.line }) { heading ->
-                    TextButton(
-                        onClick = { onHeadingClick(heading) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            heading.label,
-                            Modifier.padding(start = ((heading.level - 1) * 16).dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Start,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
 }

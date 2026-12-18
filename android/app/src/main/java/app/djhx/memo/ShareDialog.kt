@@ -21,9 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,16 +104,11 @@ internal class ShareGateway(private val gateway: CoreBridge) {
 
 @Composable
 @Suppress("CyclomaticComplexMethod", "LongMethod")
-internal fun ShareDialog(model: MemoModel, target: ShareTarget, onClose: () -> Unit) {
-    LocalizedDialog(onDismissRequest = onClose) { SharePanel(model, target, onClose) }
-}
-
-@Composable
-@Suppress("CyclomaticComplexMethod", "LongMethod")
 internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var rows by remember(target) { mutableStateOf(emptyList<JSONObject>()) }
+    var issuedHere by remember(target) { mutableStateOf<String?>(null) }
     var loading by remember(target) { mutableStateOf(true) }
     var error by remember(target) { mutableStateOf<Int?>(null) }
     var duration by remember(target) { mutableStateOf(604800) }
@@ -139,7 +133,12 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                 if (target.binding != model.shareBinding()) return
                 if (row != null && operation != null) model.shareGateway.write(target, row, operation, duration)
                 val updated = model.shareGateway.read(target)
-                if (target.binding == model.shareBinding()) rows = updated
+                if (target.binding == model.shareBinding()) {
+                    rows = updated
+                    if (operation == "create" || operation == "rotate") {
+                        issuedHere = updated.singleOrNull()?.optJSONObject("share")?.optString("url")
+                    }
+                }
             }
         } catch (failure: CoreFailure) {
             rows = emptyList()
@@ -155,11 +154,10 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
     LaunchedEffect(target) { refresh() }
     Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                stringResource(if (target.noteId == null) R.string.share_manage else R.string.share_note),
-                style = MaterialTheme.typography.titleLarge
-            )
-            target.title?.let {
+            if (target.noteId == null) {
+                Text(stringResource(R.string.share_manage), style = MaterialTheme.typography.titleLarge)
+            }
+            target.title?.takeIf { target.noteId == null }?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.titleMedium,
@@ -191,7 +189,19 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                     val mode = shareMode(shared != null, paused, current, confirmation.takeIf { confirmId == id })
                     if (shared != null) {
                         val expires = formattedTime(shared.getString("expires_at")) + " · " + LocalDisplayZone.current.id
-                        Text(stringResource(R.string.share_until, expires))
+                        if (mode == ShareMode.ACTIVE) {
+                            Text(
+                                stringResource(R.string.share_active),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.share_until, expires),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.size(8.dp))
                     }
                     if (mode == ShareMode.ACTIVE && shared != null) {
                         val url = shared.getString("url")
@@ -202,8 +212,14 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                             maxLines = 1,
                             softWrap = false
                         )
-                        Text(stringResource(R.string.share_images_hint), style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = {
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            stringResource(R.string.share_follow),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Button(modifier = Modifier.fillMaxWidth(), onClick = {
                             val copied = try {
                                 copyShare(context, url)
                                 true
@@ -217,8 +233,21 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                             Text(stringResource(R.string.share_copy))
                         }
                         copyFeedback?.takeIf { it.first == id }?.let { Text(stringResource(it.second)) }
+                        if (target.noteId != null && model.content.contains("djhx:attachment/sha256/") && issuedHere != url) {
+                            var details by remember(url) { mutableStateOf(false) }
+                            TextButton(onClick = { details = !details }) {
+                                Text(stringResource(R.string.share_image_details))
+                            }
+                            if (details) {
+                                Text(
+                                    stringResource(R.string.share_images_hint),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        HorizontalDivider()
                         if (current) {
-                            OutlinedButton(onClick = {
+                            TextButton(onClick = {
                                 duration = 604800
                                 confirmId = id
                                 confirmation = "rotate"
@@ -243,29 +272,22 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                         Text(stringResource(R.string.share_confirm))
                         if (mode == ShareMode.ROTATE) Text(stringResource(R.string.share_reset_confirm))
                         Text(stringResource(R.string.share_expires))
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(1, 7, 30).forEach { days ->
-                                val seconds = days * 86400
-                                FilterChip(
-                                    selected = duration == seconds,
-                                    onClick = { duration = seconds },
-                                    label = {
-                                        Text(
-                                            if (days == 1) {
-                                                stringResource(R.string.note_copy_day)
-                                            } else {
-                                                stringResource(R.string.share_days, days)
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-                        }
+                        val days = listOf(1, 7, 30)
+                        ShareSegments(
+                            days.map {
+                                if (it == 1) {
+                                    stringResource(
+                                        R.string.note_copy_day
+                                    )
+                                } else {
+                                    stringResource(R.string.share_days, it)
+                                }
+                            },
+                            days.indexOf(duration / 86400)
+                        ) { duration = days[it] * 86400 }
+                        Spacer(Modifier.size(12.dp))
                         val rotate = mode == ShareMode.ROTATE
-                        Button(onClick = {
+                        Button(modifier = Modifier.fillMaxWidth(), onClick = {
                             if (!loading) scope.launch { refresh(row, if (rotate) "rotate" else "create") }
                         }) {
                             Text(stringResource(if (rotate) R.string.share_rotate else R.string.share_create))
@@ -278,12 +300,16 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                     TextButton(enabled = !loading, onClick = { scope.launch { refresh() } }) {
                         Text(stringResource(R.string.share_retry))
                     }
+                } else if (target.noteId != null && confirmation == null && !loading) {
+                    TextButton(onClick = { scope.launch { refresh() } }) {
+                        Text(stringResource(R.string.share_refresh))
+                    }
                 }
                 if (confirmation != null) {
                     TextButton(
                         onClick = { confirmation = null }
                     ) { Text(stringResource(R.string.cancel)) }
-                } else {
+                } else if (target.noteId == null) {
                     TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                 }
             }

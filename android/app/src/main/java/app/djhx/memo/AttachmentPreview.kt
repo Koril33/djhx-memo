@@ -35,6 +35,9 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.unit.em
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -63,6 +66,30 @@ private const val BYTES_PER_UNIT = 25_600
 internal fun previewUnits(bytes: Int): Int =
     ((bytes.coerceAtLeast(1) - 1) / BYTES_PER_UNIT + 1).coerceAtMost(PREVIEW_UNITS)
 
+internal data class PreviewSize(val width: Int, val height: Int)
+
+/** Physical pixel target, bounded by the source and the remaining ARGB budget. */
+internal fun previewSize(width: Int, height: Int, column: Int, maxBytes: Int): PreviewSize {
+    require(width > 0 && height > 0 && column > 0 && maxBytes >= 4)
+    val scale = minOf(
+        1.0,
+        column.toDouble() / width,
+        kotlin.math.sqrt(maxBytes.toDouble() / 4 / width / height)
+    )
+    val w = maxOf(1, (width * scale).toInt()).coerceAtMost(maxBytes / 4)
+    val h = maxOf(1, (height * scale).toInt()).coerceAtMost(maxBytes / 4 / w)
+    return PreviewSize(w, h)
+}
+
+internal fun previewBudget(units: Int): Int =
+    (units - units / 5).coerceAtLeast(1) * BYTES_PER_UNIT
+
+internal fun canSharpenPreview(width: Int, height: Int, column: Int, decodedWidth: Int): Boolean {
+    if (width <= 0 || height <= 0 || column <= 0) return false
+    val full = previewSize(width, height, column, previewBudget(PREVIEW_UNITS))
+    return decodedWidth * 10 < full.width * 9
+}
+
 internal class AttachmentViewport(private val scroll: ScrollState) {
     var visibleBounds by mutableStateOf(Rect.Zero)
     val scrollY: Float get() = scroll.value.toFloat()
@@ -71,6 +98,20 @@ internal class AttachmentViewport(private val scroll: ScrollState) {
     // many small pictures can all be visible, so a four-item gate would never let the fifth load.
     val decodedSlots = Semaphore(PREVIEW_UNITS)
     val decodeLock = Mutex()
+    private val releases = MutableStateFlow(0L)
+
+    fun release(reserved: Int) {
+        repeat(reserved) { decodedSlots.release() }
+        if (reserved > 0) releases.value++
+    }
+
+    // Only a sole visible allocation can ask for a second decode. Wait out quick flings.
+    suspend fun awaitSoleAllocation(reserved: Int) {
+        do {
+            releases.first { decodedSlots.availablePermits + reserved == PREVIEW_UNITS }
+            delay(200)
+        } while (decodedSlots.availablePermits + reserved < PREVIEW_UNITS)
+    }
 }
 
 internal data class PreviewOwner(
@@ -104,7 +145,7 @@ internal class AttachmentRendering(
     val source: String,
     private val pages: PreviewPages,
     val viewport: AttachmentViewport,
-    val decode: suspend (LocalPreviewObject) -> Bitmap?
+    val decode: suspend (LocalPreviewObject, Int, Int) -> Bitmap?
 ) {
     private val ranges = pages.nodes.groupBy { it.start.toInt() to it.end.toInt() }
 
@@ -181,7 +222,7 @@ internal fun Modifier.attachmentViewport(viewport: AttachmentViewport): Modifier
 private fun PreviewImage(
     node: LocalPreviewNode,
     viewport: AttachmentViewport,
-    decode: suspend (LocalPreviewObject) -> Bitmap?,
+    decode: suspend (LocalPreviewObject, Int, Int) -> Bitmap?,
     retry: (() -> Unit)?,
     modifier: Modifier = Modifier.fillMaxSize(),
     onOpen: (Boolean) -> Unit
@@ -198,31 +239,46 @@ private fun PreviewImage(
     var bitmap by remember(node) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(node) { mutableStateOf(false) }
     val grant = node.`object`
-    LaunchedEffect(node, visible) {
-        if (visible && grant != null) {
+    val column = position.width.toInt()
+    var sharpened by remember(node, visible, column) { mutableStateOf(false) }
+    LaunchedEffect(node, visible, column, sharpened) {
+        if (visible && column > 0 && grant != null) {
             var reserved = 0
             try {
                 // Reserve under the same lock as decoding. Two waiting readers must never each
                 // hold a partial reservation. Leaving the viewport releases even a partial claim.
                 bitmap = viewport.decodeLock.withLock {
-                    val decoded = decode(grant)
+                    val slots = viewport.decodedSlots
+                    slots.acquire()
+                    reserved++
+                    // Leave capacity for the next visible row. Waiting for one slot first
+                    // avoids allocating an extra bitmap while the entire budget is busy.
+                    val available = slots.availablePermits + 1
+                    val decoded = decode(grant, column, previewBudget(available))
                     if (decoded != null) {
-                        repeat(previewUnits(decoded.allocationByteCount)) {
-                            viewport.decodedSlots.acquire()
+                        repeat(previewUnits(decoded.allocationByteCount) - 1) {
+                            slots.acquire()
                             reserved++
                         }
                     }
                     decoded
                 }
                 failed = bitmap == null
-                if (bitmap != null) awaitCancellation()
+                val width = bitmap?.width ?: return@LaunchedEffect
+                if (!sharpened && canSharpenPreview(node.width.toInt(), node.height.toInt(), column, width)) {
+                    viewport.awaitSoleAllocation(reserved)
+                    // Restart once per visibility interval. The current bitmap and permits
+                    // are released by finally before the new decode takes the lock.
+                    sharpened = true
+                }
+                awaitCancellation()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 failed = true
             } finally {
                 bitmap = null
-                repeat(reserved) { viewport.decodedSlots.release() }
+                viewport.release(reserved)
             }
         }
     }
