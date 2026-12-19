@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -22,6 +24,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShareSheetWindow(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        // The sheet has its own window, which otherwise restores the device language.
+        CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
+            content()
+        }
+    }
+}
+
 @Composable
 internal fun NoteShareSheet(
     model: MemoModel,
@@ -35,11 +54,10 @@ internal fun NoteShareSheet(
     act: (Boolean) -> Unit,
     onClose: () -> Unit
 ) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
     var link by remember(binding) { mutableStateOf<ShareTarget?>(null) }
     val title = model.selected?.optString("title").orEmpty()
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = colors.surface) {
+    ShareSheetWindow(onClose) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(

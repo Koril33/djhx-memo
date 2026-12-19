@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -189,6 +190,30 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                     val mode = shareMode(shared != null, paused, current, confirmation.takeIf { confirmId == id })
                     if (shared != null) {
                         val expires = formattedTime(shared.getString("expires_at")) + " · " + LocalDisplayZone.current.id
+                        if (mode == ShareMode.ACTIVE && target.noteId != null) {
+                            val url = shared.getString("url")
+                            // Even a refresh resolving within one frame replaces the grant,
+                            // so clear the previous selection and copy feedback on every receipt.
+                            key(row) {
+                                PublishedNoteLink(
+                                    url = url,
+                                    expires = stringResource(R.string.share_until, expires),
+                                    canRotate = current,
+                                    showImageDetails = model.content.contains("djhx:attachment/sha256/") && issuedHere != url,
+                                    onRefresh = { if (!loading) scope.launch { refresh() } },
+                                    onRotate = {
+                                        duration = 604800
+                                        confirmId = id
+                                        confirmation = "rotate"
+                                    },
+                                    onRevoke = {
+                                        confirmId = id
+                                        confirmation = "revoke"
+                                    }
+                                )
+                            }
+                            return@items
+                        }
                         if (mode == ShareMode.ACTIVE) {
                             Text(
                                 stringResource(R.string.share_active),
@@ -220,12 +245,7 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                         )
                         Spacer(Modifier.size(12.dp))
                         Button(modifier = Modifier.fillMaxWidth(), onClick = {
-                            val copied = try {
-                                copyShare(context, url)
-                                true
-                            } catch (_: RuntimeException) {
-                                false
-                            }
+                            val copied = copyShare(context, url)
                             copyFeedback = id to if (copied) R.string.share_copied else R.string.share_copy_failed
                         }) {
                             MemoIcon(R.drawable.ic_ui_copy, Modifier.size(ButtonDefaults.IconSize))
@@ -233,26 +253,7 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                             Text(stringResource(R.string.share_copy))
                         }
                         copyFeedback?.takeIf { it.first == id }?.let { Text(stringResource(it.second)) }
-                        if (target.noteId != null && model.content.contains("djhx:attachment/sha256/") && issuedHere != url) {
-                            var details by remember(url) { mutableStateOf(false) }
-                            TextButton(onClick = { details = !details }) {
-                                Text(stringResource(R.string.share_image_details))
-                            }
-                            if (details) {
-                                Text(
-                                    stringResource(R.string.share_images_hint),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
                         HorizontalDivider()
-                        if (current) {
-                            TextButton(onClick = {
-                                duration = 604800
-                                confirmId = id
-                                confirmation = "rotate"
-                            }) { Text(stringResource(R.string.share_rotate)) }
-                        }
                     }
                     if (mode == ShareMode.REVOKE) {
                         Text(stringResource(R.string.stop_share_confirm))
@@ -295,34 +296,42 @@ internal fun SharePanel(model: MemoModel, target: ShareTarget, onClose: () -> Un
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (error != null) {
-                    TextButton(enabled = !loading, onClick = { scope.launch { refresh() } }) {
-                        Text(stringResource(R.string.share_retry))
+            val inlineRefresh = target.noteId != null && !paused && confirmation == null &&
+                rows.any { !it.isNull("share") }
+            if (!inlineRefresh) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (error != null) {
+                        TextButton(enabled = !loading, onClick = { scope.launch { refresh() } }) {
+                            Text(stringResource(R.string.share_retry))
+                        }
+                    } else if (target.noteId != null && confirmation == null && !loading) {
+                        TextButton(onClick = { scope.launch { refresh() } }) {
+                            Text(stringResource(R.string.share_refresh))
+                        }
                     }
-                } else if (target.noteId != null && confirmation == null && !loading) {
-                    TextButton(onClick = { scope.launch { refresh() } }) {
-                        Text(stringResource(R.string.share_refresh))
+                    if (confirmation != null) {
+                        TextButton(
+                            onClick = { confirmation = null }
+                        ) { Text(stringResource(R.string.cancel)) }
+                    } else if (target.noteId == null) {
+                        TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                     }
-                }
-                if (confirmation != null) {
-                    TextButton(
-                        onClick = { confirmation = null }
-                    ) { Text(stringResource(R.string.cancel)) }
-                } else if (target.noteId == null) {
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                 }
             }
         }
     }
 }
 
-private fun copyShare(context: Context, url: String) {
-    val clip = ClipData.newPlainText(context.getString(R.string.share_copy), url)
+/** Whole URLs and explicit text selections share the same clipboard protection. */
+internal fun copyShare(context: Context, text: String): Boolean = try {
+    val clip = ClipData.newPlainText(context.getString(R.string.share_copy), text)
     if (Build.VERSION.SDK_INT >= 33) {
         clip.description.extras = PersistableBundle().apply {
             putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
         }
     }
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    true
+} catch (_: RuntimeException) {
+    false
 }
