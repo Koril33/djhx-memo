@@ -44,7 +44,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -86,6 +85,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) receiveShare(intent)
         updateInstallers.restore((application as MemoApplication).updates.systemInstallerCallbacks)
         setContent {
             MemoPresentation(presentation) {
@@ -102,6 +102,17 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveShare(intent)
+    }
+
+    private fun receiveShare(source: Intent) {
+        if (source.action != Intent.ACTION_SEND && source.action != Intent.ACTION_SEND_MULTIPLE) return
+        setIntent(Intent(Intent.ACTION_MAIN))
+        if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) model.inbox.receive(source)
+    }
+
     override fun onStart() {
         super.onStart()
         (application as MemoApplication).backupScheduler.connectEditor(this, model::flushForScheduledBackup)
@@ -139,6 +150,8 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     var purgeTarget by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var purgeBatchTarget by remember { mutableStateOf<List<org.json.JSONObject>?>(null) }
     var outlineSheet by rememberSaveable { mutableStateOf(false) }
+    var outlineLine by rememberSaveable { mutableStateOf(0) }
+    val previewOutline = remember(model.document) { PreviewOutline() }
     val snackbar = remember { SnackbarHostState() }
     val accessibility = androidx.compose.ui.platform.LocalAccessibilityManager.current
     val undoGroup = model.trashUndo
@@ -185,8 +198,11 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val shareBinding = model.shareBinding()
-    var shareTarget by remember(shareBinding) { mutableStateOf<ShareTarget?>(null) }
-    shareTarget?.let { target -> ShareDialog(model, target) { shareTarget = null } }
+    var showingCopy by remember(model.document) { mutableStateOf(false) }
+    if (showingCopy && model.editorOpen && model.selected?.optBoolean("deleted") != true) {
+        val available = shareBinding?.takeIf { model.selected != null && deviceHasInternetRoute }
+        CopyChooser(model, available) { showingCopy = false }
+    }
     val context = LocalContext.current
     val menuConfiguration = LocalConfiguration.current
     val currentContext = rememberUpdatedState(context)
@@ -294,6 +310,16 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     }
     val export: () -> Unit = { scope.launch { model.export()?.let { exporter.launch(it.getString("filename")) } } }
     val statusLabel = stringResource(R.string.status_details)
+    val editorStatus = if (model.editorOpen) {
+        listOf(
+            shortProfileLabel(profile),
+            model.localStatus.resolve(LocalContext.current),
+            cloudLabel(model.state.optJSONObject("sync"))
+        )
+            .joinToString(", ")
+    } else {
+        null
+    }
     Scaffold(
         modifier = Modifier.coveredBySettings(settings).background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -385,27 +411,32 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                         }
                         Column(
                             Modifier.weight(1f).heightIn(min = 48.dp)
-                                .clickable { if (model.editorOpen) statusDetails = true else openSettings("spaces") }
+                                .semantics { editorStatus?.let { contentDescription = it } }
+                                .clickable(onClickLabel = statusLabel.takeIf { model.editorOpen }) {
+                                    if (model.editorOpen) statusDetails = true else openSettings("spaces")
+                                }
                                 .padding(vertical = 4.dp),
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text(
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val title = when {
+                                    model.editorOpen -> shortProfileLabel(profile)
+                                    model.trash -> stringResource(R.string.trash)
+                                    else -> stringResource(R.string.app_name)
+                                }
+                                val typography = MaterialTheme.typography
+                                Text(
+                                    title,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = if (model.editorOpen) typography.titleMedium else typography.titleLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 if (model.editorOpen) {
-                                    shortProfileLabel(
-                                        profile
-                                    )
-                                } else if (model.trash) {
-                                    stringResource(
-                                        R.string.trash
-                                    )
-                                } else {
-                                    stringResource(R.string.app_name)
-                                },
-                                style = if (model.editorOpen) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                    Icon(painterResource(R.drawable.ic_ui_chevron_down), null, Modifier.size(18.dp))
+                                }
+                            }
                             val subtitle = if (model.editorOpen) editorSaveNotice(model) else shortProfileLabel(profile)
                             if (subtitle != null) {
                                 Text(
@@ -469,19 +500,24 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                             !model.busy
                                         ) {
                                             more = false
+                                            outlineLine = if (preview) {
+                                                previewOutline.currentLine()
+                                            } else {
+                                                imageSelectionSource.editor.outlineLine()
+                                            }
                                             outlineSheet = true
                                         }
                                     }
                                     val hasEditorTools = model.editorOpen && !readOnly
                                     if (hasEditorTools && (!preview || model.selected != null)) HorizontalDivider()
-                                    if (shareBinding != null && model.editorOpen && model.selected?.optBoolean("deleted") == false) {
+                                    if (hasEditorTools && model.content.isNotBlank()) {
                                         MemoMenuItem(
                                             R.drawable.ic_ui_globe,
                                             stringResource(R.string.share_note),
-                                            !model.busy && deviceHasInternetRoute
+                                            !model.busy && !model.composingText
                                         ) {
                                             more = false
-                                            scope.launch { shareTarget = model.shareNoteTarget(shareBinding) }
+                                            showingCopy = true
                                         }
                                     }
                                     if (model.editorOpen && model.selected != null) {
@@ -526,12 +562,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                                             export()
                                         }
                                     }
-                                    if (model.editorOpen) {
-                                        MemoMenuItem(cloudIcon(model.state.optJSONObject("sync")), statusLabel) {
-                                            more = false
-                                            statusDetails = true
-                                        }
-                                    } else {
+                                    if (!model.editorOpen) {
                                         HorizontalDivider()
                                         MemoMenuItem(
                                             if (model.trash) R.drawable.ic_ui_arrow_left else R.drawable.ic_ui_recycle,
@@ -620,57 +651,60 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
                 if (model.saveFailed) {
                     SaveRescue(model, onCopy = { clipboard.setText(AnnotatedString(model.content)) })
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    SourceEditor(
-                        model.content,
-                        enabled = !model.busy && !readOnly && !model.updateLocked,
-                        codeSpans = codeHighlights?.sourceSpans.orEmpty(),
-                        visible = !preview && !readOnly && !settings,
-                        modifier = Modifier.fillMaxSize(),
-                        findOpen = model.findOpen,
-                        findQuery = model.findQuery,
-                        onFindQueryChange = model::updateFindQuery,
-                        onFindClose = model::closeFind,
-                        onFindOpen = model::openFind,
-                        onBlur = model::retrySave,
-                        onComposition = model::composing,
-                        onEdit = model::edit,
-                        imageSelectionSource = imageSelectionSource,
-                        onPasteImage = { uri ->
-                            if (uri == null) {
-                                model.reportText(R.string.clipboard_single_image)
-                            } else if (model.canInsertImage) {
-                                model.beginImage(
-                                    imageSelectionSource.selection(model.content),
-                                    uri
-                                ) {}
-                            }
-                        },
-                        outlineTarget = model.outlineTarget,
-                        onOutlineTargetConsumed = model::consumeOutlineTarget
-                    )
-                    if (preview || readOnly) {
-                        val native = model.imageGateway?.takeIf { !model.updateLocked }
-                        val saved = model.selected?.takeIf { it.optString("content") == model.content }
-                        val attachments = model.state.optJSONObject("attachments")
-                        val owner = PreviewOwner(
-                            profile?.optString("id"),
-                            saved?.nullableString("id"),
-                            saved?.nullableString("generation"),
-                            attachments?.optString("selection_revision"),
-                            model.state.nullableString("share_session")
-                        )
-                        val images = rememberPreviewImages(native, owner, attachments?.optString("revision"))
-                        MarkdownPreview(
+                key(model.document) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        SourceEditor(
                             model.content,
-                            editable = !readOnly && !model.busy && !model.updateLocked,
-                            codeHighlights = codeHighlights,
+                            enabled = !model.busy && !readOnly && !model.updateLocked,
+                            codeSpans = codeHighlights?.sourceSpans.orEmpty(),
+                            visible = !preview && !readOnly && !settings,
                             modifier = Modifier.fillMaxSize(),
-                            images = images,
-                            imageGateway = native,
-                            onTask = model::toggleTask,
-                            onLink = onLink
+                            findOpen = model.findOpen,
+                            findQuery = model.findQuery,
+                            onFindQueryChange = model::updateFindQuery,
+                            onFindClose = model::closeFind,
+                            onFindOpen = model::openFind,
+                            onBlur = model::retrySave,
+                            onComposition = model::composing,
+                            onEdit = model::edit,
+                            imageSelectionSource = imageSelectionSource,
+                            onPasteImage = { uri ->
+                                if (uri == null) {
+                                    model.reportText(R.string.clipboard_single_image)
+                                } else if (model.canInsertImage) {
+                                    model.beginImage(
+                                        imageSelectionSource.selection(model.content),
+                                        uri
+                                    ) {}
+                                }
+                            },
+                            outlineTarget = model.outlineTarget,
+                            onOutlineTargetConsumed = model::consumeOutlineTarget
                         )
+                        if (preview || readOnly) {
+                            val native = model.imageGateway?.takeIf { !model.updateLocked }
+                            val saved = model.selected?.takeIf { it.optString("content") == model.content }
+                            val attachments = model.state.optJSONObject("attachments")
+                            val owner = PreviewOwner(
+                                profile?.optString("id"),
+                                saved?.nullableString("id"),
+                                saved?.nullableString("generation"),
+                                attachments?.optString("selection_revision"),
+                                model.state.nullableString("share_session")
+                            )
+                            val images = rememberPreviewImages(native, owner, attachments?.optString("revision"))
+                            MarkdownPreview(
+                                model.content,
+                                editable = !readOnly && !model.busy && !model.updateLocked,
+                                codeHighlights = codeHighlights,
+                                modifier = Modifier.fillMaxSize(),
+                                images = images,
+                                imageGateway = native,
+                                outline = previewOutline,
+                                onTask = model::toggleTask,
+                                onLink = onLink
+                            )
+                        }
                     }
                 }
             } else if (bootstrap != null && model.searchQuery.isBlank()) {
@@ -791,6 +825,13 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
         )
     }
     if (settings) AccountSettings(model, initialTab = settingsTab, onExport = export) { settings = false }
+    IncomingSheet(model, imageSelectionSource) {
+        settings = false
+        more = false
+        preview = false
+        outlineSheet = false
+        statusDetails = false
+    }
     if (statusDetails) {
         StatusDetails(model, onSpace = {
             statusDetails = false
@@ -852,6 +893,7 @@ internal fun MemoScreen(model: MemoModel, onLink: (String) -> Unit, deviceHasInt
     if (outlineSheet) {
         OutlineSheet(
             model.headings,
+            outlineLine,
             onHeadingClick = { heading ->
                 outlineSheet = false
                 if (preview) preview = false
@@ -1509,50 +1551,4 @@ internal fun cloudLabel(sync: JSONObject?): String = when (sync?.optString("stat
     "recovery_required" -> stringResource(R.string.cloud_recovery)
     "error" -> stringResource(R.string.cloud_error)
     else -> stringResource(R.string.cloud_opening)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun OutlineSheet(
-    headings: List<OutlineHeading>,
-    onHeadingClick: (OutlineHeading) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                stringResource(R.string.outline_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f)
-            )
-            MemoIconButton(R.drawable.ic_ui_x, stringResource(R.string.close), onClick = onDismiss)
-        }
-        if (headings.isEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.outline_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.7f).padding(bottom = 24.dp)) {
-                items(headings, key = { it.line }) { heading ->
-                    TextButton(
-                        onClick = { onHeadingClick(heading) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            heading.label,
-                            Modifier.padding(start = ((heading.level - 1) * 16).dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Start,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
 }

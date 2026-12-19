@@ -3,6 +3,7 @@
   import Icon from '../../desktop/src/Icon.svelte';
   import brandIcon from '../../assets/brand/png/icon-128.png';
   import { brandNames } from '../../desktop/src/lib/brand';
+  import { SectionAnchors, SectionNavigation } from '../../desktop/src/lib/section-navigation';
   import { createTranslator } from '../../desktop/src/lib/i18n';
   import {
     defaultPreferences,
@@ -47,6 +48,7 @@
   import { MAX_IMAGE_BATCH } from '../../desktop/src/lib/image-drop';
   import NotebookEditor from './NotebookEditor.svelte';
   import Settings from './Settings.svelte';
+  import { webCopy } from './web-copy';
   import './app.css';
 
   type Summary = Awaited<ReturnType<typeof listNotes>>['notes'][number];
@@ -96,6 +98,17 @@
   let nextCursor: string | null = null;
   let listBusy = false;
   let listError = '';
+  let noteResults: HTMLElement;
+  let sectionWaiting = false;
+  let sectionError = '';
+  let navigationSerial = 0;
+  const anchors = new SectionAnchors();
+  const sections = new SectionNavigation((visible) => (sectionWaiting = visible));
+
+  function cancelSection(): void {
+    sections.cancel();
+    sectionError = '';
+  }
   let selected = new Set<string>();
   let multi = false;
   let pageAbort: AbortController | undefined;
@@ -172,7 +185,14 @@
   let mobileEditor = false;
   let importInput: HTMLInputElement;
   let searchInput: HTMLInputElement;
-  let settings: { tab: Tab; noteId: string | null } | null = null;
+  let settings: { tab: Tab; noteId: string | null;
+    snapshot?: { key:number; serial:number; source:string; title:string; unsaved:boolean; prepare: ReturnType<typeof webCopy>; }
+  } | null = null;
+  $: if (settings?.snapshot && (doc?.key !== settings.snapshot.key || doc?.id !== settings.noteId ||
+    doc?.note?.deleted || needsRecovery || deletingIds.has(doc.id))) {
+    settings = null;
+    shareAnchor = null;
+  }
   let purgeDialog: HTMLDialogElement;
   let cancelPurge: HTMLButtonElement;
   let purgeTargets: Summary[] = [];
@@ -331,6 +351,9 @@
   }
 
   function endSession(message = ''): void {
+    cancelSection();
+    anchors.clear();
+    clearTimeout(searchTimer);
     if (profile) username = profile.username;
     positions.clear();
     profile = null;
@@ -528,7 +551,7 @@
     );
   }
 
-  async function refreshStatus(manual = false): Promise<void> {
+  async function refreshStatus(manual = false, forShare = false): Promise<void> {
     const active = profile;
     if (!active || statusBusy) return;
     statusBusy = true;
@@ -588,6 +611,7 @@
         }
       }
     } catch (error) {
+      if (forShare) throw error;
       if (profile === active && (manual || error instanceof ApiError))
         actionError = handleError(error);
     } finally {
@@ -623,6 +647,7 @@
   }
 
   function search(): void {
+    cancelSection();
     clearTimeout(searchTimer);
     selected = new Set();
     pageAbort?.abort();
@@ -651,27 +676,67 @@
   }
 
   let resultList: HTMLUListElement;
-  async function changeSection(next: typeof section): Promise<void> {
-    if (section === next || !(await flush())) return;
+  async function changeSection(): Promise<void> {
+    if (sections.active) {
+      cancelSection();
+      return;
+    }
+    const active = profile;
+    if (!active || actionBusy || sendImageBusy || needsRecovery) return;
+    navigationSerial++;
+    sectionError = '';
     noteAbort?.abort();
+    noteAbort = undefined;
     noteOpening = false;
-    rememberPosition();
-    section = next;
-    doc = null;
-    mobileEditor = false;
-    query = '';
-    selected = new Set();
-    multi = false;
-    const url = new URL(location.href);
-    if (section === 'trash') url.searchParams.set('view', 'trash');
-    else url.searchParams.delete('view');
-    history.replaceState(null, '', `${url.pathname}${url.search}`);
-    await refreshList();
+    const from = section;
+    const target = from === 'notes' ? 'trash' : 'notes';
+    const opened = doc?.key;
+    await sections.start(async (signal) => {
+      const current = () => !signal.aborted && profile === active && section === from &&
+        doc?.key === opened && !actionBusy && !sendImageBusy && !needsRecovery;
+      if (!(await flush()) || !current()) return;
+      const head = lastHead;
+      const page = await listNotes({ deleted: target === 'trash', limit: 45 }, signal);
+      // The old note remains editable throughout the network round trip.
+      if (!current() || !(await flush()) || !current() || composing || doc?.frozen ||
+          (doc && doc.confirmed !== doc.content && (doc.rev !== '0' || doc.content.trim()))) return;
+      rememberPosition();
+      anchors.capture(noteResults, from === 'trash', query);
+      const url = new URL(location.href);
+      url.pathname = '/app/';
+      if (target === 'trash') url.searchParams.set('view', 'trash');
+      else url.searchParams.delete('view');
+      history.replaceState(null, '', `${url.pathname}${url.search}`);
+      clearTimeout(searchTimer);
+      pageAbort?.abort();
+      pageAbort = undefined;
+      listBusy = false;
+      listError = '';
+      section = target;
+      doc = null;
+      mobileEditor = false;
+      query = '';
+      searchScope = 'current';
+      selected = new Set();
+      multi = false;
+      notes = page.notes;
+      nextCursor = page.next_cursor;
+      await tick();
+      if (signal.aborted || profile !== active || section !== target) return;
+      anchors.restore(noteResults, target === 'trash');
+      if (head !== lastHead) void refreshList();
+    }, (error) => {
+      if (profile !== active) return;
+      const message = handleError(error);
+      if (profile === active) sectionError = message;
+    });
   }
 
   async function openNote(note: Pick<Summary, 'id'>): Promise<void> {
+    cancelSection();
+    const intent = ++navigationSerial;
     const active = profile;
-    if (!active || !(await flush()) || profile !== active) return;
+    if (!active || !(await flush()) || profile !== active || intent !== navigationSerial) return;
     noteAbort?.abort();
     rememberPosition();
     const controller = new AbortController();
@@ -694,7 +759,7 @@
       noteOpening = false;
       await tick();
       if (profile !== active || controller.signal.aborted || doc?.id !== next.id) return;
-      if (query.trim() && !next.deleted) await editor?.findTerm(query.trim());
+      if (query.trim()) await editor?.findTerm(query.trim());
     } catch (error) {
       if (!controller.signal.aborted && profile === active) actionError = handleError(error);
     } finally {
@@ -703,8 +768,10 @@
   }
 
   async function newNote(content = '', recovery?: Document['recovery']): Promise<void> {
+    cancelSection();
+    const intent = ++navigationSerial;
     const active = profile;
-    if (!active || !(await flush()) || profile !== active) return;
+    if (!active || !(await flush()) || profile !== active || intent !== navigationSerial) return;
     rememberPosition();
     noteAbort?.abort();
     noteOpening = false;
@@ -726,7 +793,9 @@
   }
 
   async function closeNote(): Promise<void> {
-    if (!(await flush())) return;
+    cancelSection();
+    const intent = ++navigationSerial;
+    if (!(await flush()) || intent !== navigationSerial) return;
     rememberPosition();
     noteAbort?.abort();
     doc = null;
@@ -849,6 +918,16 @@
                   'The server did not accept the save. Retry or save a new note.',
                 );
           return false;
+        }
+        // Follow only this editor's own successful save of the exact snapshot.
+        // A pull, conflict redirect or unrelated edit requires a new decision.
+        const snapshot = settings?.snapshot;
+        if (!conflict && snapshot?.unsaved && settings?.noteId === id &&
+          snapshot.key === target.key && snapshot.serial === editSerial &&
+          snapshot.source === frozen.content && target.content === frozen.content) {
+          shareAnchor = {id, rev};
+          snapshot.unsaved = false;
+          settings = settings;
         }
         target.id = id;
         target.rev = rev;
@@ -1019,6 +1098,7 @@
   }
 
   async function recover(draft: Draft): Promise<void> {
+    cancelSection();
     const active = profile;
     const opened = doc;
     const serial = editSerial;
@@ -1092,6 +1172,7 @@
   }
 
   function toggleSelected(note: Summary): void {
+    cancelSection();
     const next = new Set(selected);
     if (next.has(note.id)) next.delete(note.id);
     else next.add(note.id);
@@ -1119,6 +1200,7 @@
   }
 
   async function changeRows(targets: Summary[], action: Change, strictUndo = false): Promise<void> {
+    cancelSection();
     const active = profile;
     if (!active || !targets.length || actionBusy || !(await flush())) return;
     if (profile !== active || actionBusy || needsRecovery) return;
@@ -1463,22 +1545,27 @@
     }
   }
 
-  async function openSettings(tab: Tab = 'account', note = false): Promise<void> {
-    if (note) {
-      const originalId = doc?.id;
-      if (!(await flush()) || !doc || doc.rev === '0') return;
-      if (doc.id !== originalId) {
-        actionError = words(
-          '笔记已产生冲突副本，请先处理后再分享。',
-          'This note opened a conflict copy. Resolve it before sharing.',
-        );
-        return;
-      }
-      shareAnchor = { id: doc.id, rev: doc.rev };
-    } else {
+  function openSettings(tab: Tab = 'account', note = false): void {
+    if (!note) {
       shareAnchor = null;
+      settings = {tab, noteId:null};
+      return;
     }
-    settings = { tab, noteId: note ? (doc?.id ?? null) : null };
+    if (!profile || !doc || doc.note?.deleted || needsRecovery ||
+        deletingIds.has(doc.id) || composing || !doc.content.trim()) return;
+    const owner = profile;
+    const {id,key,rev,content} = doc;
+    const epoch = profile.epoch;
+    const current = () => online && profile === owner && owner.epoch === epoch &&
+      doc?.key === key && doc.id === id && !doc.note?.deleted && !needsRecovery &&
+      !deletingIds.has(id) && settings?.snapshot?.key === key;
+    // Keep private output independent of network and save status. Never
+    // authorize publishing a revision that wasn't on screen at open time.
+    shareAnchor = rev !== '0' ? {id,rev} : null;
+    settings = {tab, noteId:id, snapshot:{
+      source:content, title:currentTitle, key, serial:editSerial, unsaved: !!(isDirty || saving || rev === '0'),
+      prepare:webCopy(content,rev === '0' ? undefined : id,fetchImage,current),
+    }};
   }
 
   async function openShareNote(noteId: string): Promise<void> {
@@ -1618,6 +1705,7 @@
       clearTimeout(searchTimer);
       clearTimeout(undoTimer);
       clearInterval(interval);
+      sections.cancel();
     };
   });
 </script>
@@ -1844,6 +1932,7 @@
         <div class="index-tools">
           <div class="index-heading">
             <h1>{section === 'trash' ? t('trash') : t('allNotes')}</h1>
+            {#if sectionWaiting}<span role="status" aria-label={t('opening')}>…</span>{/if}
             <button
               class="primary-button"
               data-testid="new-note"
@@ -1876,17 +1965,17 @@
               data-testid="show-trash"
               type="button"
               aria-pressed={section === 'trash'}
-              on:click={() => void changeSection(section === 'trash' ? 'notes' : 'trash')}
-              ><Icon name={section === 'trash' ? 'file-text' : 'recycle'} size={17} />{section ===
-              'trash'
-                ? t('allNotes')
-                : t('trash')}</button
+              on:click={() => void changeSection()}
+              ><Icon name={section === 'trash' ? 'file-text' : 'recycle'} size={17} />{sectionWaiting
+                ? t('cancel')
+                : section === 'trash' ? t('allNotes') : t('trash')}</button
             >
             <button
               class="small-button"
               type="button"
               aria-pressed={multi}
               on:click={() => {
+                cancelSection();
                 multi = !multi;
                 selected = new Set();
               }}
@@ -1952,7 +2041,15 @@
                 >{/if}
             </div>{/if}
         </div>
-        <div class="note-results" aria-busy={listBusy}>
+        {#if sectionError}
+          <div class="index-feedback error-message" role="alert">
+            {sectionError}
+            <button class="small-button" type="button" on:click={() => void changeSection()}>
+              {t('retry')}
+            </button>
+          </div>
+        {/if}
+        <div class="note-results" bind:this={noteResults} aria-busy={listBusy || sectionWaiting}>
           {#if listError}<p class="index-feedback error-message" role="alert">
               {listError}
               <button class="small-button" type="button" on:click={() => void refreshList()}
@@ -1970,7 +2067,7 @@
           {:else}
             <ul class="note-list" bind:this={resultList}>
               {#each notes as note, index (note.id)}
-                <li class:row-active={doc?.id === note.id}>
+                <li data-note-id={note.id} class:row-active={doc?.id === note.id}>
                   {#if multi}<input
                       class="row-select"
                       type="checkbox"
@@ -2066,9 +2163,10 @@
                 {#if sendImageBusy}<span>{words('正在上传图片…', 'Uploading image…')}</span>{/if}
               </div>
             </div>
-            {#if allowShare && !doc.note?.deleted && doc.rev !== '0'}
+            {#if !doc.note?.deleted && !needsRecovery && !deletingIds.has(doc.id)}
               <button
                 data-testid="share-note"
+                disabled={composing || !doc.content.trim() || sendImageBusy}
                 class="small-button share-action"
                 aria-label={t('shareNote')}
                 title={t('shareNote')}
@@ -2076,6 +2174,12 @@
                 on:click={() => void openSettings('share', true)}
                 ><Icon name="globe" size={17} /><span>{words('分享', 'Share')}</span></button
               >
+            {/if}
+            {#if doc.note?.deleted}
+              <button class="primary-button" type="button" data-testid="restore-note"
+                disabled={actionBusy || needsRecovery || deletingIds.has(doc.id)}
+                on:click={() => deleteCurrent('restore')}
+                ><Icon name="rotate-ccw" size={17} />{t('restoreNote')}</button>
             {/if}
             <details class="popover note-popover">
               <summary
@@ -2092,14 +2196,9 @@
                   ><Icon name="file-output" size={17} />{t('exportCurrentNote')}</button
                 >
                 <button type="button" on:click={() => doc && void copyText(doc.content)}
-                  ><Icon name="copy" size={17} />{t('copyText')}</button
+                  ><Icon name="copy" size={17} />{t('copyMarkdownSource')}</button
                 >
                 {#if doc.note?.deleted}<button
-                    data-testid="restore-note"
-                    type="button"
-                    on:click={() => deleteCurrent('restore')}
-                    ><Icon name="rotate-ccw" size={17} />{t('restoreNote')}</button
-                  ><button
                     class="danger"
                     data-testid="purge-note"
                     type="button"
@@ -2153,6 +2252,8 @@
               {imageSerial}
               canUploadImages={!!uploadLimit?.uploads_enabled && !sendImageBusy}
               readOnly={!!doc.note?.deleted || needsRecovery || deletingIds.has(doc.id)}
+              deleted={!!doc.note?.deleted}
+              copySource={() => doc && void copyText(doc.content)}
               onChange={edit}
               onBlur={() => void flush()}
               onComposition={composition}
@@ -2210,11 +2311,19 @@
     {#if settings}
       <Settings
         session={profile}
+        {online}
         {language}
         {preferences}
         tab={settings.tab}
         noteId={settings.noteId}
-        noteTitle={currentTitle}
+        noteTitle={settings.snapshot?.title ?? currentTitle}
+        snapshot={settings.snapshot}
+        confirmed={!!shareAnchor && !isDirty && !saving && !composing && doc?.rev === shareAnchor.rev &&
+          doc.content === settings.snapshot?.source && editSerial === settings.snapshot?.serial}
+        waiting={isDirty || saving || composing}
+        failed={!!saveError || !!doc?.rejected}
+        refreshing={statusBusy}
+        onRefresh={() => refreshStatus(true, true)}
         noteTitles={labels}
         {allowShare}
         {manageShare}

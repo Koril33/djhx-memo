@@ -1,9 +1,11 @@
 # 产品范围与离线笔记
 
+> [编辑与图片](client/experience-0.3.11.md)和[系统收发](client/note-transfer.md)只为 Android 明确接收与发送副本增加系统分享例外。桌面系统分享、Apple 和系统全局快捷键仍暂缓。
+
 Windows 和 Linux 提供桌面客户端与托盘。Android 提供原生编辑器。三个原生端都能在本机创建、搜索和导出笔记，登录后可同步账号空间。
 [Web 客户端](web-client.md)在线访问账号笔记。[mxm 命令行客户端](cli-client.md)使用独立的本机数据集，随统一版本交付。
 
-原生验收基线为 Windows 10 22H2 x64、Ubuntu 24.04 LTS x64（GNOME Wayland、AppIndicator，另测 X11）及 Android 10+ arm64。其中 Ubuntu 为实装基线。官方 DEB 的[更新渠道](linux-deb-updates.md#发行渠道)依据实际构建身份和架构判断。Apple 客户端、系统全局快捷键和系统分享暂缓。
+原生验收基线为 Windows 10 22H2 x64、Ubuntu 24.04 LTS x64（GNOME Wayland、AppIndicator，另测 X11）及 Android 10+ arm64。其中 Ubuntu 为实装基线。官方 DEB 的[更新渠道](linux-deb-updates.md#发行渠道)依据实际构建身份和架构判断。Apple 客户端、系统全局快捷键和桌面系统分享暂缓。
 
 ## 2. 首次打开与未登录使用
 

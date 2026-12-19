@@ -33,6 +33,7 @@ class MemoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        NoteCopies.reset(this)
         appScope.launch { runCatching { cleanInterruptedPhotos(cacheDir) } }
         appScope.launch { runCatching { backupScheduler.refreshWorker() } }
         val work = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)

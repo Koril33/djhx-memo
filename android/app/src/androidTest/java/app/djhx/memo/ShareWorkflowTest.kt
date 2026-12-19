@@ -3,6 +3,7 @@ package app.djhx.memo
 import android.content.ClipboardManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
@@ -86,7 +87,8 @@ class ShareWorkflowTest {
                 }
         }
         val store = ViewModelStore()
-        val original = PresentationStore(app).preferences
+        val presentation = PresentationStore(app)
+        val original = presentation.preferences
         try {
             val note = runBlocking {
                 gateway.obj(
@@ -104,14 +106,16 @@ class ShareWorkflowTest {
                     "content" to "# Android share fixture"
                 ).also { gateway.obj("sync", "wait" to true) }
             }
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // MainActivity would poll a second profile and invalidate this fixture's
+            // process-wide clipboard owner, correctly making the share snapshot stale.
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 lateinit var model: MemoModel
                 scenario.onActivity { activity ->
                     model = MemoModel(app, gateway)
                     store.put("sharing", model)
-                    activity.presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai"))
+                    presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai"))
                     activity.setContent {
-                        MemoPresentation(activity.presentation) { MemoScreen(model, onLink = {}) }
+                        MemoPresentation(presentation) { MemoScreen(model, onLink = {}) }
                     }
                 }
                 waitFor { model.shareBinding() != null && !model.busy }
@@ -119,7 +123,11 @@ class ShareWorkflowTest {
                 waitFor { model.editorOpen && model.selected?.optString("id") == note.getString("id") }
                 click("More")
                 click("Share note")
-                click("Create share link")
+                waitFor { node("Public link") != null }
+                scenario.onActivity { presentation.update(DisplayPreferences("zh-CN", "dark", "Asia/Shanghai")) }
+                waitFor { node("公开链接") != null && node("分享笔记") != null }
+                scenario.onActivity { presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai")) }
+                click("Public link")
                 val warning = "Anyone with the link can view, save or forward the cloud note and its uploaded images, " +
                     "including future synced text and images."
                 waitFor { node(warning) != null }
@@ -145,13 +153,13 @@ class ShareWorkflowTest {
                 waitFor { node("The old link will no longer serve the note or its images.") != null }
                 assertEquals(200, publicStatus(origin + path))
                 click("Stop sharing", last = true)
-                waitFor { node("No active share links.") != null }
+                waitFor { node("Create share link") != null && node("Copy link") == null }
                 assertEquals(404, publicStatus(origin + path))
             }
         } finally {
             instrumentation.runOnMainSync {
                 store.clear()
-                PresentationStore(app).update(original)
+                presentation.update(original)
             }
             native.close()
             root.deleteRecursively()

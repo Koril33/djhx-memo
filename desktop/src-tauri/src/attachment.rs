@@ -24,8 +24,55 @@ pub(super) struct Preview(Mutex<Frame>, Mutex<()>);
 
 #[derive(Default)]
 struct Frame {
-    serial: u32,
+    page: Uuid,
+    request: u32,
+    // Never reset this counter: clipboard and dialog tasks can outlive a page.
+    serial: u64,
     objects: HashMap<String, std::sync::Arc<LocalPreviewObject>>,
+}
+
+impl Frame {
+    fn new_page(&mut self) {
+        self.page = Uuid::new_v4();
+        self.request = 0;
+        self.serial += 1;
+        self.objects.clear();
+    }
+
+    fn begin(&mut self, page: &str, request: u32) -> Result<u64, &'static str> {
+        if self.page.is_nil() || self.page.to_string() != page || request <= self.request {
+            return Err("ATTACHMENT_STALE");
+        }
+        self.request = request;
+        self.serial += 1;
+        self.objects.clear();
+        Ok(self.serial)
+    }
+}
+
+impl Preview {
+    // Only the native navigation hook rotates the namespace. A delayed IPC
+    // from a previous page cannot reset the ordering of the current page.
+    pub(super) fn new_page(&self) {
+        if let Ok(mut frame) = self.0.lock() {
+            frame.new_page();
+        }
+    }
+}
+
+#[tauri::command]
+pub(super) fn preview_page(
+    window: WebviewWindow,
+    state: State<'_, Preview>,
+) -> Result<String, &'static str> {
+    if window.label() != "main" {
+        return Err("ATTACHMENT_UNAVAILABLE");
+    }
+    let page = state.0.lock().map_err(|_| "ATTACHMENT_UNAVAILABLE")?.page;
+    if page.is_nil() {
+        return Err("ATTACHMENT_UNAVAILABLE");
+    }
+    Ok(page.to_string())
 }
 
 #[derive(serde::Serialize)]
@@ -87,21 +134,18 @@ fn open_selection(
 pub(super) async fn prepare_local_images(
     window: WebviewWindow,
     app: AppHandle,
+    page: String,
     serial: u32,
     request_json: Option<String>,
 ) -> Result<Vec<Node>, &'static str> {
     if window.label() != "main" {
         return Err("ATTACHMENT_UNAVAILABLE");
     }
-    {
+    let operation = {
         let state = app.state::<Preview>();
         let mut frame = state.0.lock().map_err(|_| "ATTACHMENT_UNAVAILABLE")?;
-        if serial <= frame.serial {
-            return Ok(Vec::new());
-        }
-        frame.serial = serial;
-        frame.objects.clear();
-    }
+        frame.begin(&page, serial)?
+    };
     let Some(request_json) = request_json else {
         return Ok(Vec::new());
     };
@@ -113,8 +157,8 @@ pub(super) async fn prepare_local_images(
             .map_err(|_| "ATTACHMENT_UNAVAILABLE")?;
     let state = app.state::<Preview>();
     let mut frame = state.0.lock().map_err(|_| "ATTACHMENT_UNAVAILABLE")?;
-    if frame.serial != serial {
-        return Ok(Vec::new());
+    if frame.serial != operation {
+        return Err("ATTACHMENT_STALE");
     }
     Ok(nodes
         .into_iter()
@@ -227,6 +271,27 @@ fn empty(status: u16) -> Response<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn new_page_restarts_request_order_but_revokes_old_operations() {
+        let preview = Preview::default();
+        preview.new_page();
+        let mut frame = preview.0.lock().unwrap();
+        let first = frame.page.to_string();
+        let pending = frame.begin(&first, 10).unwrap();
+        assert_eq!(frame.begin(&first, 10), Err("ATTACHMENT_STALE"));
+        assert_eq!(frame.begin(&first, 8), Err("ATTACHMENT_STALE"));
+        frame.new_page();
+        let second = frame.page.to_string();
+        assert_ne!(first, second);
+        let current = frame.begin(&second, 1).unwrap();
+        assert!(current > pending);
+        assert_eq!(frame.begin(&first, 11), Err("ATTACHMENT_STALE"));
+        assert_eq!(frame.serial, current);
+        drop(frame);
+        assert!(actions::check(&preview, pending).is_err());
+        assert!(actions::check(&preview, current).is_ok());
+    }
 
     #[test]
     fn picker_keeps_dialog_order_and_never_accepts_a_partial_selection() {

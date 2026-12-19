@@ -1,28 +1,38 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
+  import PreviewFind from '../../desktop/src/PreviewFind.svelte';
+  import { previewSelection } from '../../desktop/src/lib/preview-selection';
   import type { EditorView } from '@codemirror/view';
   import { isolateHistory } from '@codemirror/commands';
   import { installImageDrop, MAX_IMAGE_BATCH } from '../../desktop/src/lib/image-drop';
   import Editor from '../../desktop/src/Editor.svelte';
   import Icon from '../../desktop/src/Icon.svelte';
-  import { describePreview } from '../../desktop/src/lib/attachment-preview';
+  import { admitPreview, describePreview } from '../../desktop/src/lib/attachment-preview';
   import { imageActions } from '../../desktop/src/lib/image-actions';
   import { browserPictures } from './browser-pictures';
   import type { CodeHighlights } from '../../desktop/src/lib/code-highlights';
-  import { locateHeadings, type Heading } from '../../desktop/src/lib/headings';
+  import type { Heading } from '../../desktop/src/lib/headings';
   import { createTranslator, type Language } from '../../desktop/src/lib/i18n';
-  import { renderMarkdown } from '../../desktop/src/lib/markdown';
+  import { isLargeNote } from '../../desktop/src/lib/note-size';
+  import { ProjectionController, type DisplayedDocument } from '../../desktop/src/lib/projection-controller';
+  import { escapeHtml, type PreviewBlock } from '../../desktop/src/lib/markdown';
+  import { patchPreview } from '../../desktop/src/lib/preview-patch';
+  import { previewQueue } from '../../desktop/src/lib/preview-queue';
   import { toggledTask } from '../../desktop/src/lib/preview-state';
   import type { Preferences } from '../../desktop/src/lib/preferences';
+  import OutlineList from '../../desktop/src/OutlineList.svelte';
   import { splitScroll } from '../../desktop/src/lib/split-scroll';
   import type { EditorFindApi } from '../../desktop/src/lib/types';
-  import { privateImage, type ImageInput } from './browser-images';
+  import type { ImageInput } from './browser-images';
 
   export let value: string;
   export let title: string;
   export let language: Language;
   export let preferences: Preferences;
   export let readOnly = false;
+  export let deleted = false;
+  export let copySource: () => void;
+  let previewFind: PreviewFind | undefined;
   export let composing = false;
   export let allowImages = false;
   export let canUploadImages = false;
@@ -53,38 +63,60 @@
   let displayedSource = '';
   let syntax: { source: string; colors: CodeHighlights | undefined } | undefined;
   $: t = createTranslator(language);
-  $: mode = preferences.editorMode;
-  $: outline = preferences.outlineVisible ? locateHeadings(value) : [];
+  $: mode = deleted ? 'preview' : preferences.editorMode;
   $: if (value !== displayedSource) {
     displayedSource = value;
     titleVersion += 1;
   }
   $: scheduleHighlight(value, composing);
   $: colors = syntax?.source === value ? syntax.colors : undefined;
-  $: previewHtml = renderMarkdown(
-    value,
-    !readOnly,
-    String(titleVersion),
-    language,
-    colors,
-    [],
-    allowImages ? resolveImage : undefined,
+  type Painting = { source: string; version: number; session: string };
+  let painted: Painting | undefined;
+  let taskEdit: string | undefined;
+  const rendering = previewQueue<Painting>((snapshot) => (painted = snapshot));
+  $: rendering.submit(
+    {source: value, version: titleVersion, session: imageSession},
+    JSON.stringify([imageSession, mode]),
+    composing,
+    mode === 'preview' || !value || taskEdit === value ||
+      (mode === 'source' && (!preferences.outlineVisible || !isLargeNote(value))),
   );
-
-  function resolveImage(destination: string, alt: string) {
-    const image = privateImage(destination);
-    return image && { ...image, alt, url: image.digest };
-  }
+  let displayed: DisplayedDocument | null = null;
+  const projection = new ProjectionController(frame => (displayed = frame));
+  $: ticket = projection.submit(
+    JSON.stringify([imageSession, mode, allowImages, readOnly]),
+    !painted || painted.session !== imageSession || (mode === 'source' && !preferences.outlineVisible)
+      ? null : {
+        source: painted.source,
+        version: String(painted.version),
+        language,
+        interactive: !readOnly,
+        preview: mode !== 'source',
+        outline: preferences.outlineVisible,
+        webImages: allowImages,
+        highlights: syntax?.source === painted.source ? syntax.colors : undefined,
+      },
+  );
+  $: outline = displayed?.headings ?? [];
+  $: freshPreview = displayed?.ticket === ticket && painted?.version === titleVersion &&
+    painted?.session === imageSession && !composing;
+  $: previewHtml = mode === 'source' || !painted || painted.session !== imageSession
+    ? ''
+    : !painted.source.trim() ? `<p class="quiet">${escapeHtml(t('previewEmptyTitle'))}</p>`
+    : displayed?.markup ?? '';
 
   function scheduleHighlight(source: string, composingNow: boolean): void {
     clearTimeout(timer);
-    if (composingNow || !/[`~]{3}/.test(source)) return;
+    if (composingNow || isLargeNote(source) || !/[`~]{3}/.test(source)) return;
     timer = setTimeout(async () => {
       try {
         const { highlightFences } = await import('./browser-highlights');
-        if (source === value && !composing) syntax = { source, colors: highlightFences(source) };
+        if (source === value && !composing) {
+          const colors = highlightFences(source);
+          if (colors?.blocks.length || colors?.source_spans.length) syntax = { source, colors };
+        }
       } catch {
-        if (source === value) syntax = { source, colors: undefined };
+        // Optional highlighting must not trigger a second uncolored render.
       }
     }, 180);
   }
@@ -103,9 +135,30 @@
 
   export let initialPosition: ReturnType<typeof capturePosition> = undefined;
 
+  // A long preview may still be empty on mount. Wait for its DOM and
+  // never override an intervening wheel, pointer or keyboard gesture.
+  let pendingTop = initialPosition?.previewTop;
+  function cancelRestore() {
+    pendingTop = undefined;
+  }
+  function restoreGestures(node: HTMLElement) {
+    const events = ['pointerdown', 'wheel', 'keydown', 'touchstart'];
+    for (const event of events) node.addEventListener(event, cancelRestore, { passive: true });
+    return {
+      destroy() {
+        for (const event of events) node.removeEventListener(event, cancelRestore);
+      },
+    };
+  }
+  $: if (preview && freshPreview && pendingTop !== undefined) restorePreview(preview);
+  async function restorePreview(element: HTMLElement) {
+    await tick();
+    if (pendingTop === undefined || !freshPreview || preview !== element || !element.isConnected) return;
+    element.scrollTop = pendingTop;
+    cancelRestore();
+  }
+
   onMount(() => {
-    if (preview && initialPosition?.previewTop !== undefined)
-      preview.scrollTop = initialPosition.previewTop;
     const drop = installImageDrop(
       () =>
         allowImages &&
@@ -131,12 +184,20 @@
   });
 
   export async function focusEditor(): Promise<void> {
+    if (deleted) {
+      preview?.focus({ preventScroll: true });
+      return;
+    }
     if (mode === 'preview') onPreference('editorMode', 'source');
     await tick();
     view?.focus();
   }
 
   export async function findTerm(term = '', replace = false): Promise<void> {
+    if (deleted) {
+      await previewFind?.open(term || undefined);
+      return;
+    }
     if (mode === 'preview') onPreference('editorMode', 'source');
     await tick();
     if (term) findApi?.run(term);
@@ -193,6 +254,10 @@
   }
 
   function clickPreview(event: MouseEvent): void {
+    if (!freshPreview) {
+      event.preventDefault();
+      return;
+    }
     if (!(event.target instanceof Element)) return;
     const link = event.target.closest<HTMLAnchorElement>('a[href]');
     if (link) {
@@ -207,12 +272,16 @@
     const checked = task.getAttribute('aria-checked');
     if (checked !== 'true' && checked !== 'false') return;
     const changed = toggledTask(value, line, checked === 'true');
-    if (changed !== null) onChange(changed);
+    if (changed !== null) {
+      taskEdit = changed;
+      onChange(changed);
+    }
   }
 
   function jumpTo(heading: Heading): void {
+    if (!freshPreview || !outline.includes(heading)) return;
     if (mode !== 'preview') outlineApi?.jump(heading.line);
-    if (mode !== 'source') {
+    if (mode === 'preview') {
       const elements = preview?.querySelectorAll<HTMLElement>('[data-source-from]');
       const block = Array.from(elements ?? []).find(
         (node) =>
@@ -225,17 +294,30 @@
 
   function previewImages(
     node: HTMLElement,
-    stamp: { markup: string; session: string; serial: number },
+    stamp: { markup: string; session: string; serial: number; blocks?: PreviewBlock[] },
   ) {
     let scanner: IntersectionObserver | undefined;
     let abort = new AbortController();
     const rendered = new Map<HTMLElement, string>();
     const visible = new Set<HTMLElement>();
     const failed = new Set<HTMLElement>();
-    let active: HTMLElement | undefined;
-    let frame = 0;
+    let active: { target: HTMLElement; request: AbortController } | undefined;
+    let requested: HTMLElement | undefined;
+    const observed = new Set<HTMLElement>();
+    // A linked scroll can move an image out and back during layout. Keep only
+    // decoded occurrences for a short grace period, within the same budget.
+    const cooling = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+    function retain(target: HTMLElement) {
+      clearTimeout(cooling.get(target));
+      cooling.delete(target);
+    }
 
     function remove(target: HTMLElement): void {
+      retain(target);
+      if (active?.target === target) {
+        active.request.abort();
+        active = undefined;
+      }
       const url = rendered.get(target);
       if (url) URL.revokeObjectURL(url);
       rendered.delete(target);
@@ -246,24 +328,48 @@
 
     function pump(): void {
       if (active || abort.signal.aborted) return;
-      const target = [...visible].find((item) => !rendered.has(item) && !failed.has(item));
-      if (!target || rendered.size >= 4) return;
+      const priority = requested;
+      requested = undefined;
+      const target =
+        priority && visible.has(priority) && !rendered.has(priority)
+          ? priority
+          : [...visible].find((item) => !rendered.has(item) && !failed.has(item));
+      if (!target) return;
+      while (!admitPreview(rendered.keys(), remove, false, previewFiles)) {
+        const idle = cooling.keys().next().value;
+        if (idle) remove(idle);
+        else {
+          if (target !== priority || !admitPreview(rendered.keys(), remove, true, previewFiles)) return;
+          break;
+        }
+      }
       const digest = target.dataset.attachmentUrl ?? '';
       if (!/^[a-f0-9]{64}$/.test(digest)) return;
-      active = target;
-      const signal = abort.signal;
+      const request = new AbortController();
+      active = { target, request };
+      const signal = request.signal;
+      function complete() {
+        if (active?.request !== request) return;
+        active = undefined;
+        pump();
+      }
       void fetchImage(digest, signal)
         .then((blob) => {
-          if (signal.aborted || !visible.has(target) || !node.contains(target)) return;
+          if (signal.aborted || !visible.has(target) || !node.contains(target)) return complete();
           const image = document.createElement('img');
           const url = URL.createObjectURL(blob);
           image.className = 'attachment-image-content';
           rendered.set(target, url);
           image.onload = () => {
             if (signal.aborted || rendered.get(target) !== url) return;
+            if (target.hasAttribute('data-unknown-size') && image.naturalWidth && image.naturalHeight) {
+              target.style.setProperty('--image-width', Math.min(2048, image.naturalWidth) + 'px');
+              target.style.setProperty('--image-ratio', image.naturalWidth + '/' + image.naturalHeight);
+            }
             describePreview(image, target);
             previewFiles.set(target, blob);
             target.classList.add('attachment-ready');
+            complete();
           };
           image.addEventListener(
             'error',
@@ -283,68 +389,102 @@
           if (signal.aborted) return;
           failed.add(target);
           target.classList.add('attachment-failed');
-        })
-        .finally(() => {
-          if (signal.aborted) return;
-          active = undefined;
-          pump();
+          complete();
         });
     }
 
-    function mount(): void {
-      reset();
-      abort = new AbortController();
-      frame = requestAnimationFrame(() => {
-        const images = Array.from(node.querySelectorAll<HTMLElement>('[data-attachment-url]'));
-        if (!('IntersectionObserver' in window)) return;
-        scanner = new IntersectionObserver(
-          (events) => {
-            for (const event of events) {
-              const target = event.target as HTMLElement;
-              if (event.isIntersecting) visible.add(target);
-              else {
-                visible.delete(target);
-                remove(target);
-              }
+    function reconcile(): void {
+      // Forget detached occurrences, but preserve the decoder, Blob URL and
+      // observer for each surviving image, including duplicates.
+      for (const target of observed) {
+        if (node.contains(target)) continue;
+        scanner?.unobserve(target);
+        visible.delete(target);
+        failed.delete(target);
+        observed.delete(target);
+        remove(target);
+      }
+      if (!('IntersectionObserver' in window)) return;
+      const signal = abort.signal;
+      scanner ??= new IntersectionObserver(
+        (events) => {
+          if (signal.aborted) return;
+          for (const event of events) {
+            const target = event.target as HTMLElement;
+            if (!observed.has(target)) continue;
+            if (event.isIntersecting) {
+              retain(target);
+              visible.add(target);
+            } else {
+              visible.delete(target);
+              if (rendered.has(target) && active?.target !== target) {
+                retain(target);
+                cooling.set(target, setTimeout(() => {
+                  if (!visible.has(target)) remove(target);
+                  else retain(target);
+                }, 650));
+              } else remove(target);
             }
-            pump();
-          },
-          { root: node },
-        );
-        for (const image of images) scanner.observe(image);
-      });
+          }
+          pump();
+        },
+        { root: node.closest('.preview-pane') },
+      );
+      for (const target of node.querySelectorAll<HTMLElement>('[data-attachment-url]')) {
+        if (!observed.has(target)) {
+          observed.add(target);
+          scanner.observe(target);
+        }
+      }
+      pump();
     }
 
     function retry(event: Event): void {
+      if (!freshPreview) return;
       const target =
         event.target instanceof Element &&
         event.target.closest<HTMLElement>('[data-attachment-url]');
       if (target && failed.delete(target)) target.classList.remove('attachment-failed');
-      if (target && !rendered.has(target)) visible.add(target);
+      if (target && !rendered.has(target)) {
+        retain(target);
+        visible.add(target);
+        if (active?.target !== target) requested = target;
+      }
       pump();
     }
 
     function reset(): void {
-      cancelAnimationFrame(frame);
       scanner?.disconnect();
+      scanner = undefined;
+      observed.clear();
       abort.abort();
+      active?.request.abort();
       active = undefined;
+      requested = undefined;
       for (const target of rendered.keys()) remove(target);
+      for (const target of cooling.keys()) retain(target);
       visible.clear();
       failed.clear();
     }
 
     node.addEventListener('click', retry);
     node.addEventListener('click', clickPreview);
-    mount();
+    node.innerHTML = stamp.markup;
+    reconcile();
     return {
       update(next: typeof stamp) {
-        if (
-          next.markup !== stamp.markup ||
-          next.serial !== stamp.serial ||
-          next.session !== stamp.session
-        )
-          mount();
+        if (next.session !== stamp.session) {
+          reset();
+          abort = new AbortController();
+          node.innerHTML = next.markup;
+        } else if (next.markup !== stamp.markup) {
+          patchPreview(node, next.markup, stamp.blocks, next.blocks);
+        }
+        if (next.serial !== stamp.serial) {
+          for (const target of failed) target.classList.remove('attachment-failed');
+          failed.clear();
+        }
+        reconcile();
         stamp = next;
       },
       destroy() {
@@ -355,11 +495,16 @@
     };
   }
 
-  onDestroy(() => clearTimeout(timer));
+  onDestroy(() => {
+    rendering.cancel();
+    projection.destroy();
+    clearTimeout(timer);
+  });
 </script>
 
 <div class="workbook">
   <div class="sheet-toolbar" aria-label={t('editorMode')}>
+    {#if !deleted}
     <div class="mode-switch">
       <button
         type="button"
@@ -373,7 +518,11 @@
         data-testid="preview-mode"
         class:chosen={mode === 'preview'}
         aria-pressed={mode === 'preview'}
-        on:click={() => onPreference('editorMode', 'preview')}
+        on:click={async () => {
+          onPreference('editorMode', 'preview');
+          await tick();
+          preview?.focus({ preventScroll: true });
+        }}
         ><Icon name="eye" size={17} />{t('preview')}</button
       >
       <button
@@ -385,7 +534,20 @@
         ><Icon name="columns-2" size={17} />{t('split')}</button
       >
     </div>
+    {/if}
     <div class="sheet-tools">
+      {#if mode === 'split'}
+        <button
+          class="icon-button"
+          class:chosen={preferences.splitScrollSync}
+          type="button"
+          title={t('splitScrollSync')}
+          aria-label={t('splitScrollSync')}
+          aria-pressed={preferences.splitScrollSync}
+          on:click={() => onPreference('splitScrollSync', !preferences.splitScrollSync)}
+          ><Icon name="arrow-down-up" size={18} /></button
+        >
+      {/if}
       <button
         class="icon-button"
         type="button"
@@ -440,13 +602,17 @@
       />
     </div>
   </div>
+  {#if deleted}
+    <PreviewFind bind:this={previewFind} pane={preview} source={value} {language} {copySource} />
+  {/if}
   <div class="sheet-body" class:has-outline={preferences.outlineVisible}>
     <div
       class="sheet-panes"
       class:split={mode === 'split'}
       use:splitScroll={{
-        enabled: mode === 'split' && preferences.splitScrollSync,
+        enabled: mode === 'split' && preferences.splitScrollSync && freshPreview,
         view,
+        documentKey: imageSession,
         version: String(titleVersion),
       }}
     >
@@ -469,8 +635,8 @@
           onView={(next) => (view = next)}
           onFindApi={(next) => (findApi = next)}
           onOutlineApi={(next) => (outlineApi = next)}
-          lintEnabled={preferences.markdownLintEnabled}
-          onPasteImage={allowImages && canUploadImages ? sendImage : undefined}
+          lintEnabled={preferences.markdownLintEnabled && !deleted}
+          onPasteImage={!readOnly && allowImages && canUploadImages ? sendImage : undefined}
         />
       </div>
       {#if mode !== 'source'}
@@ -478,38 +644,36 @@
           class="preview-pane"
           data-testid="note-preview"
           bind:this={preview}
-          use:previewImages={{ markup: previewHtml, serial: imageSerial, session: imageSession }}
+          use:restoreGestures
+          role="region"
+          aria-label={t('safePreview')}
+          use:previewSelection={{ mode, empty: !value.trim(), imageLabel: t('imageLabel') }}
           use:imageActions={{
             provider: pictures,
             language,
             snapshot: `${titleVersion}-${imageSerial}-${imageSession}`,
             markup: previewHtml,
-            enabled: allowImages,
+            enabled: allowImages && freshPreview,
           }}
         >
-          <article class="markdown-preview" aria-label={title}>
-            {#if value.trim()}
-              {@html previewHtml}
-            {:else}
-              <p class="quiet">{t('previewEmptyTitle')}</p>
-            {/if}
+          <article class="markdown-preview" aria-label={title}
+            use:previewImages={{ markup: previewHtml, serial: imageSerial, session: imageSession, blocks: displayed?.blocks }}
+          >
           </article>
         </div>
       {/if}
     </div>
     {#if preferences.outlineVisible}
-      <aside class="outline" aria-label={t('outlineTitle')}>
+      <aside class="outline" aria-busy={!freshPreview} aria-label={t('outlineTitle')}>
         <h3>{t('outlineTitle')}</h3>
-        {#each outline as heading (heading.offset)}
-          <button
-            type="button"
-            class="outline-heading"
-            style:--outline-level={heading.level}
-            on:click={() => jumpTo(heading)}>{heading.label}</button
-          >
+        {#if outline.length}
+          {#key imageSession}
+            <OutlineList web headings={outline} {language} disabled={!freshPreview} jump={jumpTo}
+              view={mode === 'preview' ? undefined : view} preview={mode === 'preview' ? preview : undefined} />
+          {/key}
         {:else}
-          <p class="quiet">{t('outlineEmpty')}</p>
-        {/each}
+          <p class="quiet">{freshPreview ? t('outlineEmpty') : t('bootstrapPreparing')}</p>
+        {/if}
       </aside>
     {/if}
   </div>

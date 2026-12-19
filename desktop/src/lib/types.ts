@@ -60,6 +60,7 @@ export interface AppState {
   event_seq: string;
   sync: SyncInfo;
   share_session?: string | null;
+  share_manage_only?: boolean;
   attachments?: {
     insert: boolean;
     revision: string;

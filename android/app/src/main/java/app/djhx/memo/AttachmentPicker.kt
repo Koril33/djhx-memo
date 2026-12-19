@@ -71,6 +71,7 @@ internal sealed interface ImageSource {
         constructor(uri: Uri) : this(listOf(uri))
     }
     class Capture(val jpeg: ByteArray) : ImageSource
+    class Received(val files: List<File>) : ImageSource
 }
 
 internal fun MemoModel.completeImage(token: String, uri: Uri?) = finishImage(token, uri?.let(ImageSource::Picked))
@@ -86,7 +87,12 @@ internal fun ImageSource.Capture.canConfirm(reviewed: ImageSource.Capture?, wait
     this === reviewed && waitMessage == null
 
 /** A single native undo record for one core edit, anchored to the exact pre-commit source. */
-internal class ImageInsertion(val before: String, val after: String, val range: ImageSelection) {
+internal class ImageInsertion(
+    val before: String,
+    val after: String,
+    val range: ImageSelection,
+    val initialize: Boolean = false
+) {
     val cursor = after.length - (before.length - range.end)
 
     fun replacement(current: String, expected: String): String? {
@@ -109,6 +115,18 @@ internal class ImageEdit(val revision: Long, val request: JSONObject, val range:
 /** Stage granted content one file at a time before entering core. Each scope owns one stream and temp file. */
 internal fun <T> withImageSources(context: Context, image: ImageSource, consume: (List<AttachmentInput>) -> T): T {
     if (image is ImageSource.Capture) return image.jpeg.inputStream().use { consume(listOf(FileImageInput(it))) }
+    if (image is ImageSource.Received) {
+        require(image.files.size in 1..MAX_PICKED_IMAGES)
+        val captured = mutableListOf<AttachmentInput>()
+        fun readAt(index: Int): T {
+            if (index == image.files.size) return consume(captured)
+            return image.files[index].inputStream().use { input ->
+                captured.add(FileImageInput(input))
+                readAt(index + 1)
+            }
+        }
+        return readAt(0)
+    }
     val uris = (image as ImageSource.Picked).uris
     if (uris.size !in 1..MAX_PICKED_IMAGES) throw CoreFailure("ATTACHMENT_BATCH_LIMIT", "")
     val inputs = mutableListOf<AttachmentInput>()

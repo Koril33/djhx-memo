@@ -837,14 +837,29 @@ summary:active {
   max-width: 100%;
   min-width: min(100%, 7rem);
   min-height: 2.4rem;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 65dvh;
   background: var(--secondary);
   border-radius: var(--radius);
   vertical-align: middle;
 }
-.attachment-image-content {
-  display: block;
-  max-width: 100%;
+/* The minimum width belongs to the tap target. Sizing a 16 px icon
+   against that width would stretch it and push later rows off screen. */
+.attachment-image::before {
+  content: '';
+  grid-area: 1 / 1;
+  width: min(100%, var(--image-width));
+  aspect-ratio: var(--image-ratio);
   max-height: 65dvh;
+}
+.attachment-image .attachment-image-content {
+  position: absolute;
+  inset: 0;
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 .attachment-image.attachment-ready .attachment-load,
@@ -856,6 +871,11 @@ summary:active {
   display: inline;
 }
 .attachment-load {
+  grid-area: 1 / 1;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   padding: 0.4rem;
   color: var(--muted);
 }
@@ -876,15 +896,6 @@ summary:active {
   font-size: 0.94rem;
   margin-bottom: 0.45rem;
 }
-.outline-heading {
-  display: block;
-  padding: 0.35rem 0.25rem 0.35rem calc(0.25rem + (var(--outline-level) - 1) * 0.4rem);
-  width: 100%;
-  text-align: start;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-}
-
 .settings-sheet {
   position: fixed;
   inset: 0;

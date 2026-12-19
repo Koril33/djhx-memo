@@ -395,6 +395,45 @@ describe('edit commit buffer', () => {
     expect(editor.status).toBe('保存失败');
     editor.dispose();
   });
+  it('updates sync status for the exact commit without replacing the composition buffer', async () => {
+    const { editor, invoke } = setup(async () => note('unexpected'));
+    const saved = { ...note('body', '4'), sync_state: 'pending' };
+    await editor.open(saved);
+    editor.setComposing(true);
+    editor.edit('body 输入');
+    const revision = editor.inputRevision;
+    for (const update of [
+      { ...saved, id: 'another' },
+      { ...saved, generation: '3' },
+      { ...saved, content: 'not the same document' },
+      { ...saved, deleted: true },
+    ])
+      editor.acceptRemote({ ...update, sync_state: 'synced' });
+    expect(editor.note).toBe(saved);
+    editor.acceptRemote({ ...saved, sync_state: 'synced' });
+    expect(editor.note).toEqual({ ...saved, sync_state: 'synced' });
+    expect(editor.content).toBe('body 输入');
+    expect(editor.committed).toBe('body');
+    expect(editor.inputRevision).toBe(revision);
+    expect(editor.composing).toBe(true);
+    expect(editor.unsaved).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+    editor.dispose();
+  });
+
+  it('can publish the saved generation when only its acknowledgement advances', async () => {
+    const { editor } = setup(async () => ({ ...note('current', '5'), sync_state: 'pending' }));
+    await editor.open(note('old', '4'));
+    editor.edit('current');
+    await editor.flush();
+    expect(editor.note?.sync_state).toBe('pending');
+    editor.acceptRemote({ ...note('current', '5'), sync_state: 'synced' });
+    expect(editor.note?.sync_state).toBe('synced');
+    expect(editor.note?.generation).toBe('5');
+    expect(editor.unsaved).toBe(false);
+    editor.dispose();
+  });
+
   it('ignores a late list response from before the latest committed generation', async () => {
     const { editor } = setup(async (req) => note(req.content as string, '5'));
     await editor.open(note());

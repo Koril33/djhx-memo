@@ -5,6 +5,7 @@
   import type { CodeHighlights } from './lib/code-highlights';
   import { onMount } from 'svelte';
   import { DocumentStates } from './lib/document-states';
+  import { claimSourceScroll } from './lib/split-scroll';
   import { drawnSelection } from './lib/drawn-selection';
   import { generatedImageBlob, readClipboardBlob } from './lib/webkitPaste';
   import { LintController, type LintState } from './lib/lint-controller';
@@ -80,21 +81,6 @@
   const lintConfig = new Compartment();
   const lintController = new LintController((next) => {
     lintState = next;
-    // Never mutate decorations during IME composition: WebView2/Chromium can
-    // re-anchor the composition window when the content DOM shifts mid-compose.
-    // compositionStarted covers the compositionstart→first-DOM-change window
-    // that view.composing misses.
-    if (view && lintModule && !view.compositionStarted)
-      view.dispatch({
-        effects: lintModule.setDiagnosticsEffect.of(
-          next.issues.map((issue) => ({
-            from: issue.from,
-            to: issue.to,
-            severity: 'warning' as const,
-            message: `${issue.rule} · ${ruleDescriptions[issue.rule]?.[language === 'zh-CN' ? 0 : 1] ?? issue.rule}`,
-          })),
-        ),
-      });
   });
   async function configureLint(enabled: boolean) {
     if (!enabled) {
@@ -117,7 +103,17 @@
   $: t = createTranslator(language);
   $: if (view) void configureLint(lintEnabled);
   $: lintController.update(value, lintEnabled, composing);
-  $: if (view && lintEnabled && lintModule && language && !composing) {
+  // compositionStarted also covers the interval before the first IME candidate.
+  // A paused or pending check should not dispatch an empty transaction per key.
+  $: if (
+    view &&
+    lintEnabled &&
+    lintModule &&
+    language &&
+    !composing &&
+    !view.compositionStarted &&
+    (lintState.issues.length || lintModule.diagnosticCount(view.state))
+  ) {
     view.dispatch({
       effects: lintModule.setDiagnosticsEffect.of(
         lintState.issues.map((issue) => ({
@@ -234,7 +230,7 @@
             update.docChanged &&
             !update.transactions.every((t) => t.annotation(Transaction.remote))
           ) {
-            onEdit(update.state.doc.toString());
+            onEdit(documentStates.read(update.state.doc));
           }
         }),
         EditorView.domEventHandlers({
@@ -375,6 +371,7 @@
             new SearchQuery({ search: query, literal: true, caseSensitive: false }),
           ),
         });
+        claimSourceScroll(editor);
         findNext(editor);
         editor.focus();
       },
@@ -382,8 +379,18 @@
     });
     onOutlineApi?.({
       jump(line) {
-        if (!view || view.state.doc.toString() !== value.replace(/\r\n?/g, '\n')) return;
+        if (
+          !view ||
+          composing ||
+          view.compositionStarted ||
+          !Number.isSafeInteger(line) ||
+          line < 0 ||
+          line >= view.state.doc.lines ||
+          documentStates.read(view.state.doc) !== normalizedValue
+        )
+          return;
         const pos = view.state.doc.line(line + 1).from;
+        claimSourceScroll(view, pos);
         view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
         view.focus();
       },
@@ -403,21 +410,18 @@
     };
   });
 
+  $: normalizedValue = value.replace(/\r\n?/g, '\n');
   $: if (view && !composing && !view.compositionStarted) {
-    const normalized = value.replace(/\r\n?/g, '\n');
-    const saved = documentStates.activate(
+    const saved = documentStates.activateView(
       documentId,
       documentGeneration,
-      normalized,
+      normalizedValue,
       cacheable,
-      view.state,
-      view.scrollDOM.scrollTop,
-      view.scrollDOM.scrollLeft,
-      view.scrollSnapshot(),
+      view,
       createdFromDraft,
     );
     if (saved !== undefined && !view.compositionStarted) {
-      const installed = saved?.state ?? createDocument(normalized);
+      const installed = saved?.state ?? createDocument(normalizedValue);
       view.setState(installed);
       // Pixel offsets drift while CodeMirror measures virtualized lines. Its snapshot
       // anchors restoration to a document position and survives height estimation.
@@ -434,11 +438,10 @@
       view = view;
     }
   }
-  $: normalizedValue = value.replace(/\r\n?/g, '\n');
-  $: if (view && view.state.doc.toString() !== normalizedValue) {
+  $: if (view && !composing && !view.compositionStarted) {
     // CodeMirror owns composition. A state/event refresh must not interrupt the IME.
-    if (!view.compositionStarted && !composing) {
-      const current = view.state.doc.toString();
+    const current = documentStates.read(view.state.doc);
+    if (current !== normalizedValue) {
       let from = 0;
       let to = current.length;
       let end = normalizedValue.length;
@@ -455,11 +458,22 @@
       });
     }
   }
-  $: if (view && !composing && view.state.doc.toString() === normalizedValue) {
-    const marks = highlights?.source_spans.map(({ start, end, kind }) =>
-      Decoration.mark({ class: `code-token-${kind}` }).range(start, end),
-    );
-    view.dispatch({ effects: setCodeColors.of(marks ? Decoration.set(marks) : Decoration.none) });
+  $: if (
+    view &&
+    !composing &&
+    !view.compositionStarted &&
+    documentStates.read(view.state.doc) === normalizedValue
+  ) {
+    // A document change already clears this field. Most plain and long notes
+    // never need a second transaction to clear the same empty decorations.
+    if (highlights?.source_spans.length || view.state.field(codeColors).size) {
+      const marks = highlights?.source_spans.map(({ start, end, kind }) =>
+        Decoration.mark({ class: `code-token-${kind}` }).range(start, end),
+      );
+      view.dispatch({
+        effects: setCodeColors.of(marks?.length ? Decoration.set(marks) : Decoration.none),
+      });
+    }
   }
   $: if (view) view.dispatch({ effects: writable.reconfigure(EditorState.readOnly.of(readonly)) });
   // Reconfigure this compartment; the document, selection, undo history and IME view stay alive.
@@ -537,7 +551,14 @@
           type="button"
           class="lint-issue"
           on:click={() => {
-            if (!view || view.state.doc.toString() !== value.replace(/\r\n?/g, '\n')) return;
+            if (
+              !view ||
+              composing ||
+              view.compositionStarted ||
+              documentStates.read(view.state.doc) !== normalizedValue
+            )
+              return;
+            claimSourceScroll(view);
             view.dispatch({
               selection: { anchor: issue.from, head: issue.to },
               scrollIntoView: true,

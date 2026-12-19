@@ -14,8 +14,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Only isolated device fixtures can override identity for a real upgrade preflight.
-        versionCode = if (project.hasProperty("isolatedValidation")) providers.gradleProperty("updateTestVersionCode").orNull?.toInt() ?: 41 else 41
-        versionName = if (project.hasProperty("isolatedValidation")) providers.gradleProperty("updateTestVersionName").orNull ?: "0.3.10" else "0.3.10"
+        versionCode = if (project.hasProperty("isolatedValidation")) providers.gradleProperty("updateTestVersionCode").orNull?.toInt() ?: 42 else 42
+        versionName = if (project.hasProperty("isolatedValidation")) providers.gradleProperty("updateTestVersionName").orNull ?: "0.3.11" else "0.3.11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         providers.environmentVariable("DJHX_ANDROID_TEST_SERVER_URL").orNull?.let {
             testInstrumentationRunnerArguments["serverUrl"] = it
@@ -48,8 +48,18 @@ android {
             manifestPlaceholders["appLabel"] = "DJHX MEMO Debug"
         }
         release {
-            isMinifyEnabled = false
-            if (!System.getenv("DJHX_ANDROID_KEYSTORE").isNullOrBlank()) signingConfig = signingConfigs.getByName("distribution")
+            val preview = project.hasProperty("previewApk")
+            isMinifyEnabled = !preview || !project.hasProperty("previewUnoptimized")
+            isShrinkResources = isMinifyEnabled && (!preview || !project.hasProperty("previewKeepResources"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (preview) {
+                // A side-by-side QA package must never use the distribution identity or signing key.
+                applicationIdSuffix = ".preview311"
+                manifestPlaceholders["appLabel"] = "DJHX MEMO Preview"
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (!System.getenv("DJHX_ANDROID_KEYSTORE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("distribution")
+            }
         }
     }
     sourceSets["main"].java.srcDir("build/generated/uniffi")

@@ -1,9 +1,11 @@
 import { icons } from './icons';
 import { createTranslator, type Language } from './i18n';
-import { Marked, type Tokens, type Token } from 'marked';
+import type { Tokens, Token } from 'marked';
+import { createMarkdownParser, lineBreaks } from './markdown-parser';
 import type { CodeHighlights } from './code-highlights';
-import { prepareAttachmentSource, type ImageNode } from './attachment-preview';
+import { normalizedNodes, prepareAttachmentSource, type ImageNode } from './attachment-preview';
 import { taskMarker } from './preview-state';
+import { privateImage, decodeDestination } from './private-image';
 
 export function escapeHtml(value: string): string {
   return value.replace(
@@ -52,12 +54,6 @@ function ownCheckbox(item: Tokens.ListItem): LocatedCheckbox | undefined {
   if (token?.type === 'checkbox') return token as LocatedCheckbox;
 }
 
-function lineBreaks(raw: string): number {
-  let count = 0;
-  for (let index = raw.indexOf('\n'); index !== -1; index = raw.indexOf('\n', index + 1)) count++;
-  return count;
-}
-
 /** Block token ranges and list-item ranges are sequential. Marked removes quote
  * prefixes and list indentation while retaining physical line breaks. The
  * synthetic task token and its optional paragraph wrapper own no extra lines.
@@ -88,8 +84,30 @@ function taskContent(item: Tokens.ListItem): Token[] {
     : rest;
 }
 
+/** The markup is produced by the safe renderer, without the volatile source range. */
+export interface PreviewBlock {
+  body: string;
+  from: number;
+  to: number;
+  plain: boolean;
+}
+
+export function blockHtml(block: PreviewBlock): string {
+  return block.body.replace(
+    /^<([a-z][\w-]*)(?=[\s>])/,
+    `$& data-source-from="${block.from}" data-source-to="${block.to}"`,
+  );
+}
+
 /** Generated markup is the only HTML admitted to the preview. Raw Markdown HTML is escaped. */
-export function renderMarkdown(
+export function renderMarkdown(...args: Parameters<typeof renderBlocks>): string {
+  return renderBlocks(...args)
+    .map(blockHtml)
+    .join('');
+}
+
+/** Always lex the entire document so references and block boundaries remain global. */
+export function renderBlocks(
   source: string,
   interactive = true,
   previewVersion = '',
@@ -97,14 +115,16 @@ export function renderMarkdown(
   highlights?: CodeHighlights,
   images: readonly ImageNode[] = [],
   resolveImage?: (destination: string, alt: string) => Omit<ImageNode, 'start' | 'end'> | null,
-): string {
+  localStatus?: 'preparing' | 'failed' | 'ready',
+): PreviewBlock[] {
   const normalized = source.replace(/\r\n?/g, '\n');
-  // Signed native offsets name the original saved source. Never apply them
-  // after a normalization that changed its UTF-16 offsets.
-  const layout = prepareAttachmentSource(normalized, source === normalized ? images : []);
+  const layout = prepareAttachmentSource(
+    normalized,
+    source === normalized ? images : normalizedNodes(source, images),
+  );
   source = layout.transformed;
   const t = createTranslator(language);
-  const parser = new Marked({ gfm: true, breaks: false, async: false });
+  const parser = createMarkdownParser();
   const codeBlocks = new Map(
     highlights?.blocks.map((block) => [
       `${block.language}\0${block.code.replace(/\n$/, '')}`,
@@ -134,15 +154,49 @@ export function renderMarkdown(
       image({ href, text }: Tokens.Image) {
         const node = layout.markers.get(href) ?? resolveImage?.(href, text);
         if (!node) {
-          return `<span class="blocked-image">[${t('imageLabel')}: ${escapeHtml(text || t('imageBlocked'))}]</span>`;
+          // URI recognition is for placeholder text and bounded geometry only.
+          // A desktop image URL still requires an exact, core-verified node.
+          const alt = escapeHtml(text);
+          const hint = privateImage(href);
+          if (hint && localStatus === 'preparing') {
+            const w = Math.min(2048, hint.width ?? 0);
+            const h = Math.min(2048, hint.height ?? 0);
+            const box =
+              w && h
+                ? ` style="display:inline-grid;place-items:center;width:min(100%,${w}px);max-height:34rem;aspect-ratio:${w}/${h};overflow:hidden"`
+                : '';
+            return `<span class="blocked-image" data-attachment-alt="${alt}"${box}>${t('attachmentPreparing')}</span>`;
+          }
+          const reason = hint
+            ? t('attachmentUnavailable')
+            : /^djhx:/i.test(decodeDestination(href))
+              ? t('attachmentInvalid')
+              : null;
+          const label = reason
+            ? reason + (alt ? `: ${alt}` : '')
+            : `${t('imageLabel')}: ${alt || t('imageBlocked')}`;
+          const retry =
+            hint && (localStatus === 'failed' || localStatus === 'ready')
+              ? `<button class="attachment-retry" type="button" data-attachment-retry>${t('previewRetry')}</button>`
+              : '';
+          return `<span class="blocked-image" data-attachment-alt="${alt}">[${label}]${retry}</span>`;
         }
         const alt = escapeHtml(node.alt);
         const unavailable = escapeHtml(t('attachmentUnavailable'));
-        if (!node.url)
-          return `<span class="blocked-image" data-attachment-missing data-attachment-alt="${alt}">[${unavailable}${alt ? `: ${alt}` : ''}]</span>`;
+        if (!node.url && !node.slot) {
+          const retry =
+            localStatus === 'ready'
+              ? `<button class="attachment-retry" type="button" data-attachment-retry>${t('previewRetry')}</button>`
+              : '';
+          return `<span class="blocked-image" data-attachment-missing data-attachment-alt="${alt}">[${unavailable}${alt ? `: ${alt}` : ''}]${retry}</span>`;
+        }
         const width = Math.max(1, Math.min(2048, Math.floor(node.width ?? 1)));
         const height = Math.max(1, Math.min(2048, Math.floor(node.height ?? 1)));
-        return `<span class="attachment-image" data-attachment-url="${escapeHtml(node.url)}" data-attachment-alt="${alt}" data-attachment-view="${escapeHtml(t('viewImage'))}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
+        const intrinsic = node.width && node.height ? '' : ' data-unknown-size';
+        const binding = node.slot
+          ? `data-attachment-slot="${escapeHtml(node.slot)}"`
+          : `data-attachment-url="${escapeHtml(node.url!)}"`;
+        return `<span class="attachment-image"${intrinsic} ${binding} data-attachment-alt="${alt}" data-attachment-view="${escapeHtml(t('viewImage'))}" style="--image-width:${width}px;--image-ratio:${width}/${height}"><button type="button" class="attachment-load" aria-label="${escapeHtml(t('attachmentLoad'))}${alt ? `: ${alt}` : ''}"><span class="attachment-wait">${escapeHtml(t('attachmentLoad'))}</span><span class="attachment-error">${unavailable}</span></button></span>`;
       },
       link({ href, tokens }: Tokens.Link) {
         const url = safeUrl(href);
@@ -151,13 +205,16 @@ export function renderMarkdown(
         const anchor = (label: string) =>
           `<a href="${target}" rel="noreferrer noopener">${label}</a>`;
         const label = this.parser.parseInline(tokens);
-        if (!label.includes('<span class="attachment-image"')) return anchor(label);
+        const includesAction = (part: string) =>
+          part.includes('<span class="attachment-image"') ||
+          part.includes(' data-attachment-retry>');
+        if (!includesAction(label)) return anchor(label);
         // Keep the image's load and viewer actions out of the surrounding
         // anchor, while retaining the original link for surrounding text.
         return tokens
           .map((token) => {
             const part = this.parser.parseInline([token]);
-            return part.includes('<span class="attachment-image"')
+            return includesAction(part)
               ? `<span data-attachment-link="${target}">${part}</span>`
               : anchor(part);
           })
@@ -181,15 +238,22 @@ export function renderMarkdown(
   // quotes remain one source block, with local interpolation for their height.
   // Offsets come from token.raw, never from searching repeated paragraph text.
   let position = 0;
-  return tokens
-    .map((token) => {
-      const from = position;
-      position += token.raw.length;
-      const html = parser.parser([token]);
-      return html.replace(
-        /^<([a-z][\w-]*)(?=[\s>])/,
-        `$& data-source-from="${layout.originalOffset(from)}" data-source-to="${layout.originalOffset(position)}"`,
-      );
-    })
-    .join('');
+  const blocks: PreviewBlock[] = [];
+  for (const token of tokens) {
+    const from = position;
+    position += token.raw.length;
+    const body = parser.parser([token]);
+    if (!body) continue;
+    blocks.push({
+      body,
+      from: layout.originalOffset(from),
+      to: layout.originalOffset(position),
+      plain:
+        token.type === 'paragraph' &&
+        (token as Tokens.Paragraph).tokens.every(
+          (item) => item.type === 'text' && !item.tokens?.length,
+        ),
+    });
+  }
+  return blocks;
 }

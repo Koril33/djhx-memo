@@ -92,7 +92,7 @@ internal fun clippedRange(range: IntRange, visible: IntRange): IntRange? {
  * comparison rejects late results after the buffer, query or editor text changed.
  */
 internal class SourceFindHost(
-    private val editor: EditText,
+    val editor: EditText,
     private val viewport: ScrollView,
     private var highlightColor: Int
 ) {

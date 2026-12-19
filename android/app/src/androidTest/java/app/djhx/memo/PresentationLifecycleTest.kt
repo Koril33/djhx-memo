@@ -196,22 +196,24 @@ class PresentationLifecycleTest {
         }
     }
 
-    // Android 15 起全屏设置与主窗口都要覆盖系统栏。Compose 以整 dp 测量，允许不足 1 dp 的取整误差。
+    // native-settings 规定设置与主列表共用 Activity 窗口，系统栏样式随主题切换。
     @SdkSuppress(minSdkVersion = 35)
     @Test
-    fun settingsCoverTheHostAndBothWindowsTrackTheSelectedTheme() {
+    fun settingsStayInTheHostAndSystemBarsTrackTheSelectedTheme() {
         val context = ApplicationProvider.getApplicationContext<MemoApplication>()
         val original = PresentationStore(context).preferences
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { it.presentation.update(DisplayPreferences("en", "light", "Asia/Shanghai")) }
+                waitFor { visibleText("More") != null }
+                val windowId = checkNotNull(visibleText("More")).windowId
                 clickText("More")
                 clickText("Settings")
                 waitFor { visibleText("Close settings") != null }
-                assertSettingsWindow(scenario, light = true)
+                assertSettingsWindow(scenario, windowId, light = true)
                 clickText("Appearance")
                 clickText("Dark")
-                assertSettingsWindow(scenario, light = false)
+                assertSettingsWindow(scenario, windowId, light = false)
                 clickText("Close settings")
             }
         } finally {
@@ -219,24 +221,22 @@ class PresentationLifecycleTest {
         }
     }
 
-    private fun assertSettingsWindow(scenario: ActivityScenario<MainActivity>, light: Boolean) {
-        val flag = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+    private fun assertSettingsWindow(scenario: ActivityScenario<MainActivity>, windowId: Int, light: Boolean) {
+        val flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         waitFor {
+            if (visibleText("Close settings")?.windowId != windowId) return@waitFor false
             var matches = false
             scenario.onActivity { activity ->
                 val host = activity.window.decorView
-                val dialog = WindowInspector.getGlobalWindowViews().firstOrNull { it !== host && it.hasWindowFocus() }
-                    ?: return@onActivity
-                val tolerance = host.resources.displayMetrics.density
-                val flags = (dialog.layoutParams as WindowManager.LayoutParams).flags
-                matches = kotlin.math.abs(host.width - dialog.width) <= tolerance &&
-                    kotlin.math.abs(host.height - dialog.height) <= tolerance &&
-                    flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0 &&
-                    flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND == 0 &&
-                    listOf(host, dialog).all { view ->
-                        val appearance = view.windowInsetsController?.systemBarsAppearance ?: return@all false
-                        (appearance and flag != 0) == light
-                    }
+                val screen = activity.windowManager.currentWindowMetrics.bounds
+                val appearance = host.windowInsetsController?.systemBarsAppearance ?: return@onActivity
+                val attributes = activity.window.attributes.flags
+                matches = host.width == screen.width() && host.height == screen.height() &&
+                    host.hasWindowFocus() && WindowInspector.getGlobalWindowViews().none { it !== host && it.hasWindowFocus() } &&
+                    attributes and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0 &&
+                    attributes and WindowManager.LayoutParams.FLAG_DIM_BEHIND == 0 &&
+                    (appearance and flags) == (if (light) flags else 0)
             }
             matches
         }

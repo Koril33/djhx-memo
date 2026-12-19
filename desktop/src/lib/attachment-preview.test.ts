@@ -1,8 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { prepareAttachmentSource, type ImageNode } from './attachment-preview';
+import { admitPreview, prepareAttachmentSource, type ImageNode } from './attachment-preview';
 import { renderMarkdown } from './markdown';
 
 const url = 'djhx-image://localhost/11111111-1111-4111-8111-111111111111';
+
+describe('bounded viewport admission', () => {
+  const images = (count: number, side: number) =>
+    Array.from(
+      { length: count },
+      () =>
+        ({
+          querySelector: () => ({ naturalWidth: side, naturalHeight: side }),
+        }) as unknown as HTMLElement,
+    );
+  it('admits ten small occurrences without trusting the source dimensions', () => {
+    const all = images(10, 16);
+    expect(admitPreview(all, () => {}, false)).toBe(true);
+    expect(admitPreview(images(16, 16), () => {}, false)).toBe(false);
+    const files = new WeakMap<HTMLElement, Blob>();
+    expect(admitPreview(all, () => {}, false, files)).toBe(false);
+    for (const item of all) files.set(item, new Blob(['small']));
+    expect(admitPreview(all, () => {}, false, files)).toBe(true);
+  });
+  it('only evicts the oldest decoded preview on an explicit click at capacity', () => {
+    const full = images(4, 2048);
+    const removed: HTMLElement[] = [];
+    expect(admitPreview(full, (item) => removed.push(item), false)).toBe(false);
+    expect(removed).toHaveLength(0);
+    expect(admitPreview(full, (item) => removed.push(item), true)).toBe(true);
+    expect(removed).toEqual([full[0]]);
+  });
+});
 
 function node(source: string, value: string, alt = '测试'): ImageNode {
   const start = source.indexOf(value);
@@ -10,6 +38,34 @@ function node(source: string, value: string, alt = '测试'): ImageNode {
 }
 
 describe('native image occurrence projection', () => {
+  it('projects CRLF without moving grants to a lookalike or splitting a line break', () => {
+    const reference = '![a\r\nb](ref)';
+    const source = '🙂\r\n\r\n' + reference + '\r\n\r\n' + reference;
+    const image = node(source, reference);
+    const html = renderMarkdown(source, true, 'v1', 'en', undefined, [image]);
+    expect(html.match(/data-attachment-url=/g)).toHaveLength(1);
+    expect(html).toContain('data-source-from="4"');
+    expect(
+      renderMarkdown(source, true, 'v1', 'en', undefined, [{ ...image, end: image.start + 4 }]),
+    ).not.toContain('data-attachment-url');
+  });
+
+  it('allows one explicit preparation retry for verified missing local nodes', () => {
+    const source = '![x](one)';
+    expect(
+      renderMarkdown(
+        source,
+        true,
+        'v1',
+        'en',
+        undefined,
+        [{ ...node(source, source), url: null }],
+        undefined,
+        'ready',
+      ),
+    ).toContain('data-attachment-retry');
+  });
+
   it('uses the exact UTF-16 occurrence without accepting a lookalike or raw HTML image', () => {
     const reference = '![known][img]';
     // A user may type a URI equal to one of the native resources; this never

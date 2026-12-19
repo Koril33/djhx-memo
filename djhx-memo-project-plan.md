@@ -2,6 +2,10 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
+## 0.3.11 编辑、图片和分享
+
+本版覆盖桌面、Web 与 Android 的编辑、图片预览和单篇分享体验。首行仅作视觉强调，继续允许空行和图片。长文编辑与大纲、图片刷新、公开链接及 Android 系统收发见[产品规范](spec/client/experience-0.3.11.md)、[分轮验证](docs/client-0.3.11-development.md)和[发行前复核](docs/reviews/0.3.11-release.md)。正式制品与公开状态以[发行记录](docs/releases/)为准。
+
 ## 0.3.10 开发
 
 编辑器支持批量插图，桌面和 Web 拖入时提示落点。各端缩短导出菜单。Android 修复设置页跳动与底部透出列表，精简编辑菜单，支持账号笔记列表下拉同步。详见[图片输入](spec/client/image-input.md)、[列表操作](spec/client/list-actions.md)、[原生设置](spec/client/native-settings.md)和[开发验证及交叉评审](docs/reviews/0.3.10-development.md)。

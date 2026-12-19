@@ -1,0 +1,22 @@
+<resources>
+    <string name="tool_heading">Heading</string>
+    <string name="tool_task">Checklist</string>
+    <string name="tool_bold">Bold</string>
+    <string name="tool_italic">Italic</string>
+    <string name="tool_bullet">Bulleted list</string>
+    <string name="tool_number">Numbered list</string>
+    <string name="tool_link">Insert link</string>
+    <string name="tool_inline">Inline code</string>
+    <string name="tool_block">Code block</string>
+    <string name="tool_quote">Quote</string>
+    <string name="tool_strike">Strikethrough</string>
+    <string name="tool_table">Insert table</string>
+    <string name="tool_rule">Horizontal rule</string>
+    <string name="tool_undo">Undo edit</string>
+    <string name="tool_redo">Redo edit</string>
+    <string name="tool_heading_plain">Body text</string>
+    <string name="tool_heading_level">Heading %1$d</string>
+    <string name="tool_header">Column</string>
+    <string name="tool_empty">No edit to undo or redo</string>
+    <string name="tool_rejected">Cannot format this selection. Try an empty line or a shorter passage.</string>
+</resources>

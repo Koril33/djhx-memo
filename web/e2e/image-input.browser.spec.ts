@@ -64,8 +64,27 @@ test.describe('batch images', () => {
         /Before [0-9a-f]+\n\n!\[\]\(djhx:attachment\/sha256\/[a-f0-9]{64}\?h=12&w=16\)\n\n!\[\]\(djhx:attachment\/sha256\/[a-f0-9]{64}\?h=12&w=27\)$/,
       );
     await expect(page.getByTestId('save-status')).toHaveText(/Saved to server|已保存到服务器/);
+    const markdown = await contents();
     await editor.press('Control+z');
     await expect.poll(contents).toBe(text);
+
+    // Reuse the real uploaded bytes. Ten duplicate occurrences must coexist,
+    // and a trailing edit must not detach the first image or fetch it again.
+    const image = markdown.split('\n\n')[1];
+    await editor.fill([text, image.repeat(10), 'End'].join('\n\n'));
+    await page.locator('.split-button').click();
+    const preview = page.getByTestId('note-preview');
+    const thumbnails = preview.locator('.attachment-ready img');
+    await expect(thumbnails).toHaveCount(10);
+    const first = await thumbnails.first().elementHandle();
+    const src = await thumbnails.first().getAttribute('src');
+    await editor.press('Control+End');
+    await editor.pressSequentially('xyz', { delay: 100 });
+    await expect(preview).toContainText('Endxyz');
+    await expect(thumbnails).toHaveCount(10);
+    expect(await first!.evaluate((image) => image.isConnected)).toBe(true);
+    expect(await thumbnails.first().getAttribute('src')).toBe(src);
+    await first!.dispose();
   });
 
   test('checks the batch limit against valid Markdown attachment nodes only', async ({ page }) => {

@@ -7,11 +7,13 @@
   import type { EditorView } from '@codemirror/view';
   import { Transaction } from '@codemirror/state';
   import { isolateHistory } from '@codemirror/commands';
+  import OutlineList from './OutlineList.svelte';
   import { splitScroll } from './lib/split-scroll';
   import { installImageDrop, type DroppedImage, type NativeImageDrop } from './lib/image-drop';
   import GlobalSearch from './GlobalSearch.svelte';
   import Help from './Help.svelte';
   import ShareDialog from './ShareDialog.svelte';
+  import { nativeCopy } from './lib/native-copy';
   import ImageStorage from './ImageStorage.svelte';
   import StorageBackup from './StorageBackup.svelte';
   import ScheduledBackup from './ScheduledBackup.svelte';
@@ -40,17 +42,30 @@
     coreErrorText,
     decodeCore,
   } from './lib/bridge';
-  import { previewFrameKey, type ImageNode } from './lib/attachment-preview';
+  import { previewFrameKey } from './lib/attachment-preview';
+  import { ImageLayouts } from './lib/image-layout';
+  import {
+    frameForPreview,
+    withdrawImages,
+    NativeFrames,
+    type ImageFrame,
+  } from './lib/native-frames';
+  import { previewQueue } from './lib/preview-queue';
   import { previewContent } from './lib/preview-content';
   import { imageActions } from './lib/image-actions';
   import { nativePictures } from './lib/native-pictures';
   import { EditorSession } from './lib/editor-session';
   import { StatusRefresh, type RefreshIssue, type RefreshRequest } from './lib/status-refresh';
   import { NoteNavigation } from './lib/note-navigation';
+  import { draftTitle, noteExcerpt, sameNoteList } from './lib/note-list';
+  import { SectionAnchors, SectionNavigation } from './lib/section-navigation';
+  import PreviewFind from './PreviewFind.svelte';
+  import { previewSelection } from './lib/preview-selection';
   import { DraftFocus, trayRestoreTimeoutMs, waitForTrayPaint } from './lib/draft-focus';
-  import { renderMarkdown } from './lib/markdown';
+  import { ProjectionController, type DisplayedDocument } from './lib/projection-controller';
   import { clearRevoking, receiptIsCurrent } from './lib/devices';
-  import { locateHeadings, type Heading } from './lib/headings';
+  import type { Heading } from './lib/headings';
+  import { characterCount } from './lib/character-count';
   import type { CodeHighlights } from './lib/code-highlights';
   import { isLargeNote } from './lib/note-size';
   import {
@@ -102,25 +117,95 @@
   let preferenceTransfer = false;
   let transferCanceled = false;
   let purgeConfirmation: { id: string; profile: string; generation: string } | null = null;
-  let shareTarget: ShareTarget | null = null;
+  type ShareSelection = ShareTarget & {
+    snapshot?: {
+      source: string;
+      title: string;
+      document: number;
+      unsaved: boolean;
+      inputRevision: number;
+      selection?: string;
+      prepare: ReturnType<typeof nativeCopy>;
+    };
+  };
+  let shareTarget: ShareSelection | null = null;
   $: if (
     shareTarget &&
-    (state?.share_session !== shareTarget.session ||
-      (!shareTarget.note && (!settings || settingsTab !== 'sync')))
+    (state?.profile.id !== shareTarget.profile ||
+      (state?.share_session ?? '') !== shareTarget.session ||
+      (shareTarget.snapshot
+        ? activeMismatch ||
+          editor.note?.deleted ||
+          state?.profile.read_only ||
+          shareTarget.snapshot.document !== documentKey ||
+          shareTarget.snapshot.selection !== state?.attachments?.selection_revision ||
+          (shareTarget.note && editor.note?.id !== shareTarget.note.id)
+        : !settings || settingsTab !== 'sync'))
   )
     shareTarget = null;
-  async function openShare(noteMode: boolean): Promise<void> {
-    const profile = state?.profile.id;
-    const session = state?.share_session;
-    const noteID = editor.note?.id;
-    if (!profile || !session) return;
-    if (noteMode) await editor.flush();
+
+  function shareIssue(
+    target: ShareSelection,
+    session: EditorSession,
+    sync: AppState['sync'] | undefined,
+  ) {
+    const snapshot = target.snapshot;
+    const note = session.note;
     if (
-      state?.share_session !== session ||
-      (noteMode && (!editor.note || editor.note.id !== noteID || editor.note.deleted))
+      !snapshot ||
+      session.content !== snapshot.source ||
+      session.inputRevision !== snapshot.inputRevision
+    )
+      return 'shareReview';
+    if (session.error) return 'shareSaveFailed';
+    if (session.unsaved || session.saving || session.composing) return 'shareSaving';
+    if (
+      !note ||
+      note.generation !== target.note?.generation ||
+      note.content !== snapshot.source ||
+      note.deleted ||
+      note.purge_state === 'purged' ||
+      note.purge_state === 'pending'
+    )
+      return 'shareReview';
+    if (note.sync_state === 'synced') return null;
+    if (note.sync_state === 'blocked' || sync?.state === 'error' || sync?.state === 'offline')
+      return 'shareSyncFailed';
+    return 'shareAwaiting';
+  }
+  function openShare(noteMode: boolean): void {
+    const profile = state?.profile.id;
+    const session = state?.share_session ?? '';
+    if (!state || !profile) return;
+    if (!noteMode) {
+      if (session) shareTarget = { profile, session };
+      return;
+    }
+    if (
+      editor.composing ||
+      state.profile.read_only ||
+      editor.note?.deleted ||
+      activeMismatch ||
+      !editor.content.trim()
     )
       return;
-    shareTarget = { profile, session, ...(noteMode && editor.note ? { note: editor.note } : {}) };
+    // Freeze the private copy independently of cloud publishing. In
+    // particular, opening this panel never flushes or publishes a draft.
+    const source = editor.content;
+    shareTarget = {
+      profile,
+      session,
+      note: editor.note ?? undefined,
+      snapshot: {
+        source,
+        title,
+        document: documentKey,
+        unsaved: !editor.note || editor.unsaved || editor.saving,
+        inputRevision: editor.inputRevision,
+        selection: state.attachments?.selection_revision,
+        prepare: nativeCopy(profile, editor.note, source),
+      },
+    };
   }
   function setListVisible(visible: boolean): void {
     listVisible = visible;
@@ -544,10 +629,21 @@
   }
   let query = '';
   let trash = false;
+  let sectionWaiting = false;
+  let notesList: HTMLElement;
+  const anchors = new SectionAnchors();
+  const sections = new SectionNavigation((visible) => (sectionWaiting = visible));
+  let retrySection: { target: boolean; error: unknown } | null = null;
   let mode: 'source' | 'preview' | 'split' = preferences.editorMode;
   const narrowQuery = window.matchMedia('(max-width: 850px)');
   let narrow = narrowQuery.matches;
-  $: effectiveMode = narrow && mode === 'split' ? 'source' : mode;
+  let previewPane: HTMLElement;
+  let previewFind: PreviewFind | undefined;
+  $: effectiveMode = editor.note?.deleted
+    ? 'preview'
+    : narrow && mode === 'split'
+      ? 'source'
+      : mode;
   function setEditorMode(next: 'source' | 'preview' | 'split', persist: boolean): void {
     mode = next;
     if (persist) {
@@ -763,55 +859,58 @@
       editor = editor;
     },
     () => {
+      // Only a successful local save can rebind an unsaved panel. An arbitrary
+      // remote generation (even one with equal text) still requires review.
+      const target = shareTarget;
+      const snapshot = target?.snapshot;
+      const saved = editor.note;
+      if (
+        target &&
+        snapshot?.unsaved &&
+        saved &&
+        (!target.note || target.note.id === saved.id) &&
+        snapshot.document === documentKey &&
+        snapshot.inputRevision === editor.inputRevision &&
+        snapshot.source === saved.content &&
+        saved.content === editor.content &&
+        target.profile === state?.profile.id &&
+        target.session === (state.share_session ?? '') &&
+        snapshot.selection === state.attachments?.selection_revision
+      ) {
+        shareTarget = {
+          ...target,
+          note: saved,
+          snapshot: {
+            ...snapshot,
+            unsaved: false,
+            prepare: nativeCopy(target.profile, saved, snapshot.source),
+          },
+        };
+      }
       void refreshNotes().catch(() => {});
     },
   );
 
   type ImageInsertResult = { note: Note; may_shift_color: boolean };
   type ImageReceipt = { committed: boolean; note?: Note | null; may_shift_color?: boolean };
-  let imageFrame: { key: string; nodes: ImageNode[]; carriedFrom?: string } | null = null;
-  let imageFrameKey = '';
+  let imageFrame: ImageFrame | null = null;
   let openedImageKey = '';
-  let imageSerial = 0;
   let imageInFlight = false;
-
-  async function updateImageFrame(
-    key: string,
-    profileId: string | undefined,
-    noteId: string | undefined,
-    generation: string | undefined,
-    carryFrom: string | undefined,
-  ) {
-    if (imageFrameKey === key) return;
-    imageFrameKey = key;
-    const carried = carryFrom && imageFrame?.key === carryFrom ? imageFrame.nodes : null;
-    imageFrame = carried ? { key, nodes: carried, carriedFrom: carryFrom } : null;
-    const clearing = ++imageSerial;
-    // Invalidate the resource namespace even if the next preparation fails.
-    await native('prepare_local_images', { serial: clearing, requestJson: null }).catch(() => {});
-    if (!key || key !== imageFrameKey || !profileId || !noteId || !generation) return;
-    try {
-      const { selection_revision } = await call<{ selection_revision: string }>({
-        action: 'attachment_editor_anchor',
-        profile_id: profileId,
-      });
-      if (key !== imageFrameKey) return;
-      const nodes = await native<ImageNode[]>('prepare_local_images', {
-        serial: ++imageSerial,
-        requestJson: JSON.stringify({
-          profile_id: profileId,
-          selection_revision,
-          id: noteId,
-          expected_generation: generation,
-        }),
-      });
-      if (key === imageFrameKey)
-        imageFrame = { key, nodes, carriedFrom: carried ? carryFrom : undefined };
-    } catch {
-      // Stale grants must not survive a failed refresh.
-      if (key === imageFrameKey) imageFrame = null;
-    }
-  }
+  const frames = new NativeFrames(
+    {
+      page: () => native<string>('preview_page'),
+      selection: async (profileId) =>
+        (
+          await call<{ selection_revision: string }>({
+            action: 'attachment_editor_anchor',
+            profile_id: profileId,
+          })
+        ).selection_revision,
+      prepare: (page, serial, requestJson) =>
+        native('prepare_local_images', { page, serial, requestJson }),
+    },
+    (frame) => (imageFrame = frame),
+  );
 
   const previewState = new PreviewState();
   $: previewSnapshot = previewState.capture({
@@ -820,34 +919,10 @@
     documentKey,
     noteId: editor.note?.id ?? null,
   });
-  $: imageKey =
-    effectiveMode !== 'source' &&
-    state &&
-    editor.note &&
-    editor.note.content === editor.content &&
-    editor.content.includes('![')
-      ? previewFrameKey(
-          previewSnapshot.version,
-          state.profile.id,
-          editor.note.generation,
-          state.attachments?.selection_revision ?? '0',
-          state.attachments?.revision ?? '0',
-          openedImageKey,
-        )
-      : '';
-  $: preserveImageFrame =
-    activeTaskLayout?.attachmentRevision === state?.attachments?.revision &&
-    activeTaskLayout?.selectionRevision === state?.attachments?.selection_revision
-      ? activeTaskLayout?.imageKey
-      : undefined;
-  $: void updateImageFrame(
-    imageKey,
-    state?.profile.id,
-    editor.note?.id,
-    editor.note?.generation,
-    preserveImageFrame,
-  );
-  $: outline = locateHeadings(previewSnapshot.source);
+  // A save receipt can invalidate the editor without changing its text. Keep
+  // the expensive derivations downstream of primitive, stable inputs.
+  $: countedText = editor.content;
+  $: characters = characterCount(countedText);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let highlightRequest = 0;
   let taskLayout: {
@@ -870,31 +945,138 @@
     taskLayout.source === editor.content
       ? taskLayout
       : null;
+  let painted: PreviewSnapshot | null = null;
+  const rendering = previewQueue<PreviewSnapshot>((snapshot) => (painted = snapshot));
+  $: rendering.submit(
+    previewSnapshot,
+    JSON.stringify([documentKey, previewSnapshot.profileId, effectiveMode]),
+    editor.composing,
+    effectiveMode === 'preview' ||
+      !!activeTaskLayout ||
+      !previewSnapshot.source ||
+      (effectiveMode === 'source' &&
+        (!preferences.outlineVisible || !isLargeNote(previewSnapshot.source))),
+  );
+  // submit may publish synchronously at composition end. Derive the key and
+  // revoke obsolete grants after that publication, before rendering this pass.
+  $: imageKey =
+    effectiveMode !== 'source' &&
+    !activeMismatch &&
+    state &&
+    editor.note &&
+    painted &&
+    painted.profileId === state.profile.id &&
+    painted.documentKey === documentKey &&
+    painted.noteId === editor.note.id &&
+    editor.note.content === painted.source &&
+    painted.source.includes('![')
+      ? previewFrameKey(
+          painted.version,
+          state.profile.id,
+          editor.note.generation,
+          state.attachments?.selection_revision ?? '0',
+          state.attachments?.revision ?? '0',
+          openedImageKey,
+        )
+      : '';
+  $: preserveImageFrame =
+    activeTaskLayout?.attachmentRevision === state?.attachments?.revision &&
+    activeTaskLayout?.selectionRevision === state?.attachments?.selection_revision
+      ? activeTaskLayout?.imageKey
+      : undefined;
+  $: frames.request(
+    imageKey && state && editor.note
+      ? {
+          key: imageKey,
+          profileId: state.profile.id,
+          noteId: editor.note.id,
+          generation: editor.note.generation,
+          selection: state.attachments?.selection_revision,
+          carryFrom: preserveImageFrame,
+        }
+      : null,
+  );
+  $: currentProfile = previewSnapshot.profileId;
+  const imageLayouts = new ImageLayouts();
+  $: validImages = frameForPreview(imageFrame, painted?.version, imageKey, preserveImageFrame);
+  // Separate the identity of decoded occurrences from temporary read grants.
+  // Neither a draft nor a queued projection can authorize new reads.
+  $: imageScope =
+    effectiveMode !== 'source' &&
+    !activeMismatch &&
+    state &&
+    editor.note &&
+    painted &&
+    painted.profileId === state.profile.id &&
+    painted.documentKey === documentKey &&
+    painted.noteId === editor.note.id &&
+    !editor.generationConflict &&
+    !['pending', 'purged'].includes(editor.note.purge_state ?? '')
+      ? JSON.stringify([
+          documentKey,
+          state.profile.id,
+          editor.note.id,
+          editor.note.deleted,
+          state.profile.read_only,
+          state.attachments?.selection_revision,
+          // The open viewer pins its revision until dismissal (previewFrameKey).
+          imageKey && imageKey === openedImageKey
+            ? imageKey.slice(imageKey.lastIndexOf(':') + 1)
+            : state.attachments?.revision,
+        ])
+      : '';
+  $: imageLayout = imageLayouts.project(
+    imageScope,
+    painted?.source ?? '',
+    validImages?.key === imageKey ? validImages : null,
+  );
+  $: matchingImages = !!imageLayout && imageLayouts.matches(previewSnapshot.source);
   $: scrollVersion = activeTaskLayout?.scrollVersion ?? previewSnapshot.version;
   let highlighted: { source: string; result: CodeHighlights } | undefined;
   $: highlightSource = previewSnapshot.source.replace(/\r\n?/g, '\n');
-  $: scheduleHighlight(highlightSource);
+  $: scheduleHighlight(highlightSource, editor.composing);
   $: codeHighlights = highlighted?.source === highlightSource ? highlighted.result : undefined;
-  // Source mode hides the preview pane, so skip the expensive Markdown parse/HTML
-  // generation until preview or split is actually shown. Preview/split recompute on
-  // the next render because `mode` is a reactive dependency here.
-  $: preview =
-    effectiveMode === 'source'
-      ? ''
-      : renderMarkdown(
-          previewSnapshot.source,
-          !readOnly,
-          previewSnapshot.version,
+  // The renderer may lag input. Never pass grants or task offsets across
+  // snapshots, or render the previous account while waiting for the queue.
+  let displayed: DisplayedDocument | null = null;
+  const projection = new ProjectionController((frame) => (displayed = frame));
+  $: ticket = projection.submit(
+    JSON.stringify([
+      currentProfile,
+      documentKey,
+      effectiveMode,
+      readOnly,
+      activeMismatch,
+      state?.attachments?.selection_revision,
+    ]),
+    !painted ||
+      painted.documentKey !== documentKey ||
+      painted.profileId !== currentProfile ||
+      (!preferences.outlineVisible && effectiveMode === 'source')
+      ? null
+      : {
+          source: painted.source,
+          version: painted.version,
+          interactive: !readOnly,
           language,
-          codeHighlights,
-          imageFrame && (imageFrame.key === imageKey || imageFrame.key === preserveImageFrame)
-            ? imageFrame.nodes
-            : [],
-        );
+          preview: effectiveMode !== 'source',
+          outline: preferences.outlineVisible,
+          highlights: highlighted?.source === painted.source ? highlighted.result : undefined,
+          images: imageLayout?.nodes,
+          status: imageLayout ? 'ready' : (validImages?.status ?? 'preparing'),
+        },
+  );
+  $: preview = displayed?.markup ?? '';
+  $: outline = displayed?.headings ?? [];
+  $: freshPreview =
+    !editor.composing &&
+    displayed?.ticket === ticket &&
+    painted?.version === previewSnapshot.version;
 
-  function scheduleHighlight(source: string): void {
+  function scheduleHighlight(source: string, composing: boolean): void {
     clearTimeout(highlightTimer);
     const request = ++highlightRequest;
+    if (composing) return;
     if (!source.includes('```') && !source.includes('~~~')) return;
     // Optional code coloring is skipped for large notes (D1: 128 KiB UTF-8, matching
     // the core shared highlight cap) so we never ship a full body over the bridge for
@@ -903,7 +1085,8 @@
     highlightTimer = setTimeout(async () => {
       try {
         const result = await call<CodeHighlights>({ action: 'highlight_code', source });
-        if (request === highlightRequest) highlighted = { source, result };
+        if (request === highlightRequest && (result.blocks.length || result.source_spans.length))
+          highlighted = { source, result };
       } catch {
         // Markdown remains available if optional coloring fails.
       }
@@ -960,30 +1143,14 @@
     !!editor.note?.deleted ||
     !!state?.profile.read_only ||
     (activeMismatch && !editor.composing);
+  $: currentNoteId = editor.note?.id;
   $: title =
     editor.note && editor.note.content === editor.content
       ? editor.note.title
-      : [
-          ...(editor.content
-            .split('\n')
-            .find((line) => line.trim())
-            ?.replace(/^\s*#{1,6}\s+/, '') ?? t('untitled')),
-        ]
-          .slice(0, 80)
-          .join('');
+      : draftTitle(editor.content, t('untitled'));
 
   function time(value: string | null, locale = language, zone = preferences.timeZone): string {
     return formatTime(value, locale, zone, t('noRecord'));
-  }
-  function excerpt(note: Note): string {
-    return (
-      note.content
-        .split('\n')
-        .filter((line) => line.trim())
-        .slice(1)
-        .join(' ')
-        .slice(0, 90) || ''
-    );
   }
   let helpPointerOrigin = false;
   function closeMenus(except?: Node, restoreFocus = false): void {
@@ -1033,6 +1200,7 @@
 
   async function run(work: () => Promise<void>): Promise<void> {
     if (busy || lifecyclePending) return;
+    sections.cancel();
     draftFocus.cancel();
     noteNavigation.cancel();
     busy = true;
@@ -1080,12 +1248,16 @@
         });
         if (!current()) return false;
       }
-      notes = next;
-      selection = new Set([...selection].filter((id) => next.some((n) => n.id === id)));
+      if (!sameNoteList(notes, next)) notes = next;
+      if (selection.size) {
+        const present = new Set(next.map((note) => note.id));
+        const retained = [...selection].filter((id) => present.has(id));
+        if (retained.length !== selection.size) selection = new Set(retained);
+      }
       if (selected) editor.acceptRemote(selected);
       return true;
     } catch (error) {
-      if (refresh && !current()) return false;
+      if (!current()) return false;
       throw error;
     }
   }
@@ -1095,8 +1267,17 @@
   async function readState(request: RefreshRequest): Promise<boolean> {
     const next = await call<AppState>({ action: 'state' });
     if (!request.current()) return false;
-    if (state && next.profile.id !== state.profile.id) {
+    if (
+      state &&
+      (next.profile.id !== state.profile.id ||
+        next.attachments?.selection_revision !== state.attachments?.selection_revision)
+    ) {
+      sections.cancel();
+      anchors.clear();
+      retrySection = null;
       noteNavigation.cancel();
+    }
+    if (state && next.profile.id !== state.profile.id) {
       invalidateDevices();
       if (editor.unsaved || editor.saving || editor.composing || editor.error) {
         latestState = next;
@@ -1209,6 +1390,7 @@
     },
   });
   async function selectNote(note: Note): Promise<void> {
+    sections.cancel();
     if (busy || lifecyclePending || transitioning || activeMismatch || !state || imageInFlight)
       return;
     draftFocus.cancel();
@@ -1249,6 +1431,7 @@
   }
   async function newNote(activation?: number): Promise<void> {
     if (!canCreateDraft()) return;
+    sections.cancel();
     noteNavigation.cancel();
     const request = draftFocus.begin(activation);
     draftFocusOrigin = document.activeElement;
@@ -1305,15 +1488,74 @@
     }
   }
   async function changeSection(deleted: boolean): Promise<void> {
-    setListVisible(true);
-    await editor.flush();
-    clearListActions();
-    trash = deleted;
-    query = '';
-    await editor.open(null);
-    enterWelcome();
-    documentKey++;
-    await refreshNotes();
+    if (!listVisible) setListVisible(true);
+    sections.cancel();
+    if (
+      deleted === trash ||
+      !state ||
+      busy ||
+      lifecyclePending ||
+      transitioning ||
+      activeMismatch ||
+      imageInFlight ||
+      state.sync.bootstrap
+    )
+      return;
+    draftFocus.cancel();
+    noteNavigation.cancel();
+    const profile = state.profile.id;
+    const selectionRevision = state.attachments?.selection_revision;
+    const document = documentKey;
+    retrySection = null;
+    failure = null;
+    await sections.start(
+      async (signal) => {
+        const current = () =>
+          !signal.aborted &&
+          !activeMismatch &&
+          !lifecyclePending &&
+          !transitioning &&
+          !busy &&
+          !imageInFlight &&
+          !state?.sync.bootstrap &&
+          state?.profile.id === profile &&
+          state.attachments?.selection_revision === selectionRevision &&
+          documentKey === document &&
+          trash !== deleted;
+        await editor.flush();
+        if (!current()) return;
+        // Read separately from refreshNotes so failure cannot discard the
+        // original editor, query, selection or pending save.
+        const revision = state?.event_seq;
+        const next = await call<Note[]>({
+          action: 'list',
+          profile_id: profile,
+          query: '',
+          deleted,
+        });
+        if (!current()) return;
+        const ready = () => current() && !editor.composing && !editor.unsaved && !editor.error;
+        if (!(await editor.open(null, ready))) return;
+        clearTimeout(searchTimer);
+        requestCounter++;
+        anchors.capture(notesList, trash, query);
+        trash = deleted;
+        query = '';
+        notes = next;
+        enterWelcome();
+        const committed = ++documentKey;
+        await tick();
+        if (committed !== documentKey || signal.aborted || state?.profile.id !== profile) return;
+        anchors.restore(notesList, deleted);
+        // A sync may have completed while the destination was being read.
+        if (revision !== state.event_seq) await refreshNotes();
+      },
+      (error) => {
+        if (state?.profile.id !== profile || documentKey !== document) return;
+        failure = error;
+        retrySection = { target: deleted, error };
+      },
+    );
   }
   let leaveImages: {
     profile: string;
@@ -1578,6 +1820,15 @@
   async function handlePreview(event: MouseEvent): Promise<void> {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (!freshPreview) {
+      event.preventDefault();
+      return;
+    }
+    if (target.closest('[data-attachment-retry]')) {
+      event.preventDefault();
+      frames.retryCurrent();
+      return;
+    }
     const link = target.closest<HTMLAnchorElement>('a[href]');
     if (link) {
       event.preventDefault();
@@ -1903,6 +2154,13 @@
       );
       state = latestState;
       latestState = null;
+      // A rescued switch has already installed the new profile before
+      // readState can detect it. Never reuse rows or actions across profiles.
+      notes = [];
+      clearListActions();
+      clearUndo();
+      trash = false;
+      query = '';
       editor.profileId = state.profile.id;
       activeMismatch = false;
       enterWelcome();
@@ -2041,6 +2299,7 @@
       failedRestart = false;
       $installingUpdate = true;
       $updateFeedback = '';
+      sections.cancel();
       noteNavigation.cancel();
       draftFocus.cancel();
       lifecyclePending = true;
@@ -2143,6 +2402,8 @@
     }
   }
   function search(): void {
+    sections.cancel();
+    requestCounter++;
     clearListActions();
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -2327,6 +2588,7 @@
     }, 50);
   }
   function jumpToHeading(heading: Heading): void {
+    if (!freshPreview || !outline.includes(heading)) return;
     if (effectiveMode === 'preview') {
       document
         .querySelector(`.preview-pane [data-source-from="${heading.offset}"]`)
@@ -2363,6 +2625,7 @@
   }
   async function closeCurrentDocument(): Promise<void> {
     if (transitioning) return;
+    sections.cancel();
     noteNavigation.cancel();
     transitioning = true;
     try {
@@ -2389,10 +2652,15 @@
     });
   }
   function openGlobalSearch(): void {
+    sections.cancel();
     globalSearchOpen = true;
   }
   async function openInNoteFind(replace = false): Promise<void> {
     if (!editor.note) return;
+    if (editor.note.deleted) {
+      await previewFind?.open();
+      return;
+    }
     if (mode !== 'source') {
       setEditorMode('source', false);
       await tick();
@@ -2408,22 +2676,23 @@
       !(await switchProfile(hit.profile_id, confirmed, () => openSearchResult(hit, term, true)))
     )
       return;
-    if (mode === 'preview') setEditorMode('source', false);
     await editor.flush();
     const note = await call<Note>({
       action: 'get',
       profile_id: hit.profile_id,
       id: hit.note_id,
     });
+    if (!note.deleted && mode === 'preview') setEditorMode('source', false);
     await editor.open(note);
     enterNote();
-    pendingFindQuery = term;
+    pendingFindQuery = note.deleted ? null : term;
     documentKey++;
     // A reused EditorView no longer re-registers its find API on every note.
     await tick();
-    if (findApi && state?.profile.id === hit.profile_id && editor.note?.id === hit.note_id)
-      receiveFindApi(findApi);
-    trash = hit.deleted;
+    if (state?.profile.id !== hit.profile_id || editor.note?.id !== hit.note_id) return;
+    if (note.deleted) await previewFind?.open(term);
+    else if (findApi) receiveFindApi(findApi);
+    trash = note.deleted;
     clearListActions();
     await refreshNotes();
     notice = null;
@@ -2494,6 +2763,7 @@
               return;
             }
             if (lifecyclePending) return;
+            sections.cancel();
             draftFocus.cancel();
             noteNavigation.cancel();
             lifecyclePending = true;
@@ -2560,6 +2830,10 @@
     return cleanup;
   });
   onDestroy(() => {
+    rendering.cancel();
+    projection.destroy();
+    frames.request(null);
+    sections.cancel();
     draftFocus.cancel();
     editorDisposed = true;
     statusRefresh.invalidate();
@@ -2701,7 +2975,7 @@
         aria-label={t('allNotes')}
         title={t('allNotes')}
         aria-pressed={!trash}
-        on:click={() => run(() => changeSection(false))}><Icon name="file-text" /></button
+        on:click={() => changeSection(false)}><Icon name="file-text" /></button
       >
       <button
         class="rail-button"
@@ -2709,7 +2983,7 @@
         aria-label={t('trash')}
         title={t('trash')}
         aria-pressed={trash}
-        on:click={() => run(() => changeSection(true))}><Icon name="recycle" /></button
+        on:click={() => changeSection(true)}><Icon name="recycle" /></button
       >
     </div>
     <div class="rail-bottom">
@@ -2734,6 +3008,7 @@
       <div class="list-heading">
         <div class="list-heading-main">
           <h1>{t(trash ? 'trash' : 'allNotes')}</h1>
+          {#if sectionWaiting}<span role="status" aria-label={t('opening')}>…</span>{/if}
           {#if state}<span
               class="list-space-label"
               title={profileLabel(state.profile, t, language, preferences.timeZone)}
@@ -2874,14 +3149,16 @@
         /></label
       >
     </header>
-    <div class="notes-scroll">
+    <div class="notes-scroll" bind:this={notesList}>
       {#if bootstrapInfo}
         <div class="list-empty" role="status">{t('bootstrapTitle')}</div>
       {:else}
         {#each notes as note (note.id)}
+          {@const excerpt = noteExcerpt(note.content)}
           <button
             class="note-card"
-            class:selected={selecting ? selection.has(note.id) : editor.note?.id === note.id}
+            data-note-id={note.id}
+            class:selected={selecting ? selection.has(note.id) : currentNoteId === note.id}
             aria-pressed={selecting ? selection.has(note.id) : undefined}
             on:click={() => (selecting ? toggleSelection(note.id) : selectNote(note))}
             disabled={busy}
@@ -2897,7 +3174,7 @@
               {#if note.purge_state === 'pending'}<p>
                   {t('purgePending')}
                 </p>{:else if note.purge_state === 'rejected'}<p>{t('purgeRejected')}</p>{/if}
-              {#if excerpt(note)}<p>{excerpt(note)}</p>{/if}
+              {#if excerpt}<p>{excerpt}</p>{/if}
               <div class="note-meta">
                 <time>{time(note.updated_at, language, preferences.timeZone)}</time>
                 {#if note.conflict}<span class="conflict-chip">{t('conflictCopy')}</span
@@ -2938,29 +3215,42 @@
           >{editor.note ? title : t('newDraft')}</strong
         >{/if}
       {#if editorPage !== 'welcome'}<div class="editor-actions">
-          <div class="view-switch" aria-label={t('editorMode')}>
+          {#if editor.note?.deleted}
             <button
-              class:chosen={mode === 'source'}
-              aria-label={t('source')}
-              title={t('source')}
-              aria-pressed={effectiveMode === 'source'}
-              on:click={() => setEditorMode('source', true)}><Icon name="pencil" /></button
+              class="icon-button"
+              aria-label={t('searchCurrent')}
+              title={t('searchCurrent')}
+              on:click={() => openInNoteFind()}><Icon name="search" /></button
             >
-            <button
-              class:chosen={mode === 'preview'}
-              aria-label={t('preview')}
-              title={t('preview')}
-              aria-pressed={effectiveMode === 'preview'}
-              on:click={() => setEditorMode('preview', true)}><Icon name="eye" /></button
-            >
-            <button
-              class:chosen={mode === 'split'}
-              aria-label={t('split')}
-              title={t('split')}
-              aria-pressed={effectiveMode === 'split'}
-              on:click={() => setEditorMode('split', true)}><Icon name="columns-2" /></button
-            >
-          </div>
+          {:else}
+            <div class="view-switch" aria-label={t('editorMode')}>
+              <button
+                class:chosen={mode === 'source'}
+                aria-label={t('source')}
+                title={t('source')}
+                aria-pressed={effectiveMode === 'source'}
+                on:click={() => setEditorMode('source', true)}><Icon name="pencil" /></button
+              >
+              <button
+                class:chosen={mode === 'preview'}
+                aria-label={t('preview')}
+                title={t('preview')}
+                aria-pressed={effectiveMode === 'preview'}
+                on:click={async () => {
+                  setEditorMode('preview', true);
+                  await tick();
+                  previewPane?.focus({ preventScroll: true });
+                }}><Icon name="eye" /></button
+              >
+              <button
+                class:chosen={mode === 'split'}
+                aria-label={t('split')}
+                title={t('split')}
+                aria-pressed={effectiveMode === 'split'}
+                on:click={() => setEditorMode('split', true)}><Icon name="columns-2" /></button
+              >
+            </div>
+          {/if}
           <button
             class="icon-button"
             class:chosen={preferences.outlineVisible}
@@ -2982,7 +3272,7 @@
                 void commitPreference({ splitScrollSync: !preferences.splitScrollSync });
               }}><Icon name="arrow-down-up" size={18} /></button
             >{/if}
-          {#if preferences.markdownLintEnabled}<button
+          {#if preferences.markdownLintEnabled && !editor.note?.deleted}<button
               class="icon-button"
               aria-label={t('lintProblems')}
               title={t('lintProblems')}
@@ -3000,13 +3290,6 @@
               title={t('noteActions')}><Icon name="ellipsis" /></summary
             >
             <div class="menu-panel">
-              {#if editor.note?.deleted && editor.note.purge_state !== 'purged'}<button
-                  disabled={busy ||
-                    state?.profile.read_only ||
-                    editor.note.purge_state === 'pending'}
-                  on:click={(event) => menuAction(event, () => setDeleted(false))}
-                  ><Icon name="rotate-ccw" />{t('restoreNote')}</button
-                >{/if}
               {#if state?.attachments?.insert && !editor.note?.deleted}
                 <button
                   disabled={busy || lifecyclePending || activeMismatch}
@@ -3017,7 +3300,7 @@
               <button
                 disabled={busy || !editor.content}
                 on:click={(event) => menuAction(event, copyBuffer)}
-                ><Icon name="copy" />{t('copyText')}</button
+                ><Icon name="copy" />{t('copyMarkdownSource')}</button
               >
               <button
                 disabled={busy ||
@@ -3026,9 +3309,9 @@
                 on:click={(event) => menuAction(event, exportCurrentNote)}
                 ><Icon name="file-output" />{t('exportCurrentNote')}</button
               >
-              {#if state?.share_session && editor.note && !editor.note.deleted}
+              {#if !editor.note?.deleted && !state?.profile.read_only && !['pending', 'purged'].includes(editor.note?.purge_state ?? '')}
                 <button
-                  disabled={busy}
+                  disabled={busy || editor.composing || !editor.content.trim() || activeMismatch}
                   on:click={(event) => menuAction(event, () => openShare(true))}
                   ><Icon name="globe" />{t('shareNote')}</button
                 >
@@ -3093,7 +3376,13 @@
       </div>
     {/if}
     {#if failure}<div class="message error-message" role="alert">
-        <span>{errorText(failure, language)}</span><button
+        <span>{errorText(failure, language)}</span>
+        {#if retrySection && retrySection.error === failure}
+          <button on:click={() => retrySection && changeSection(retrySection.target)}
+            >{t('retry')}</button
+          >
+        {/if}
+        <button
           aria-label={t('dismiss')}
           title={t('dismiss')}
           on:click={() => {
@@ -3147,6 +3436,7 @@
         class="info-strip warning-strip"
       >
         {t('deletedHelp')}<button
+          class="primary-button"
           disabled={busy || state?.profile.read_only}
           on:click={() => run(() => setDeleted(false))}>{t('restoreNote')}</button
         >
@@ -3217,9 +3507,22 @@
             </button>
           </div>
         </div>
-      </div>{:else}<div class="editor-region">
+      </div>{:else}
+      {#if editor.note?.deleted}
+        {#key documentKey}
+          <PreviewFind
+            bind:this={previewFind}
+            pane={previewPane}
+            source={editor.content}
+            {language}
+            copySource={() => run(copyBuffer)}
+          />
+        {/key}
+      {/if}
+      <div class="editor-region">
         {#if preferences.outlineVisible}<aside
             class="outline-panel"
+            aria-busy={!freshPreview}
             class:overlay={narrow}
             aria-label={t('outlineTitle')}
           >
@@ -3236,19 +3539,29 @@
               >
             </div>
             {#if outline.length}<div class="outline-list">
-                {#each outline as heading, i (i)}<button
-                    class="outline-item"
-                    style={`--outline-level: ${heading.level}`}
-                    on:click={() => jumpToHeading(heading)}>{heading.label}</button
-                  >{/each}
-              </div>{:else}<div class="outline-empty">{t('outlineEmpty')}</div>{/if}
+                <OutlineList
+                  headings={outline}
+                  {language}
+                  disabled={!freshPreview}
+                  jump={jumpToHeading}
+                  view={effectiveMode === 'preview' ? undefined : sourceView}
+                  preview={effectiveMode === 'preview' ? previewPane : undefined}
+                />
+              </div>{:else}<div class="outline-empty">
+                {freshPreview ? t('outlineEmpty') : t('bootstrapPreparing')}
+              </div>{/if}
           </aside>{/if}
         <div
           class="editor-body"
           class:split={effectiveMode === 'split'}
           use:splitScroll={{
-            enabled: effectiveMode === 'split' && preferences.splitScrollSync,
+            enabled:
+              effectiveMode === 'split' &&
+              preferences.splitScrollSync &&
+              freshPreview &&
+              !editor.composing,
             view: sourceView,
+            documentKey,
             version: scrollVersion,
           }}
         >
@@ -3270,7 +3583,7 @@
                 highlights={codeHighlights}
                 composing={editor.composing}
                 {language}
-                lintEnabled={preferences.markdownLintEnabled}
+                lintEnabled={preferences.markdownLintEnabled && !editor.note?.deleted}
                 onView={(view) => {
                   sourceView = view;
                 }}
@@ -3299,6 +3612,14 @@
           </div>
           <div
             class="preview-pane"
+            bind:this={previewPane}
+            role="region"
+            aria-label={t('safePreview')}
+            use:previewSelection={{
+              mode: effectiveMode,
+              empty: !editor.content.trim(),
+              imageLabel: t('imageLabel'),
+            }}
             class:concealed={effectiveMode === 'source'}
             aria-hidden={effectiveMode === 'source'}
           >
@@ -3311,14 +3632,25 @@
                   language,
                   snapshot: imageKey,
                   markup: preview,
-                  enabled: !!imageKey && imageFrame?.key === imageKey,
+                  enabled:
+                    freshPreview &&
+                    !!imageKey &&
+                    imageFrame?.key === imageKey &&
+                    imageFrame.status === 'ready',
                   onViewerChange: (key) => (openedImageKey = key),
                 }}
                 use:previewContent={{
                   markup: preview,
+                  blocks: displayed?.blocks,
+                  withdraw: withdrawImages(
+                    displayed?.grants,
+                    matchingImages ? (imageLayout ?? null) : null,
+                  ),
                   documentKey,
-                  imageKey,
-                  carriedFrom: imageFrame?.carriedFrom,
+                  grants:
+                    freshPreview && displayed?.grants === imageLayout?.nodes
+                      ? imageLayout?.grants
+                      : undefined,
                 }}
                 role="document"
                 aria-label={t('safePreview')}
@@ -3489,7 +3821,7 @@
         </div>
       </details>
       <span class="character-count"
-        >{t('characters', { count: [...editor.content].length.toLocaleString(language) })}</span
+        >{t('characters', { count: characters.toLocaleString(language) })}</span
       >
     </footer>
   </section>
@@ -3704,7 +4036,16 @@
               >
             </div>
           {:else if settingsTab === 'accounts'}
-            <h3>{t('currentSpace')}</h3>
+            <div class="account-section-heading">
+              <h3>{t('currentSpace')}</h3>
+              {#if hasSavedAccounts}<button
+                  class="secondary-button"
+                  disabled={busy}
+                  data-option="auth"
+                  on:click={() => openAuthForm()}
+                  ><Icon name="plus" size={16} />{t('addAccount')}</button
+                >{/if}
+            </div>
             <div class="profiles" data-option="profiles" data-fallback>
               {#each state?.profiles ?? [] as profile (profile.id)}<button
                   class:profile-selected={state?.profile.id === profile.id}
@@ -3763,8 +4104,11 @@
               </div>
             {/if}
             <div class="account-entry-actions">
-              {#if state?.profile.kind === 'account'}<button
-                  class="text-button"
+              {#if state?.profile.kind === 'account'}<span class="help-text"
+                  >{profileLabel(state.profile, t, language, preferences.timeZone)}</span
+                >
+                <button
+                  class="text-button danger"
                   disabled={busy}
                   data-option="logout"
                   on:click={() => run(logout)}>{t('logout')}</button
@@ -3774,13 +4118,6 @@
                   >{t('signInAgain')}</button
                 >
               {/if}
-              {#if hasSavedAccounts}<button
-                  class="secondary-button"
-                  disabled={busy}
-                  data-option="auth"
-                  on:click={() => openAuthForm()}
-                  ><Icon name="plus" size={16} />{t('addAccount')}</button
-                >{/if}
             </div>
             {#if showAuthForm}<div class="auth-form-panel" data-option="auth-form">
                 <div class="auth-heading">
@@ -3958,9 +4295,10 @@
                 </div>{/if}
             </section>
           {:else if settingsTab === 'sync'}
-            {#if shareTarget && !shareTarget.note}
+            {#if shareTarget && !shareTarget.snapshot}
               <ShareDialog
                 target={shareTarget}
+                paused={!!state?.share_manage_only}
                 {language}
                 timeZone={preferences.timeZone}
                 {notes}
@@ -4025,10 +4363,8 @@
               <section data-option="shares" tabindex="-1">
                 <h3>{zh ? '分享' : 'Sharing'}</h3>
                 {#if state?.share_session}<section>
-                    <button
-                      id="space-shares"
-                      disabled={busy}
-                      on:click={() => run(() => openShare(false))}>{t('shareManage')}</button
+                    <button id="space-shares" disabled={busy} on:click={() => openShare(false)}
+                      >{t('shareManage')}</button
                     >
                   </section>{:else}
                   <p>
@@ -4299,10 +4635,10 @@
   </div>
 {/if}
 
-{#if shareTarget?.note}
+{#if shareTarget?.snapshot}
   <div class="modal-backdrop" role="presentation">
     <div
-      class="import-dialog"
+      class="import-dialog share-sheet"
       use:modal={() => {
         shareTarget = null;
       }}
@@ -4313,6 +4649,10 @@
     >
       <ShareDialog
         target={shareTarget}
+        snapshot={shareTarget.snapshot}
+        paused={!!state?.share_manage_only}
+        issue={shareIssue(shareTarget, editor, state?.sync)}
+        refreshNote={() => refreshState(true)}
         {language}
         timeZone={preferences.timeZone}
         {notes}

@@ -31,7 +31,7 @@ DJHX MEMO is a Markdown notebook built around one idea: your notes belong on you
 - **Markdown, rendered safely.** Edit the source or preview it, tick task-list items in the preview, and highlight code offline. Raw HTML is shown as text, and external images are not loaded automatically.
 - **Conflicts stay visible.** When two devices edit the same note from different versions, the server keeps its current version and saves the incoming edit as a separate conflict copy.
 - **Two separate spaces.** Notes in the local space stay on the device. Moving them to an account space is an explicit copy that you choose to make.
-- **Portable notes.** Export a space as a Markdown ZIP archive, or import one Markdown file at a time.
+- **Portable notes.** Import a Markdown file or export a space as a Markdown ZIP archive. Save a note as text, Markdown, PNG, PDF or a ZIP with images. Android can also receive text and images and send a copy to another app.
 - **Self-hostable sync.** Cloud sync uses a small server that you can run yourself.
 - **Everyday comforts.** English and Simplified Chinese UI, light and dark themes, a desktop system tray, and a native Android app.
 

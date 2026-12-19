@@ -131,13 +131,22 @@ export class EditorSession {
       this.changed();
       return;
     }
-    if (this.note?.id !== note.id || this.unsaved || this.saving || this.composing || this.error)
+    if (this.note?.id !== note.id) return;
+    if (BigInt(note.generation) < BigInt(this.note.generation)) return;
+    if (note.generation === this.note.generation && note.purge_state === this.note.purge_state) {
+      // A push receipt advances acknowledged, not generation. Only accept the
+      // status of this exact committed note, leaving any new input untouched.
+      if (
+        this.note.content === note.content &&
+        this.note.deleted === note.deleted &&
+        this.note.sync_state !== note.sync_state
+      ) {
+        this.note = { ...this.note, sync_state: note.sync_state };
+        this.changed();
+      }
       return;
-    if (
-      BigInt(note.generation) <= BigInt(this.note.generation) &&
-      note.purge_state === this.note.purge_state
-    )
-      return;
+    }
+    if (this.unsaved || this.saving || this.composing || this.error) return;
     this.note = note;
     this.content = note.content;
     this.committed = note.content;
