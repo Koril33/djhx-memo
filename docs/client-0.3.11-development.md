@@ -2,7 +2,7 @@
 
 本版统一处理 5 项桌面反馈和 8 项移动反馈，桌面与 Web 共用交互要求。产品行为见[界面与图片规范](../spec/client/experience-0.3.11.md)和[系统收发与副本规范](../spec/client/note-transfer.md)。起点见[基线预测试](verification/0.3.11-baseline.md)与[计划交叉评审](reviews/0.3.11-plan.md)。
 
-验证按阶段查阅[首轮功能](verification/0.3.11-preview.md)、[长文性能](verification/0.3.11-perf.md)、[第三轮图片与分享](verification/0.3.11-r3.md)、[Android 公开链接](verification/0.3.11-android-public-link.md)及[发行前复核](reviews/0.3.11-release.md)。试用结果与[正式发行记录](releases/)分开。
+验证按阶段查阅[首轮功能](verification/0.3.11-preview.md)、[长文性能](verification/0.3.11-perf.md)、[第三轮图片与分享](verification/0.3.11-r3.md)、[Android 公开链接](verification/0.3.11-android-public-link.md)及[发行前复核](reviews/0.3.11-release.md)。试用结果与[正式发行记录](releases/0.3.11-validation.md)分开。
 
 ## 交付边界
 
