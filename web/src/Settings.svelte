@@ -61,26 +61,34 @@
     value: Preferences[K],
   ) => void;
 
-  let deviceOwner = session.session_tag;
+  let sessionOwner = [session.session_tag, session.epoch].join("/");
+  let imageAccess = allowImages;
+  let shareAccess = [allowShare, manageShare, online, shareAnchor?.rev].join("/");
   let createdVersion = "";
-  let access = [session.session_tag, session.epoch, allowShare, manageShare, online, shareAnchor?.rev].join("/");
-  $: nextAccess = [session.session_tag, session.epoch, allowShare, manageShare, online, shareAnchor?.rev].join("/");
-  $: if (access !== nextAccess) {
-    // Never let an old read, write or confirmation survive a permission
-    // change, including an ABA transition through management-only access.
-    access = nextAccess;
-    generation++;
-    const switched = deviceOwner !== session.session_tag;
-    if (switched) {
-      devices = undefined;
-      quota = undefined;
-      deviceOwner = session.session_tag;
+  $: nextOwner = [session.session_tag, session.epoch].join("/");
+  $: nextAccess = [allowShare, manageShare, online, shareAnchor?.rev].join("/");
+  $: if (sessionOwner !== nextOwner || shareAccess !== nextAccess || imageAccess !== allowImages) {
+    const switched = sessionOwner !== nextOwner;
+    const shareChanged = shareAccess !== nextAccess;
+    const imagesChanged = imageAccess !== allowImages;
+    sessionOwner = nextOwner;
+    shareAccess = nextAccess;
+    imageAccess = allowImages;
+    if (switched) devices = undefined;
+    if (switched || imagesChanged) quota = undefined;
+    if (switched || shareChanged) {
+      shares = undefined;
+      unknown = new Set();
     }
-    shares = undefined;
-    unknown = new Set();
-    failure = "";
-    busy = false;
-    if (dialog?.open && (switched || (tab === "share" && manageShare && !sendingCopy))) void load();
+
+    // Initial permissions can arrive while a device request is pending.
+    // Reset only the affected tab, but always invalidate the previous session.
+    if (switched || (tab === "share" && shareChanged) || (tab === "account" && imagesChanged)) {
+      generation++;
+      failure = "";
+      busy = false;
+      if (dialog?.open && (tab !== "share" || (manageShare && !sendingCopy))) void load();
+    }
   }
   let dialog: HTMLDialogElement;
   let alive = true;
