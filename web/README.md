@@ -4,6 +4,8 @@
 
 行为、架构和开发验证分别见 [Web 首版契约](../spec/web-client.md)、[ADR-0026](../docs/adr/0026-web-client.md) 与 [开发计划](../docs/web-client-development.md)。原生桌面入口见 [desktop](../desktop/README.md)。
 
+在单篇笔记的分享面板中，可按导出权限选择纯文本、Markdown、PNG、PDF 或含图片的 ZIP。保存副本不会创建公开链接。已有链接到期或被撤销，也无法收回已经保存的副本。详见[单篇副本](../spec/client/note-transfer.md)和[公开链接](../spec/share.md)。
+
 ## 构建与验证
 
 在仓库根目录运行以下命令。Svelte 编辑器与桌面共享源码，需要两份锁文件的依赖。

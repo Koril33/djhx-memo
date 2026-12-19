@@ -6,7 +6,7 @@
 
 ## 用户如何操作笔记
 
-- [0.3.11 编辑、图片与分享](client/experience-0.3.11.md) · [第三轮试用](client/preview-3-0.3.11.md) · [长文编辑](client/long-document-0.3.11.md) · [Android 系统收发与单篇副本](client/note-transfer.md)（试用阶段）
+- [0.3.11 编辑、图片与分享](client/experience-0.3.11.md) · [第三轮试用](client/preview-3-0.3.11.md) · [长文编辑](client/long-document-0.3.11.md) · [Android 系统收发与单篇副本](client/note-transfer.md)
 
 - [平台与离线笔记](product-v1.md) · [桌面窗口与文档切换](client/desktop-session.md) · [设置和设备状态](client/native-settings.md)
 - [Markdown 编辑与预览](client/editor.md) · [搜索](client/search.md) · [列表、导入与导出](client/list-actions.md) · [回收站与彻底删除](permanent-deletion.md)

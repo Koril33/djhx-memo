@@ -16,6 +16,8 @@ Windows / Linux Tauri 2 客户端。Rust 后端直接链接 core，本地前端�
 
 此前 0.1.3 加入共享离线代码高亮，保留 0.1.2 控件修正、0.1.1 设计及 0.1.0 核心功能，包含托盘、未登录笔记、账号、Markdown、搜索、回收站、导出与同步。全局快捷键、开机自启继续暂缓；Windows 自动更新按 0.1.5 契约启用，Linux 当时暂缓自动安装更新。Windows 首先验收负责人当前的 Windows 10 22H2 x86_64，Windows 11 兼容性另行记录；Linux 默认 Ubuntu 24.04 x86_64，验证 Wayland/X11、输入法及 AppIndicator 环境。
 
+在单篇笔记的分享面板中，可按导出权限选择纯文本、Markdown、PNG、PDF 或含图片的 ZIP。保存副本不会创建公开链接。已有链接到期或被撤销，也无法收回已经保存的副本。详见[单篇副本](../spec/client/note-transfer.md)和[公开链接](../spec/share.md)。
+
 ## 开发与构建
 
 要求 Node 22.12+、Rust 1.99+；Linux 需要 GTK3、WebKitGTK 4.1、AppIndicator 开发包，Windows 需要 MSVC C++ 工具链与 WebView2。依赖版本及维护来源见 [ADR-0007](../docs/adr/0007-desktop-dependencies.md)。

@@ -2,9 +2,9 @@
 
 本文保留最初计划及按日期追加的历史状态，不作为当前发行版本来源；源码版本见[唯一来源](config/release.json)，规则见[统一发行版本](spec/release-versioning.md)，实际发布与部署见[发行记录](docs/releases/)。
 
-## 0.3.11 开发准备
+## 0.3.11 编辑、图片和分享
 
-5 项桌面反馈与 8 项移动反馈在同一版处理。先解决刷新后本地图片误拦和编辑稳定性，再集成分享、系统收发、工具条与包体优化。首行只做视觉处理，继续允许空行和图片。见[目标规范](spec/client/experience-0.3.11.md)、[开发与验收](docs/client-0.3.11-development.md)、[基线预测试](docs/verification/0.3.11-baseline.md)和[独立评审](docs/reviews/0.3.11-plan.md)。未编码、未验收，未变更发行版本。
+本版覆盖桌面、Web 与 Android 的编辑、图片预览和单篇分享体验。首行仅作视觉强调，继续允许空行和图片。长文编辑与大纲、图片刷新、公开链接及 Android 系统收发见[产品规范](spec/client/experience-0.3.11.md)、[分轮验证](docs/client-0.3.11-development.md)和[发行前复核](docs/reviews/0.3.11-release.md)。正式制品与公开状态以[发行记录](docs/releases/)为准。
 
 ## 0.3.10 开发
 

@@ -1,11 +1,13 @@
 # 0.3.11 开发与验收计划
 
-2026-12-18 · **开发分支试用中，尚未发布。** 实际进度见[试用验证](verification/0.3.11-preview.md)。 5 项桌面反馈、8 项移动反馈全部放在同一版。排序只安排依赖，不能按批次省略或另发一版。产品行为见[界面与图片规范](../spec/client/experience-0.3.11.md)和[系统收发与副本规范](../spec/client/note-transfer.md)。现状见[基线预测试](verification/0.3.11-baseline.md)，修订依据见[计划交叉评审](reviews/0.3.11-plan.md)。
+本版统一处理 5 项桌面反馈和 8 项移动反馈，桌面与 Web 共用交互要求。产品行为见[界面与图片规范](../spec/client/experience-0.3.11.md)和[系统收发与副本规范](../spec/client/note-transfer.md)。起点见[基线预测试](verification/0.3.11-baseline.md)与[计划交叉评审](reviews/0.3.11-plan.md)。
+
+验证按阶段查阅[首轮功能](verification/0.3.11-preview.md)、[长文性能](verification/0.3.11-perf.md)、[第三轮图片与分享](verification/0.3.11-r3.md)、[Android 公开链接](verification/0.3.11-android-public-link.md)及[发行前复核](reviews/0.3.11-release.md)。试用结果与[正式发行记录](releases/)分开。
 
 ## 交付边界
 
-- 从已审核 main 开独立工作分支。本计划定义范围、风险和用例。源码版本仍由 [release.json](../config/release.json) 决定。实施准备发行时重新核对 main、tag 和 Android 已用编号，若基线未变，统一执行 `python scripts/manage-version.py set 0.3.11 --android-code 42`。不得手改副本、抢占版本或覆盖制品。
-- 外部收发只为 Android 开本次例外，桌面和 Web 提供副本下载或保存。实施时将根与 Android 协作说明中暂缓系统分享的文字按本范围同步，保留其他暂缓项。采用[ADR-0040 提案](adr/0040-note-transfer.md)中的责任边界。无计划修改账号协议、数据库、同步裁决、分享授权、发行工作流、更新信任或 CLI 行为。
+- 源码版本由 [release.json](../config/release.json) 决定，检查方法见[统一发行版本](../spec/release-versioning.md)。同一版的多轮试用不重复递增发行号。
+- 外部收发仅限 Android，桌面和 Web 提供副本下载或保存。采用 [ADR-0040](adr/0040-note-transfer.md) 中的责任边界。保留账号协议、数据库、同步裁决、分享授权、发行工作流、更新信任及 CLI 行为。
 - 现有 Win10 与 Ubuntu 虚拟机原地使用，保全数据、使用隔离测试空间，不克隆。Android 使用现有模拟器，可用时补真机。按维护者决定，不把 Windows 11、Debian 13、跨屏、跨 DPI 或 ARM64 真机列为本轮必备环境。缺失验证如实列明，不能外推到真实手机或其他平台。
 
 ## 开发顺序与合入条件
@@ -46,4 +48,4 @@
 - 使用同一组脱敏合成数据，对每个可量化交互预热后至少采样 30 次，记录中位数、P95、机器与工具链，冷启动单独测冷启动样本。对照[性能基线](../spec/product-v1.md#性能基线)。同环境 P95 较未收缩版本恶化超过 10% 时复测并定位，不能以包更小抵消明显退化。对照输入另记录每次键入至源码可见和预览收敛的时间。
 - 用假接收应用和私有测试提供者记录结果码、读写权限、交付次数及字节计数。用受控屏障注入超时和乱序。禁止使用真实用户笔记、可访问的分享地址、账号、私钥及附件。只保留合成截图、匿名计数和摘要。重启与网络故障使用隔离实例。
 - 文档期执行版本、链接、契约、差异和密钥检查。实施期按[本地检查](validation.md)执行变更模块的 `bash scripts/validate-local.sh <模块>` 及对应平台命令。Web 组件测试不替代三浏览器与隔离服务联调，模拟渲染不替代原生窗口，JVM 不替代设备。
-- 发布前另按[候选验收](release-vm-validation.md)分别验证签名、干净安装、从 0.3.10 保留数据升级与恢复、Web 带会话刷新和服务兼容，记录各实际制品。未授权不合并、发 tag、部署或公开。本计划不代表任何 0.3.11 验收已完成。
+- 发布前另按[候选验收](release-vm-validation.md)分别验证签名、干净安装、从 0.3.10 保留数据升级与恢复、Web 带会话刷新和服务兼容，记录各实际制品。未授权不合并、发 tag、部署或公开。本计划只列验收要求，各轮实测结论分别记录。
