@@ -4,7 +4,7 @@
 
 ## 0.3.11 编辑、图片和分享
 
-本版覆盖桌面、Web 与 Android 的编辑、图片预览和单篇分享体验。首行仅作视觉强调，继续允许空行和图片。长文编辑与大纲、图片刷新、公开链接及 Android 系统收发见[产品规范](spec/client/experience-0.3.11.md)、[分轮验证](docs/client-0.3.11-development.md)和[发行前复核](docs/reviews/0.3.11-release.md)。正式制品与公开状态以[发行记录](docs/releases/)为准。
+本版覆盖桌面、Web 与 Android 的编辑、图片预览和单篇分享体验。首行仅作视觉强调，继续允许空行和图片。长文编辑与大纲、图片刷新、公开链接及 Android 系统收发见[产品规范](spec/client/experience-0.3.11.md)、[分轮验证](docs/client-0.3.11-development.md)和[发行前复核](docs/reviews/0.3.11-release.md)。正式制品与公开状态见[发行记录](docs/releases/0.3.11-validation.md)。
 
 ## 0.3.10 开发
 
